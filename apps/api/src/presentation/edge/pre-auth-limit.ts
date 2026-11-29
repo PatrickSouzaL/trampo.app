@@ -6,7 +6,8 @@
 //   conta, e quem insiste continua bloqueado.
 // - Chave `<classe>:HMAC-SHA256(RATE_KEY_PEPPER, "ip:<balde>")`: nem o IP nem o /64 ficam em claro na memória (SR-17
 //   por analogia). O balde é o do ADR-014 D4 (IPv4 mapeado vira IPv4, IPv6 pelo /64, não-IP num balde único), sobre o
-//   `request.ip`, que só confia no X-Forwarded-For dos saltos do `TRUST_PROXY`.
+//   `request.clientIp` do modo de IP do boot (S-5a: o socket com o `TRUST_PROXY`, ou a última entrada do
+//   X-Forwarded-For no Cloud Run), o mesmo do rate limit por IP.
 // - No máximo 10.000 baldes vivos. Cheio, os novos dividem um balde de transbordo por classe, e nenhum balde vivo é
 //   despejado (despejar deixaria contornar o limite inundando a tabela). Só sai o balde vencido, que pesa zero.
 // O hook entra no `onRequest` da própria rota (07g): depois do CORS e do tipo de mídia, e antes do `bodyLimit` e do Zod.
@@ -33,7 +34,7 @@ export const PRE_AUTH_LIMIT_POLICY = {
 export type PreAuthDecision = { readonly ok: true } | { readonly ok: false; readonly retryAfterSeconds: number };
 
 export interface PreAuthLimiter {
-  /** Conta a requisição de `ip` (o `request.ip` do Fastify) na classe e decide. Nunca lança. */
+  /** Conta a requisição de `ip` (o `request.clientIp`) na classe e decide. Nunca lança. */
   check(limitClass: PreAuthLimitClass, ip: string): PreAuthDecision;
 }
 
@@ -106,7 +107,7 @@ export function createPreAuthLimitHook(
   onLimited?: (request: FastifyRequest) => void,
 ) {
   return async function preAuthLimitHook(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
-    const decision = limiter.check(limitClass, request.ip);
+    const decision = limiter.check(limitClass, request.clientIp);
     if (decision.ok) return undefined;
     onLimited?.(request);
     return sendApiError(reply, request.id, "LIMITE_DE_TAXA", { retryAfterSeconds: decision.retryAfterSeconds });

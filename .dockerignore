@@ -1,0 +1,22 @@
+# Contexto do build da imagem da API (S-5b, ADR-030 D7 e §8.4): lista POSITIVA. Tudo fica de fora, e só volta o que o
+# build da API precisa: os manifestos do workspace (o lockfile casa com todos os pacotes), o tsconfig base e o código
+# do @trampo/contracts e do @trampo/api. Nenhum .env, teste, cofre, docs, node_modules ou dist da estação entra.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/*/package.json
+!packages/*/package.json
+!evals/package.json
+!packages/config/tsconfig.base.json
+!packages/contracts/tsconfig.json
+!packages/contracts/tsconfig.build.json
+!packages/contracts/src
+!apps/api/tsconfig.json
+!apps/api/tsconfig.build.json
+!apps/api/src
+# Depois das voltas, de novo para fora em qualquer lugar (a última regra vence).
+**/.env*
+**/*.test.ts
+**/node_modules
+**/dist

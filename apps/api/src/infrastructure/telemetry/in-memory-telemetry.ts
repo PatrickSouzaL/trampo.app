@@ -25,8 +25,18 @@ function seriesKey(name: MetricName, labels: Readonly<Record<string, string>>): 
   return `${name}${JSON.stringify(sorted)}`;
 }
 
+/** A série de um contador no resumo de telemetria (F1-OBS-03): `nome{rótulo=valor,...}`, com os rótulos em ordem. */
+function summaryKey(name: MetricName, labels: Readonly<Record<string, string>>): string {
+  const pairs = Object.entries(labels)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([label, value]) => `${label}=${value}`);
+  return `${name}{${pairs.join(",")}}`;
+}
+
 export class InMemoryTelemetry implements Telemetry {
   readonly #counters = new Map<string, number>();
+  /** Os mesmos contadores, já na série do resumo (F1-OBS-03). */
+  readonly #summary = new Map<string, number>();
   readonly #histograms = new Map<string, HistogramSnapshot>();
   #dropped = 0;
 
@@ -42,6 +52,8 @@ export class InMemoryTelemetry implements Telemetry {
         const definition = METRIC_CATALOG[sample.name];
         if (definition.type === "counter") {
           this.#counters.set(key, (this.#counters.get(key) ?? 0) + sample.value);
+          const summary = summaryKey(sample.name, sample.labels);
+          this.#summary.set(summary, (this.#summary.get(summary) ?? 0) + sample.value);
           continue;
         }
         // O último limite é o +Inf: a contagem acumulada dele é a contagem total.
@@ -66,6 +78,14 @@ export class InMemoryTelemetry implements Telemetry {
   histogram(name: MetricName, labels: Readonly<Record<string, string>> = {}): HistogramSnapshot | undefined {
     const histogram = this.#histograms.get(seriesKey(name, labels));
     return histogram === undefined ? undefined : { ...histogram, cumulative: [...histogram.cumulative] };
+  }
+
+  /**
+   * Os contadores para a linha `telemetria_resumo` (F1-OBS-03; ADR-010 D6): só contadores (nenhum histograma), com os
+   * rótulos de cardinalidade fechada que o schema do evento já validou. Acumulados desde o boot.
+   */
+  counterSummary(): Record<string, number> {
+    return Object.fromEntries(this.#summary);
   }
 
   /** Séries existentes, para provar que nenhum rótulo fora do catálogo foi criado. */

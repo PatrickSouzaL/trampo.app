@@ -129,3 +129,42 @@ jobs:
           . "$RUNNER_TEMP/supabase-local.env"
           set +a
           pnpm --filter @trampo/api test:db
+
+  # S-5b (ADR-030 D7 e condição 8; §8.2 D7): a imagem da API construída como no deploy, sem segredo e sem publicar
+  # nada. O /app exportado passa pelo gitleaks conferido (o mesmo binário do job secrets) e pela política do
+  # @trampo/ci-policy: usuário não-root, só o dist, o node_modules e o package.json, nenhum .env, nenhum teste do
+  # projeto, nenhum material de chave e nenhum pacote de desenvolvimento (o minimatch, o ESLint, o TypeScript).
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+      - name: Baixar e conferir o gitleaks
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+      - name: Construir a imagem da API
+        run: docker build --pull -f apps/api/Dockerfile -t trampo-api:ci .
+      - name: Exportar o /app e o inspect
+        run: |
+          set -euo pipefail
+          cid="$(docker create trampo-api:ci)"
+          docker cp "$cid:/app" "$RUNNER_TEMP/app"
+          docker rm "$cid"
+          docker image inspect trampo-api:ci > "$RUNNER_TEMP/inspect.json"
+      - name: Varrer o /app e conferir a política da imagem
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/app" --config .gitleaks.toml --redact --no-banner --exit-code 1
+          node packages/ci-policy/src/check-image.ts "$RUNNER_TEMP/app" "$RUNNER_TEMP/inspect.json"

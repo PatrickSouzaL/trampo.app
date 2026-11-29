@@ -1,0 +1,21 @@
+{
+  "name": "@trampo/probe",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sonda do HITL-047 parte 3 (S-5b, ADR-030 §8.2): mede no Cloud Run o X-Forwarded-For, o caminho cru e o buffer do SSE. Sem dependência de execução e sem variável do projeto.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint",
+    "test": "vitest run --coverage"
+  },
+  "devDependencies": {
+    "@trampo/config": "workspace:*",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -114,3 +114,51 @@ O [ADR-030-hosting](ADR-030-hosting.md) é o "ADR-003" citado no D5 e no §3. El
 
 ### Emenda da sessão 34 (2026-11-27): D6, a rota com parâmetro que a extensão alcança (F1-API-06, [ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) D4)
 A lista `EXTENSION_ROUTES` continua exata (método e caminho cru). Para a rota de feedback, que tem parâmetro, entra a lista `EXTENSION_PATTERN_ROUTES`: a origem da extensão alcança `POST /v1/analyses/:analysisId/feedback` só quando o caminho cru (antes do `?`, sem decodificar) casa com `^/v1/analyses/[0-9a-f-]{36}/feedback$` **e**, na requisição real, o roteador casou esse padrão. No *preflight* (sem rota casada), só a regex e o método `POST` decidem. Provado por socket real: `..`, `%2F`, a barra dupla, as maiúsculas (no id e no caminho), a barra final, o sufixo, o id de 37 caracteres e o fragmento dão 403 antes do JWT, do rate limit e do corpo; sem a rota registrada, a extensão leva o 403 do CORS, nunca o 404. As rotas da conta e dos critérios continuam fora do alcance da extensão. Commit `bdf11da`; mutantes F-05 a F-08 e F-16, e o M-15 portado.
+
+### Emenda da sessão 36 (2026-11-28): D5, o modo de IP para o Cloud Run (S-5a, [ADR-030-hosting](ADR-030-hosting.md) §8.2 D2 e D8, §8.3 e §8.4)
+Desenho do `[ARCHITECT]` antes do código, auditado pelo `[APPSEC]` (sem veto, condições S5a-1 a S5a-9 abaixo).
+
+**(a) Um "modo de IP" só, lido no boot (`presentation/edge/client-ip-mode.ts`, substitui o `behind-proxy-env.ts`).** A função `readClientIpMode(ambiente, trustProxy)` lê juntos o `API_CLIENT_IP_SOURCE`, o `API_BEHIND_PROXY` e o `TRUST_PROXY` (já validado pelo `EdgeEnvSchema`) e devolve `{ source, behindProxy }`. Uma classe de erro só (`ClientIpModeConfigError`), com mensagem fixa que não repete valor. A tabela:
+| `API_CLIENT_IP_SOURCE` | `API_BEHIND_PROXY` | `TRUST_PROXY` | resultado |
+|---|---|---|---|
+| `socket` | `false` | `false` | sobe (a estação) |
+| `socket` | `true` | saltos | sobe (o modo de hoje atrás de um proxy com IP fixo) |
+| `socket` | `true` | `false` | **recusa** (o limite viraria global no IP do proxy) |
+| `socket` | `false` | saltos | **recusa** (declaração contraditória) |
+| `ultimo-xff` | `true` | `false` | sobe (o Cloud Run, depois da sonda) |
+| `ultimo-xff` | `false` ou ausente | qualquer | **recusa** |
+| `ultimo-xff` | `true` | saltos | **recusa** (o `request.ip` do Fastify não é usado nesse modo; dois mecanismos de confiança é um a mais) |
+| ausente | — | — | `socket` só com `NODE_ENV=test` exato (como o `API_BEHIND_PROXY`); fora disso, **recusa** |
+| outro valor (`cloudflare`, maiúsculas, espaços) | — | — | **recusa** |
+| qualquer | — | — | **`EDGE_AUTH_KEYS` presente, mesmo vazio: recusa** (variável morta não fica no ambiente) |
+O `API_BEHIND_PROXY` ausente em `NODE_ENV=test` continua seguindo o `TRUST_PROXY` no modo `socket`; no `ultimo-xff`, ele é exigido `true` mesmo em teste. Valores exatos, sem `trim`.
+
+**(b) O ponto único do IP (`presentation/edge/client-ip.ts`).** O `buildApp` recebe a opção `clientIpSource` (padrão `socket`) e decora a requisição com o *getter* `request.clientIp`. Ninguém mais lê `request.ip` (o `grep` de `request.ip`, `request.ips`, `x-forwarded-for`, `x-real-ip` e `forwarded` em `src/` só acha o `client-ip.ts`): o limitador antes do JWT (`pre-auth-limit.ts`) e o rate limit por IP (`rate-limit.ts`, pelo `clientAddressBucket`) passam a usar o `request.clientIp`.
+- **`socket`:** o `request.ip` do Fastify, que já respeita o `trustProxy` do D5 original.
+- **`ultimo-xff`:** a **última** entrada do `X-Forwarded-For` (depois da última vírgula, com `trim`; o Node junta cabeçalhos repetidos com `, `, então a última de todas vence), conferida por `net.isIP`. Vazia, ausente, com porta, com colchetes ou fora da forma: o balde único do [ADR-014-rate-limit-and-quota](ADR-014-rate-limit-and-quota.md) D4 (`INVALID_ADDRESS_BUCKET`), **nunca outra posição e nunca o socket** (no Cloud Run, o socket é o do GFE: cair nele seria o limite global com outro nome). O corte é por `lastIndexOf(",")`, sem montar a lista: 200 entradas ou 8 KiB custam uma varredura.
+- O `X-Real-IP` e o `Forwarded` nunca são lidos, em modo nenhum.
+
+**(c) O encerramento no `SIGTERM` (`composition/shutdown.ts`).** `createShutdown({ close, streams, exit, setTimer, log })` devolve o tratador do sinal, com o relógio (o `setTimer`) injetado:
+1. só a 1ª chamada vale (um 2º sinal não faz nada);
+2. arma o prazo de **8 s** (`SHUTDOWN_DEADLINE_MS`), com o *timer* `unref`, que força `exit(1)`: abaixo dos 10 s do `SIGKILL` do Cloud Run (F17);
+3. encerra os streams SSE abertos pelo registro `OpenStreams` (`presentation/streaming/open-streams.ts`): cada um recebe um evento `error` com `SERVICO_INDISPONIVEL` e o fim. O evento é inteiro (o `push` de um evento só), então o cliente nunca vê um `result` pela metade; a análise que ainda roda escreve depois no stream fechado, o `write` devolve `false` e nada é gravado no histórico. Um stream aberto **depois** do início do encerramento (a requisição que estava nos critérios) fecha na hora, do mesmo jeito;
+4. `close()` (o `app.close()` do Fastify, que já devolve 503 aos pedidos novos) e `exit(0)`; se o `close` rejeitar, `exit(1)`;
+5. depois do 1º `exit`, nada mais: nem o prazo nem o `close` atrasado chamam `exit` de novo.
+O `main.ts` só liga o tratador ao `SIGINT` e ao `SIGTERM`. O registro sai do `composeApp` (no `ComposedApp`) e entra na rota de análise pela opção `streams`.
+
+**(d) A `SUPABASE_SECRET_KEY` presente derruba o boot** (`infrastructure/supabase/secret-key-env.ts`, `assertNoSupabaseSecretKey`), mesmo vazia, com mensagem fixa; a linha sai do `.env.example` ([ADR-030-hosting](ADR-030-hosting.md) condição 5, [ADR-029-account-export-and-delete](ADR-029-account-export-and-delete.md) D1).
+
+**O que não muda nesta fatia:** o `keepAliveTimeout` (D4) espera o número da sonda (a ociosidade do GFE não é documentada; [ADR-030-hosting](ADR-030-hosting.md) §8.2 D8); o modo `ultimo-xff` só é ligado em produção depois da sonda provar que o valor forjado pelo cliente fica à esquerda (*HITL-QUEUE §HITL-047* parte 3).
+
+**`[APPSEC]` (sem veto), condições S5a:**
+- **S5a-1.** No `ultimo-xff`, só a última entrada; nunca a primeira, nunca outra posição (teste com 2, 3 e 200 entradas, e com o cabeçalho repetido).
+- **S5a-2.** Toda entrada fora da forma cai no balde único, nunca no socket (porta, colchetes, vazio, só vírgula, espaço no meio, controle, 8 KiB de lixo).
+- **S5a-3.** A tabela inteira do boot, com um canário em cada variável: nenhum valor na mensagem nem no log.
+- **S5a-4.** `EDGE_AUTH_KEYS` presente, mesmo vazio, e `SUPABASE_SECRET_KEY` presente, mesmo vazia, derrubam o boot.
+- **S5a-5.** Nenhum leitor de IP fora do `client-ip.ts` (o `grep` acima, de novo no portão).
+- **S5a-6.** Por socket real, atrás de um GFE simulado (`test/support/fake-gfe.ts`, que acrescenta `, <IP do socket>`): o cliente forja `X-Forwarded-For: 203.0.113.7`, e o limitador antes do JWT e o rate limit por IP contam os dois no balde do `127.0.0.1`. Controle positivo: sem o GFE e sem o cabeçalho, todo pedido cai no balde único; e, sem o GFE, o valor forjado vence (é o que a sonda descarta no Cloud Run).
+- **S5a-7.** O encerramento com o relógio: o SSE aberto recebe o `error` e o fim, o `exit(1)` sai aos 8 s quando o `close` trava, e nada depois do 1º `exit`.
+- **S5a-8.** Nada do IP no log (SR-12), em modo nenhum.
+- **S5a-9.** Mutação dirigida (`mut_s5a.py`): a primeira entrada em vez da última; sem o `net.isIP`; o socket como recurso; o boot aceitando `ultimo-xff` com `TRUST_PROXY`; o boot aceitando `EDGE_AUTH_KEYS` vazio; a `SECRET_KEY` aceita; o rate limit lendo o `request.ip` direto; o encerramento sem o `exit` forçado; o SSE que não fecha no encerramento.
+
+**Provas da emenda da sessão 36 (S-5a, commit `09e6f45`):** testes antes do código (vermelhos pelos módulos ausentes e, no socket real, pelo socket no lugar da última entrada); API 4.392 testes a 100%; mutação `mut_s5a.py` **S5- 42/42** (as 9 condições S5a, cada uma com pelo menos um mutante). Um teste lê o código de `src/` e prova que só o `client-ip.ts` lê IP (o S5a-5), com o controle positivo. Os canários das variáveis mortas nascem em tempo de execução (o gitleaks pegou dois literais no commit ainda local). O `keepAliveTimeout` segue em 5 s até a sonda medir a ociosidade do GFE.

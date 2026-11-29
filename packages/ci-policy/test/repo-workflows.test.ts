@@ -38,8 +38,46 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   const jobs = ci["jobs"] as Record<string, unknown>;
   const env = ci["env"] as Record<string, string>;
 
-  it("tem exatamente os jobs secrets, quality, test e db", () => {
-    expect(Object.keys(jobs).sort()).toEqual(["db", "quality", "secrets", "test"]);
+  it("tem exatamente os jobs secrets, quality, test, db e image", () => {
+    expect(Object.keys(jobs).sort()).toEqual(["db", "image", "quality", "secrets", "test"]);
+  });
+
+  it("image: a imagem da API construída pelo Dockerfile, o /app varrido pelo gitleaks conferido e pela política (S-5b)", () => {
+    const script = runs(jobs["image"]);
+    // O gitleaks é conferido antes de extrair, como no job secrets.
+    expect(script.indexOf("sha256sum --check --strict")).toBeGreaterThan(-1);
+    expect(script.indexOf("sha256sum")).toBeLessThan(script.indexOf("tar -xzf"));
+    const build = script.indexOf("docker build --pull -f apps/api/Dockerfile -t trampo-api:ci .");
+    const copy = script.indexOf('docker cp "$cid:/app" "$RUNNER_TEMP/app"');
+    const scan = script.indexOf('"$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/app" --config .gitleaks.toml --redact --no-banner --exit-code 1');
+    const check = script.indexOf('node packages/ci-policy/src/check-image.ts "$RUNNER_TEMP/app" "$RUNNER_TEMP/inspect.json"');
+    expect(build).toBeGreaterThan(-1);
+    expect(copy).toBeGreaterThan(build);
+    expect(scan).toBeGreaterThan(copy);
+    expect(check).toBeGreaterThan(copy);
+    expect(script).toContain('docker image inspect trampo-api:ci > "$RUNNER_TEMP/inspect.json"');
+  });
+
+  it("o Dockerfile da API usa o Node do CI, preso por digest, e termina sem root (S-5b)", () => {
+    const dockerfile = readFileSync(`${ROOT_DIR}apps/api/Dockerfile`, "utf8").replaceAll("\r\n", "\n");
+    const froms = dockerfile.split("\n").filter((line) => line.startsWith("FROM "));
+    expect(froms.length).toBeGreaterThanOrEqual(2);
+    for (const from of froms) expect(from).toMatch(/^FROM node:24\.22\.1-bookworm-slim@sha256:[0-9a-f]{64}(?: AS build)?$/);
+    const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+    expect(runtime).toContain("\nUSER node\n");
+    expect(runtime).toContain("ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080");
+    expect(runtime).not.toMatch(/\nCOPY (?!--from=build)/);
+    expect(dockerfile).toContain("pnpm install --frozen-lockfile");
+  });
+
+  it("o .dockerignore é lista positiva e barra .env, teste, node_modules e dist em qualquer lugar (S-5b)", () => {
+    const lines = readFileSync(`${ROOT_DIR}.dockerignore`, "utf8")
+      .replaceAll("\r\n", "\n")
+      .split("\n")
+      .filter((text) => text !== "" && !text.startsWith("#"));
+    expect(lines[0]).toBe("*");
+    expect(lines.slice(-4)).toEqual(["**/.env*", "**/*.test.ts", "**/node_modules", "**/dist"]);
+    for (const line of lines.slice(1, -4)) expect(line.startsWith("!")).toBe(true);
   });
 
   it("db: CLI fixa e conferida por sha256 antes de qualquer comando, só a pilha local e o test:db (ADR-019 D8)", () => {
@@ -110,7 +148,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   });
 
   it("Node 24.22.1, o piso do engines (hotfix de CVE)", () => {
-    for (const name of ["quality", "test", "db"]) {
+    for (const name of ["quality", "test", "db", "image"]) {
       const steps = (jobs[name] as { steps: Array<{ uses?: string; with?: Record<string, unknown> }> }).steps;
       const node = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
       expect(node?.with?.["node-version"]).toBe("24.22.1");

@@ -303,6 +303,22 @@ describe("auditWorkflow: run", () => {
     expect(auditWorkflow(withStep({ run }))).toEqual([]);
   });
 
+  // S-5b (ADR-030 §8.2 D7): o CI constrói a imagem e a varre, mas nunca a publica nem faz deploy.
+  it.each([
+    "docker push trampo-api:ci",
+    "docker  login -u x --password-stdin",
+    "gcloud run deploy api --image x",
+    "docker buildx build --push -t x .",
+    "docker build -t x .\ndocker push x",
+  ])("recusa publicar imagem ou implantar: %j", (run) => {
+    expect(rules(auditWorkflow(withStep({ run })))).toEqual([`implantacao@${LAST}`]);
+  });
+
+  it("construir, criar, copiar e inspecionar a imagem é permitido", () => {
+    const run = "docker build -f apps/api/Dockerfile -t x .\ncid=$(docker create x)\ndocker cp $cid:/app a\ndocker image inspect x > i.json\necho pushy logins gcloudish";
+    expect(auditWorkflow(withStep({ run }))).toEqual([]);
+  });
+
   it("não confunde palavras que contêm curl, npx ou sh", () => {
     const run = "echo curly npxs\nls -la ./shell\necho bash";
     expect(auditWorkflow(withStep({ run }))).toEqual([]);

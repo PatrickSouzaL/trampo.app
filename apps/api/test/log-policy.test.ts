@@ -46,6 +46,8 @@ const LogLineSchema = z.strictObject({
   responseTime: z.int().min(0).optional(),
   signal: z.enum(["SIGINT", "SIGTERM"]).optional(),
   suprimidas: z.int().min(0).optional(),
+  // F1-OBS-03: as séries do resumo de telemetria (a forma de cada chave está no telemetry-summary.test.ts).
+  resumo: z.record(z.string(), z.int().min(0)).optional(),
 });
 
 type LogLine = Partial<Record<(typeof LOG_ALLOWLIST.top)[number], unknown>>;
@@ -59,7 +61,7 @@ function enforce(record: unknown): LogLine {
 describe("enforceLogAllowlist: tabela do ADR-010 D1", () => {
   test("a allowlist exportada é a do ADR (trava contra crescimento silencioso)", () => {
     expect(LOG_ALLOWLIST).toEqual({
-      top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas"],
+      top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas", "resumo"],
       req: ["id", "method", "route"],
       res: ["statusCode"],
       err: ["type", "code", "statusCode"],

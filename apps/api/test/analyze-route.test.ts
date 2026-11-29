@@ -23,6 +23,7 @@ import { DependencyContractError } from "../src/domain/index.js";
 import { buildApp } from "../src/presentation/build-app.js";
 import { LOG_ALLOWLIST } from "../src/presentation/logging/log-policy.js";
 import { ANALYZE_ROUTE, createAnalyzeHandler, createCriteriaPreHandler } from "../src/presentation/routes/analyze.js";
+import { OpenStreams } from "../src/presentation/streaming/open-streams.js";
 import {
   CLEAN_RAW,
   CLEAN_TEXT,
@@ -64,6 +65,8 @@ interface AppOptions {
   /** Destino de log que lança nas linhas com estas mensagens (o log nunca derruba a análise). */
   readonly throwOn?: readonly string[];
   readonly authorization?: string;
+  /** O registro dos streams abertos (S-5a): o encerramento no SIGTERM os fecha. */
+  readonly streams?: OpenStreams;
 }
 
 function analysisApp(options: AppOptions = {}) {
@@ -85,7 +88,7 @@ function analysisApp(options: AppOptions = {}) {
     limits: fakes.limits,
     corsAllowedOrigins: [ORIGIN],
     logger: lines === undefined && throwOn.length === 0 ? false : { level: "trace", stream },
-    analysis: { job: options.job ?? harness.job, criteria: repository },
+    analysis: { job: options.job ?? harness.job, criteria: repository, ...(options.streams === undefined ? {} : { streams: options.streams }) },
   });
   app = instance;
   return { app: instance, harness, repository, rate: fakes.rate, quota: fakes.quota };
@@ -641,5 +644,64 @@ describe("cliente que desconecta (socket real)", () => {
     expect(messages(lines)).not.toContain("erro_interno");
     const health = await app.inject({ method: "GET", url: "/health" });
     expect(health.statusCode).toBe(200);
+  });
+});
+
+describe("encerramento no SIGTERM com uma análise em voo (S-5a, condição S5a-7)", () => {
+  function gatedJob(report: AnalysisReport) {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let finished: () => void = () => undefined;
+    const done = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
+    const run = async (input: AnalyzeJobInput) => {
+      input.onStage("recebido", 0);
+      await gate;
+      setImmediate(finished);
+      return report;
+    };
+    return { job: { run }, release, done };
+  }
+
+  test("o stream aberto recebe o error SERVICO_INDISPONIVEL e o fim; o result que chega depois não é escrito", async () => {
+    const report = await validReport();
+    const streams = new OpenStreams();
+    const gated = gatedJob(report);
+    const { app } = analysisApp({ job: gated.job, streams });
+    const response = post(app, body());
+    for (let i = 0; i < 1_000 && streams.size === 0; i += 1) await setImmediatePromise();
+    expect(streams.size).toBe(1);
+    expect(streams.closeAll()).toBe(1);
+    const res = await response;
+    const events = parseSse(res.body);
+    expect(events.map((event) => event.type)).toEqual(["stage", "error"]);
+    const terminal = terminalOf(events);
+    expect(terminal).toMatchObject({ type: "error", error: { code: "SERVICO_INDISPONIVEL", retryAfterSeconds: null } });
+    // O id do servidor (UUID), como em todo ApiError da API.
+    expect(terminal.type === "error" ? terminal.error.requestId : null).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    gated.release();
+    await gated.done;
+    expect(streams.size).toBe(0);
+  });
+
+  test("a requisição que chega com o encerramento em curso fecha o stream na hora", async () => {
+    const report = await validReport();
+    const streams = new OpenStreams();
+    streams.closeAll();
+    const gated = gatedJob(report);
+    const { app } = analysisApp({ job: gated.job, streams });
+    const res = await post(app, body());
+    expect(terminalOf(parseSse(res.body))).toMatchObject({ type: "error", error: { code: "SERVICO_INDISPONIVEL" } });
+    gated.release();
+    await gated.done;
+  });
+
+  test("sem o registro (o padrão), a análise segue como antes", async () => {
+    const { app } = analysisApp();
+    const res = await post(app, body());
+    expect(terminalOf(parseSse(res.body)).type).toBe("result");
   });
 });

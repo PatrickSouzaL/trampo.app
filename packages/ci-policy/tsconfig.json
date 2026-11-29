@@ -5,7 +5,9 @@
     "moduleResolution": "NodeNext",
     "noPropertyAccessFromIndexSignature": true,
     "types": ["node"],
-    "noEmit": true
+    "noEmit": true,
+    // O check-image.ts roda direto no Node (job image), que só resolve o import com a extensão .ts.
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
 }

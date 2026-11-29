@@ -8,19 +8,22 @@ import { randomUUID } from "node:crypto";
 
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "@fastify/type-provider-zod";
 import { HTTP_BODY_MAX_BYTES } from "@trampo/contracts/limits";
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 
 import type { DailyQuotaGuard, RateLimitGuard } from "../application/limits/limit-guards.js";
 import type { AccessTokenVerifier } from "../application/ports/access-token-verifier.js";
 import { apiError } from "./api-error.js";
 import { createAuthHook } from "./edge/auth.js";
 import { edgeClientErrorHandler } from "./edge/client-error.js";
+import { clientIpReader } from "./edge/client-ip.js";
+import type { ClientIpSource } from "./edge/client-ip-mode.js";
 import { createCorsHook } from "./edge/cors.js";
 import { createDailyQuotaPreHandler } from "./edge/daily-quota.js";
 import { mediaTypeHook } from "./edge/media-type.js";
 import { createRateLimitHook } from "./edge/rate-limit.js";
 import { EDGE_TIMEOUTS, type EdgeTimeouts } from "./edge/timeouts.js";
 import { createLoggerOptions, type LoggerConfig } from "./logging/log-policy.js";
+import { createTelemetrySummaryHook, type TelemetrySummaryOptions } from "./logging/telemetry-summary.js";
 import { type AccountRouteOptions, accountRoutes } from "./routes/account.js";
 import { type AnalysisRouteOptions, analyzeRoutes } from "./routes/analyze.js";
 import { type AuthRouteOptions, authRoutes } from "./routes/auth.js";
@@ -55,6 +58,16 @@ export interface BuildAppOptions {
   readonly corsAllowedOrigins?: readonly string[];
   /** IPs ou CIDRs dos saltos de proxy reais (ADR-007 D5). Padrão: `false` (ignora X-Forwarded-For). */
   readonly trustProxy?: false | readonly string[];
+  /**
+   * De onde vem o `request.clientIp` (S-5a, emenda da sessão 36 do ADR-007 D5): `socket` (o `request.ip`, padrão) ou
+   * `ultimo-xff` (a última entrada do X-Forwarded-For, o Cloud Run). O composeApp passa o modo validado no boot.
+   */
+  readonly clientIpSource?: ClientIpSource;
+  /**
+   * O resumo de telemetria no fim do pedido (F1-OBS-03; ADR-030 §8.2 D6): uma linha `telemetria_resumo` a cada 15
+   * minutos, no `onResponse`, sem timer. Sem a opção, nenhuma linha. O composeApp passa a telemetria do processo.
+   */
+  readonly telemetrySummary?: TelemetrySummaryOptions;
   /** Só para os testes encurtarem os prazos. Produção usa EDGE_TIMEOUTS. */
   readonly timeouts?: Partial<EdgeTimeouts>;
   /**
@@ -139,6 +152,14 @@ export function buildApp(options: BuildAppOptions) {
     knownRoutes.add(route.url);
   });
 
+  // O ponto único do IP do cliente (S-5a): o limitador antes do JWT e o rate limit por IP leem só este getter.
+  const readClientIp = clientIpReader(options.clientIpSource ?? "socket");
+  app.decorateRequest("clientIp", {
+    getter(this: FastifyRequest) {
+      return readClientIp(this);
+    },
+  });
+
   // Só o parser JSON (secure-json-parse) fica registrado: text/plain sai (ADR-007 D1).
   app.removeContentTypeParser("text/plain");
   // Ordem do ADR-001 §5.1, da rejeição mais barata à mais cara, sem ler o corpo.
@@ -150,6 +171,12 @@ export function buildApp(options: BuildAppOptions) {
   // Rate limit só depois de um JWT válido: sem token, nenhum comando do Redis é gasto (ADR-014 D4).
   app.addHook("onRequest", createRateLimitHook(options.limits.rateLimit));
   app.decorate("dailyQuotaPreHandler", createDailyQuotaPreHandler(options.limits.dailyQuota));
+  if (options.telemetrySummary !== undefined) {
+    const summaryHook = createTelemetrySummaryHook(options.telemetrySummary);
+    app.addHook("onResponse", async (request) => {
+      summaryHook(request);
+    });
+  }
 
   // Validação de entrada E de saída com Zod: a resposta também é conferida contra o schema.
   app.setValidatorCompiler(validatorCompiler);
