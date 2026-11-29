@@ -446,6 +446,7 @@ describe("borda real do BFF e falha fechada (ADR-026 condições 3 e 4)", () => 
         CORS_ALLOWED_ORIGINS: EXTENSION,
         TRUST_PROXY: "false",
         API_BEHIND_PROXY: "false",
+        API_CLIENT_IP_SOURCE: "socket",
         AUTH_REFRESH_SEAL_KEYS: `r1k1:${random()}`,
         AUTH_REFRESH_SEAL_ACTIVE_KEY: "r1k1",
       },

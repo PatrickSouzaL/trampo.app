@@ -27,7 +27,7 @@ export function createRateLimitHook(guard: RateLimitGuard) {
     const rateClass = resolveRateLimitClass(request.routeOptions.config.rateLimit);
     const decision = await guard.check(rateClass, {
       userId: principal.userId,
-      clientAddress: clientAddressBucket(request.ip),
+      clientAddress: clientAddressBucket(request.clientIp),
     });
     if (decision.ok) return undefined;
     if (decision.reason === "limite_excedido") {

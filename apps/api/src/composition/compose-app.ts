@@ -8,8 +8,9 @@
 // derrubam a subida antes de abrir a porta, assim como a lista de `amr` fora da política (AllowedAmrConfigError: método
 // fora do ADR-004 D6, ou senha fora de NODE_ENV=test). Nenhuma mensagem repete valor de variável.
 //
-// BFF de autenticação (F1-API-07 07g, ADR-004 D4 a D8), também em falha fechada: `API_BEHIND_PROXY` ausente ou em
-// contradição com o TRUST_PROXY já validado (BehindProxyConfigError), anel do refresh inválido
+// BFF de autenticação (F1-API-07 07g, ADR-004 D4 a D8), também em falha fechada: o modo de IP incoerente (S-5a:
+// `API_CLIENT_IP_SOURCE`, `API_BEHIND_PROXY` e TRUST_PROXY, ou o `EDGE_AUTH_KEYS` presente; ClientIpModeConfigError), a
+// `SUPABASE_SECRET_KEY` presente (SupabaseSecretKeyError), anel do refresh inválido
 // (RefreshKeyringConfigError), idades fora da faixa (AuthSessionConfigError) e material de chave repetido entre o anel
 // da pretensão e o do refresh (KeyringReuseError). O GotrueEgress (orçamento e *bulkhead*), o limitador local e a
 // amostragem de log são um só por processo, compartilhados pelas três rotas.
@@ -74,6 +75,7 @@ import { createSupabaseAccountStore } from "../infrastructure/persistence/supaba
 import { createSupabaseAnalysisFeedbackStore } from "../infrastructure/persistence/supabase-analysis-feedback.js";
 import { createSupabaseAnalysisLog } from "../infrastructure/persistence/supabase-analysis-log.js";
 import { createSupabaseCriteriaRepository } from "../infrastructure/persistence/supabase-criteria-repository.js";
+import { assertNoSupabaseSecretKey } from "../infrastructure/supabase/secret-key-env.js";
 import { cryptoRandom } from "../infrastructure/random/crypto-random.js";
 import { createUpstashRestClient, type RedisTransactions } from "../infrastructure/redis/upstash-rest-client.js";
 import { createGotrueTokenClient } from "../infrastructure/supabase/gotrue-token-client.js";
@@ -82,11 +84,12 @@ import { InMemoryTelemetry } from "../infrastructure/telemetry/in-memory-telemet
 import { systemClock } from "../infrastructure/time/system-clock.js";
 import { buildApp, type BuildAppOptions } from "../presentation/build-app.js";
 import { AuthEnvSchema } from "../presentation/edge/auth-env.js";
-import { readApiBehindProxy } from "../presentation/edge/behind-proxy-env.js";
+import { readClientIpMode } from "../presentation/edge/client-ip-mode.js";
 import { EdgeEnvSchema } from "../presentation/edge/edge-env.js";
 import { createPreAuthLimiter } from "../presentation/edge/pre-auth-limit.js";
 import { createAuthLogSampler } from "../presentation/logging/auth-log-sampler.js";
 import type { AuthRouteOptions } from "../presentation/routes/auth.js";
+import { OpenStreams } from "../presentation/streaming/open-streams.js";
 
 const ServerEnvSchema = z.object({
   HOST: z.string().default("127.0.0.1"),
@@ -122,6 +125,8 @@ export interface ComposedApp {
   readonly app: ReturnType<typeof buildApp>;
   readonly host: string;
   readonly port: number;
+  /** Os streams SSE abertos da rota de análise: o encerramento no SIGTERM os fecha (S-5a). */
+  readonly streams: OpenStreams;
 }
 
 const titleSchema = safeText(JOB_TITLE_MAX_CHARS);
@@ -137,9 +142,12 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
   const auth = AuthEnvSchema.parse(source);
   // Vale para toda rota protegida: só sessão de login social entra (ADR-004 D6, F1-API-07 07d).
   const allowedAmr = readAllowedAmr(source);
-  // O limitador local das rotas públicas conta pelo `request.ip`: a declaração de proxy precisa concordar com o
-  // TRUST_PROXY, senão o limite vira global atrás do proxy (ADR-004 D8 item 4). Só valida: o valor não muda nada.
-  readApiBehindProxy(source, server.TRUST_PROXY);
+  // O modo de IP (S-5a): o limitador local das rotas públicas e o rate limit por IP contam pelo `request.clientIp`, e a
+  // declaração de proxy precisa concordar com a origem do IP e com o TRUST_PROXY, senão o limite vira global atrás do
+  // proxy (ADR-004 D8 item 4; emenda da sessão 36 do ADR-007 D5).
+  const clientIp = readClientIpMode(source, server.TRUST_PROXY);
+  // Nenhuma chave de alto privilégio no ambiente (ADR-029 D1; ADR-030 §8.3 condição 5).
+  assertNoSupabaseSecretKey(source);
   const authSession = readAuthSessionEnv(source);
   const salaryKeyring = parseSalaryKeyring(source["CRITERIA_SALARY_KEYS"] ?? "", source["CRITERIA_SALARY_ACTIVE_KEY"] ?? "");
   assertDisjointKeyrings(salaryKeyring, authSession.keyring);
@@ -203,6 +211,8 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
     ? null
     : composeLlm({ llm: options.llm, chain: source["LLM_PROVIDER_CHAIN"], limitsEnv, limitsRedis, extractorVersion, now });
 
+  // Os streams SSE abertos, que o encerramento no SIGTERM fecha (S-5a; composition/shutdown.ts).
+  const streams = new OpenStreams();
   const resolver = new FactResolver({ isSafeTitle: (value) => titleSchema.safeParse(value).success });
   const engine = new ScoringEngine();
   const job = new AnalyzeJob({
@@ -231,7 +241,8 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
     },
     corsAllowedOrigins: server.CORS_ALLOWED_ORIGINS,
     trustProxy: server.TRUST_PROXY,
-    analysis: { job, criteria, recorder },
+    clientIpSource: clientIp.source,
+    analysis: { job, criteria, recorder, streams },
     // O mesmo guarda (prazo e revalidação) lê para a análise e lê e grava para o portal.
     criteria: { repository: criteria },
     account: { service: account },
@@ -246,7 +257,7 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
     auth: authRoutes,
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
-  return { app, host: server.HOST, port: server.PORT };
+  return { app, host: server.HOST, port: server.PORT, streams };
 }
 
 interface AuthCompositionInput {

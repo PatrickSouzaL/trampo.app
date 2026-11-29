@@ -1,5 +1,5 @@
-// Balde do endereço do cliente para o limite por IP (ADR-014 D4). O `request.ip` do Fastify já respeita o
-// `trustProxy` do ADR-007. IPv4 mapeado em IPv6 vira IPv4; IPv6 conta pelo prefixo /64 (quem tem um /64 troca de
+// Balde do endereço do cliente para o limite por IP (ADR-014 D4), sobre o `request.clientIp` do modo de IP do boot
+// (S-5a, client-ip.ts). IPv4 mapeado em IPv6 vira IPv4; IPv6 conta pelo prefixo /64 (quem tem um /64 troca de
 // endereço à vontade); o que não é IP cai num balde único. O balde só vai ao Redis dentro de um HMAC (SR-17).
 import { isIPv4, isIPv6 } from "node:net";
 

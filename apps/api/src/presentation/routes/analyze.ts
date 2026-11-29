@@ -23,6 +23,7 @@ import type {
 } from "../../application/ports/criteria-repository.js";
 import { apiError, sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
+import type { OpenStreams } from "../streaming/open-streams.js";
 import { SSE_CONTENT_TYPE, SSE_HEADERS, SseStream } from "../streaming/sse-stream.js";
 
 export const ANALYZE_ROUTE = "/v1/analyze";
@@ -34,6 +35,11 @@ export interface AnalysisRouteOptions {
    * O gravador do histórico (ADR-031 D1). Padrão: nenhum. O composeApp não o liga até o consentimento (D6 e §7.2).
    */
   readonly recorder?: Pick<AnalysisRecorder, "record"> | null;
+  /**
+   * O registro dos streams abertos (S-5a, emenda da sessão 36 do ADR-007 D5): o encerramento no SIGTERM os fecha.
+   * Padrão: nenhum. O composeApp sempre o passa.
+   */
+  readonly streams?: OpenStreams;
 }
 
 /** O que o preHandler carregou: os critérios e o dono (o `sub` verificado e o token desta requisição). */
@@ -154,12 +160,14 @@ export function createAnalyzeHandler(
   job: AnalysisRouteOptions["job"],
   loaded: LoadedCriteria,
   recorder: AnalysisRouteOptions["recorder"] = null,
+  streams: OpenStreams | null = null,
 ) {
   const options = { job, recorder };
   return async function analyzeHandler(request: FastifyRequest, body: AnalyzeJobRequest, reply: FastifyReply): Promise<FastifyReply> {
     const entry = loaded.get(request);
     if (entry === undefined) throw new Error("Rota de análise sem o preHandler dos critérios.");
     const sse = new SseStream();
+    streams?.track(sse, request.id);
     void streamAnalysis(options, request, body, entry, sse);
     // Sem hijack: os cabeçalhos que os hooks já puseram (CORS, vary) e o log de resposta continuam valendo.
     return reply.code(200).headers(SSE_HEADERS).type(SSE_CONTENT_TYPE).send(sse.readable);
@@ -168,7 +176,7 @@ export function createAnalyzeHandler(
 
 export const analyzeRoutes: FastifyPluginAsyncZod<AnalysisRouteOptions> = async (app, options) => {
   const loaded: LoadedCriteria = new WeakMap();
-  const handler = createAnalyzeHandler(options.job, loaded, options.recorder);
+  const handler = createAnalyzeHandler(options.job, loaded, options.recorder, options.streams ?? null);
   app.post(
     ANALYZE_ROUTE,
     {

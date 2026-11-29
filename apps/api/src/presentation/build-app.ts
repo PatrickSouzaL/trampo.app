@@ -8,13 +8,15 @@ import { randomUUID } from "node:crypto";
 
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from "@fastify/type-provider-zod";
 import { HTTP_BODY_MAX_BYTES } from "@trampo/contracts/limits";
-import Fastify from "fastify";
+import Fastify, { type FastifyRequest } from "fastify";
 
 import type { DailyQuotaGuard, RateLimitGuard } from "../application/limits/limit-guards.js";
 import type { AccessTokenVerifier } from "../application/ports/access-token-verifier.js";
 import { apiError } from "./api-error.js";
 import { createAuthHook } from "./edge/auth.js";
 import { edgeClientErrorHandler } from "./edge/client-error.js";
+import { clientIpReader } from "./edge/client-ip.js";
+import type { ClientIpSource } from "./edge/client-ip-mode.js";
 import { createCorsHook } from "./edge/cors.js";
 import { createDailyQuotaPreHandler } from "./edge/daily-quota.js";
 import { mediaTypeHook } from "./edge/media-type.js";
@@ -55,6 +57,11 @@ export interface BuildAppOptions {
   readonly corsAllowedOrigins?: readonly string[];
   /** IPs ou CIDRs dos saltos de proxy reais (ADR-007 D5). Padrão: `false` (ignora X-Forwarded-For). */
   readonly trustProxy?: false | readonly string[];
+  /**
+   * De onde vem o `request.clientIp` (S-5a, emenda da sessão 36 do ADR-007 D5): `socket` (o `request.ip`, padrão) ou
+   * `ultimo-xff` (a última entrada do X-Forwarded-For, o Cloud Run). O composeApp passa o modo validado no boot.
+   */
+  readonly clientIpSource?: ClientIpSource;
   /** Só para os testes encurtarem os prazos. Produção usa EDGE_TIMEOUTS. */
   readonly timeouts?: Partial<EdgeTimeouts>;
   /**
@@ -137,6 +144,14 @@ export function buildApp(options: BuildAppOptions) {
   }).withTypeProvider<ZodTypeProvider>();
   app.addHook("onRoute", (route) => {
     knownRoutes.add(route.url);
+  });
+
+  // O ponto único do IP do cliente (S-5a): o limitador antes do JWT e o rate limit por IP leem só este getter.
+  const readClientIp = clientIpReader(options.clientIpSource ?? "socket");
+  app.decorateRequest("clientIp", {
+    getter(this: FastifyRequest) {
+      return readClientIp(this);
+    },
   });
 
   // Só o parser JSON (secure-json-parse) fica registrado: text/plain sai (ADR-007 D1).

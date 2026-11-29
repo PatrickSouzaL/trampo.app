@@ -86,9 +86,11 @@ export default defineConfig({
         "src/presentation/edge/rate-limit.ts",
         "src/presentation/edge/daily-quota.ts",
         "src/presentation/edge/client-address.ts",
-        // Limitador local antes do JWT e API_BEHIND_PROXY (F1-API-07 07e, ADR-004 D8 item 4; ADR-014 D10).
+        // Limitador local antes do JWT (F1-API-07 07e, ADR-004 D8 item 4; ADR-014 D10).
         "src/presentation/edge/pre-auth-limit.ts",
-        "src/presentation/edge/behind-proxy-env.ts",
+        // O modo de IP e o ponto único do IP do cliente (S-5a, emenda da sessão 36 do ADR-007 D5).
+        "src/presentation/edge/client-ip-mode.ts",
+        "src/presentation/edge/client-ip.ts",
         // CORS por rota (F1-API-05 commit 4, ADR-021 D8.3): a origem da extensão só alcança EXTENSION_ROUTES.
         "src/presentation/edge/cors.ts",
         "src/presentation/api-error.ts",

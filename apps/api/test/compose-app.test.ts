@@ -38,7 +38,10 @@ import { SalaryKeyringConfigError, createSalaryCipher, parseSalaryKeyring } from
 import { WORKERS_AI_DEFAULT_MODEL, WorkersAiConfigError } from "../src/infrastructure/llm/cloudflare-workers-ai-extractor.js";
 import { GROQ_MODEL as GROQ_ADAPTER_MODEL, GroqConfigError } from "../src/infrastructure/llm/groq-extractor.js";
 import { PostgrestClientConfigError } from "../src/infrastructure/supabase/postgrest-user-client.js";
-import { BehindProxyConfigError } from "../src/presentation/edge/behind-proxy-env.js";
+import { SupabaseSecretKeyError } from "../src/infrastructure/supabase/secret-key-env.js";
+import { INVALID_ADDRESS_BUCKET } from "../src/presentation/edge/client-address.js";
+import { ClientIpModeConfigError } from "../src/presentation/edge/client-ip-mode.js";
+import { OpenStreams } from "../src/presentation/streaming/open-streams.js";
 import { InMemoryTelemetry } from "../src/infrastructure/telemetry/in-memory-telemetry.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { CLEAN_RAW, CLEAN_TEXT, GROQ_MODEL, REQUEST_ID } from "./application/fakes/analyze-job-harness.js";
@@ -59,6 +62,9 @@ const SALARY_KEY = randomBytes(32).toString("base64url");
 const PEPPER = randomBytes(32).toString("base64url");
 const REFRESH_KEY = randomBytes(32).toString("base64url");
 const LEGACY_KEY_PREFIX = "eyJhbGciOiJIUzI1NiJ9";
+// Canários das variáveis mortas (S-5a), montados em tempo de execução (cuidados 14 e 38 do TRILHAS).
+const EDGE_KEYS_CANARY = `k1.${"canario"}-de-borda`;
+const SECRET_KEY_CANARY = `sb_secret_${"canario"}-123`;
 const SALARY = { minimum: 9_000, currency: "BRL", period: "mes", importance: weighted(3) } as const;
 
 let postgrest: FakePostgrest;
@@ -93,6 +99,7 @@ function environment(over: Record<string, string | undefined> = {}): Environment
     CORS_ALLOWED_ORIGINS: "",
     TRUST_PROXY: "false",
     API_BEHIND_PROXY: "false",
+    API_CLIENT_IP_SOURCE: "socket",
     AUTH_REFRESH_SEAL_KEYS: `r1k1:${REFRESH_KEY}`,
     AUTH_REFRESH_SEAL_ACTIVE_KEY: "r1k1",
     ...over,
@@ -200,6 +207,33 @@ describe("aceite: boot com o ambiente completo", () => {
       headers: { "x-forwarded-for": "203.0.113.9", authorization: `Bearer ${token}` },
     });
     expect(res.json()).toEqual({ ip: expected });
+  });
+
+  // S-5a (ADR-030 §8.2 D2; emenda da sessão 36 do ADR-007 D5): o modo do ambiente chega ao buildApp.
+  test.each([
+    ["203.0.113.7, 198.51.100.9", "198.51.100.9"],
+    [undefined, INVALID_ADDRESS_BUCKET],
+  ])("API_CLIENT_IP_SOURCE=ultimo-xff chega ao buildApp: com X-Forwarded-For %j, o IP do cliente é %s, nunca o socket", async (xff, expected) => {
+    const token = await signToken(key, supabaseClaims(`${postgrest.url.origin}/auth/v1`, { sub: OWNER }));
+    const instance = boot({ API_CLIENT_IP_SOURCE: "ultimo-xff", API_BEHIND_PROXY: "true" });
+    instance.app.get("/probe/ip", async (request) => ({ ip: request.clientIp }));
+    const res = await instance.app.inject({
+      method: "GET",
+      url: "/probe/ip",
+      remoteAddress: "10.0.0.7",
+      headers: { authorization: `Bearer ${token}`, ...(xff === undefined ? {} : { "x-forwarded-for": xff }) },
+    });
+    expect(res.json()).toEqual({ ip: expected });
+  });
+
+  test("o registro dos streams sai do boot e é o da rota de análise: com o encerramento em curso, o stream fecha na hora", async () => {
+    const token = await storeOwnerCriteria();
+    const instance = boot();
+    expect(instance.streams).toBeInstanceOf(OpenStreams);
+    instance.streams.closeAll();
+    const res = await analyze(instance, { authorization: `Bearer ${token}` });
+    const terminal = events(res.body).filter((event) => event.type !== "stage");
+    expect(terminal).toMatchObject([{ type: "error", error: { code: "SERVICO_INDISPONIVEL" } }]);
   });
 
   test("a versão do extrator sem LLM usa o prompt p0", () => {
@@ -608,11 +642,20 @@ describe("falha fechado no boot", () => {
     ["AUTH_ALLOWED_AMR com senha e NODE_ENV=production", { AUTH_ALLOWED_AMR: "password", NODE_ENV: "production" }, AllowedAmrConfigError],
     ["AUTH_ALLOWED_AMR com otp", { AUTH_ALLOWED_AMR: "oauth,otp", NODE_ENV: "test" }, AllowedAmrConfigError],
     // F1-API-07 07g (ADR-004 D5 e D8 item 4): o anel do refresh, as idades e o API_BEHIND_PROXY no boot.
-    ["sem API_BEHIND_PROXY fora de NODE_ENV=test", { API_BEHIND_PROXY: undefined }, BehindProxyConfigError],
-    ["sem API_BEHIND_PROXY com NODE_ENV=production", { API_BEHIND_PROXY: undefined, NODE_ENV: "production" }, BehindProxyConfigError],
-    ["API_BEHIND_PROXY=true com TRUST_PROXY=false", { API_BEHIND_PROXY: "true" }, BehindProxyConfigError],
-    ["API_BEHIND_PROXY=false com os saltos do proxy", { TRUST_PROXY: "10.0.0.0/8" }, BehindProxyConfigError],
-    ["API_BEHIND_PROXY fora de true e false", { API_BEHIND_PROXY: "sim" }, BehindProxyConfigError],
+    ["sem API_BEHIND_PROXY fora de NODE_ENV=test", { API_BEHIND_PROXY: undefined }, ClientIpModeConfigError],
+    ["sem API_BEHIND_PROXY com NODE_ENV=production", { API_BEHIND_PROXY: undefined, NODE_ENV: "production" }, ClientIpModeConfigError],
+    ["API_BEHIND_PROXY=true com TRUST_PROXY=false", { API_BEHIND_PROXY: "true" }, ClientIpModeConfigError],
+    ["API_BEHIND_PROXY=false com os saltos do proxy", { TRUST_PROXY: "10.0.0.0/8" }, ClientIpModeConfigError],
+    ["API_BEHIND_PROXY fora de true e false", { API_BEHIND_PROXY: "sim" }, ClientIpModeConfigError],
+    // S-5a (ADR-030 §8.3 condições 3 e 5; emenda da sessão 36 do ADR-007 D5): o modo de IP e as variáveis mortas.
+    ["sem API_CLIENT_IP_SOURCE fora de NODE_ENV=test", { API_CLIENT_IP_SOURCE: undefined }, ClientIpModeConfigError],
+    ["API_CLIENT_IP_SOURCE=cloudflare (o plano do Koyeb)", { API_CLIENT_IP_SOURCE: "cloudflare" }, ClientIpModeConfigError],
+    ["ultimo-xff com TRUST_PROXY", { API_CLIENT_IP_SOURCE: "ultimo-xff", API_BEHIND_PROXY: "true", TRUST_PROXY: "10.0.0.0/8" }, ClientIpModeConfigError],
+    ["ultimo-xff com API_BEHIND_PROXY=false", { API_CLIENT_IP_SOURCE: "ultimo-xff" }, ClientIpModeConfigError],
+    ["EDGE_AUTH_KEYS vazia", { EDGE_AUTH_KEYS: "" }, ClientIpModeConfigError],
+    ["EDGE_AUTH_KEYS com um anel", { EDGE_AUTH_KEYS: EDGE_KEYS_CANARY }, ClientIpModeConfigError],
+    ["SUPABASE_SECRET_KEY presente", { SUPABASE_SECRET_KEY: SECRET_KEY_CANARY }, SupabaseSecretKeyError],
+    ["SUPABASE_SECRET_KEY vazia", { SUPABASE_SECRET_KEY: "" }, SupabaseSecretKeyError],
     ["sem AUTH_REFRESH_SEAL_KEYS", { AUTH_REFRESH_SEAL_KEYS: undefined }, RefreshKeyringConfigError],
     ["sem AUTH_REFRESH_SEAL_ACTIVE_KEY", { AUTH_REFRESH_SEAL_ACTIVE_KEY: undefined }, RefreshKeyringConfigError],
     ["kid do refresh fora de [a-z0-9]{1,16}", { AUTH_REFRESH_SEAL_KEYS: `R1:${REFRESH_KEY}`, AUTH_REFRESH_SEAL_ACTIVE_KEY: "R1" }, RefreshKeyringConfigError],
@@ -633,7 +676,7 @@ describe("falha fechado no boot", () => {
     }
     expect(error).toBeInstanceOf(kind);
     const message = String((error as Error).message);
-    for (const secret of [SALARY_KEY, REFRESH_KEY, PEPPER, UPSTASH_TOKEN, "sb_secret_vazada-123", LEGACY_KEY_PREFIX, "r1k1", "r2", "k2"]) {
+    for (const secret of [SALARY_KEY, REFRESH_KEY, PEPPER, UPSTASH_TOKEN, "sb_secret_vazada-123", LEGACY_KEY_PREFIX, "r1k1", "r2", "k2", EDGE_KEYS_CANARY, SECRET_KEY_CANARY, "10.0.0.0"]) {
       expect(message).not.toContain(secret);
     }
   });
@@ -1064,8 +1107,8 @@ describe("BFF de autenticação no boot (F1-API-07 07g; ADR-004 D4 a D8)", () =>
     expect(gotrue.requests).toHaveLength(0);
   });
 
-  test("API_BEHIND_PROXY vazio com NODE_ENV=test sobe (a pilha de teste não exige a variável)", async () => {
-    const instance = bootAuth({ API_BEHIND_PROXY: undefined, NODE_ENV: "test" });
+  test("API_BEHIND_PROXY e API_CLIENT_IP_SOURCE vazios com NODE_ENV=test sobem (a pilha de teste não exige as variáveis)", async () => {
+    const instance = bootAuth({ API_BEHIND_PROXY: undefined, API_CLIENT_IP_SOURCE: undefined, NODE_ENV: "test" });
     expect((await instance.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
   });
 
