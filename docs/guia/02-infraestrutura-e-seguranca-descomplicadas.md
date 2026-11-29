@@ -274,4 +274,11 @@ Até aqui, o portal e a API só rodaram na sua máquina. O [ADR-030-hosting](../
 
 **Estado:** proposta. As contas, o domínio e uma sonda de medição (sem segredo real) são o *HITL-QUEUE §HITL-047*.
 
+**Atualização (sessões 34 e 36): Cloud Run, sem Cloudflare.** O humano escolheu o **Google Cloud Run** em `us-east4` para a API, sem domínio próprio e sem Cloudflare. O que mudou no código (S-5a e S-5b):
+- **o IP de quem chama:** todo pedido passa pelo *front end* do Google, que deve acrescentar o IP real **no fim** do cabeçalho `X-Forwarded-For` (o começo é do cliente, que pode inventar). No modo `ultimo-xff`, a API lê só a última entrada, confere que é um IP e, se não for, põe o pedido num balde único, nunca no endereço do *front end*. Esse modo só liga depois de a sonda provar o comportamento do Google;
+- **o desligamento:** quando o Cloud Run manda parar, a API fecha os streams abertos com um aviso inteiro ("serviço indisponível"), fecha o servidor e sai em menos de 8 s;
+- **a imagem:** um contêiner só com o código compilado e as dependências de produção, sem `.env`, sem testes e sem as ferramentas de lint, rodando sem privilégio. O CI constrói e varre a imagem a cada PR, mas nunca a publica: o deploy da Fase 1 é feito pelo humano, da estação;
+- **as métricas:** a cada 15 minutos, no fim de um pedido, uma linha de log com os contadores (nenhum identificador);
+- **a sonda:** uma imagem pequena, sem nenhum segredo, que mede o IP, o caminho e o SSE no Cloud Run antes do deploy real (*hospedagem-s5* §7).
+
 Próximo: [03-mapa-completo-de-arquivos](03-mapa-completo-de-arquivos.md).
