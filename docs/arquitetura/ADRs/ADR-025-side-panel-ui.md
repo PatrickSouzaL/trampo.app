@@ -418,3 +418,80 @@ Condições: (1) nenhuma barreira do BFF falso some nem afrouxa, e nenhum roteir
 ## Emenda da sessão 34 (2026-11-27): D10, o `ApiError` aceito sem comparar o `requestId` (F1-EXT-09)
 
 Pelo [ADR-017-analyze-job-and-stream](ADR-017-analyze-job-and-stream.md) (emenda da sessão 34, opção b): o Service Worker aceita o `ApiError` do servidor que passa no `ApiErrorSchema`, com qualquer `requestId` (UUID ou nulo), no corpo do status antes do stream e no evento `error`. A regra "nulo ou o do pedido" sai: a API real põe o id do servidor (o do log), e a comparação recusava todo erro real. A tabela do D10 não muda em mais nada: o 401 só renova com o `ApiError` `NAO_AUTENTICADO`, o corpo fora do contrato vira o código pelo status, e o painel nunca mostra o `message` do servidor. O "Código do pedido" passa a ser, no erro do servidor, o id que casa com o log da API.
+
+## 6.7 Avaliação "concordo/discordo" no painel (F1-EXT-10, desenho de 2026-11-29, sessão 38)
+
+`[ARCHITECT]` + `[APPSEC]`, antes do código. Base: o [ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) D4 (a rota, o 404 sem oráculo e a classe `feedback`) e §7.3 (fatia 4); o [ADR-004-extension-auth](ADR-004-extension-auth.md) D10 (B1 a B5, B9) e D11.4; o D10 e o §6.6 deste ADR (a renovação no 401 e a regra do código sem token). **Nenhum contrato público muda:** o `AnalysisFeedbackRequestSchema`, o `analysisFeedbackPath` e o `ApiErrorSchema` ficam como estão. O manifesto, a CSP, o extrator e as versões de prompt e de guarda também não mudam, e o BFF não muda.
+
+#### D28. Mensagens novas na porta `trampo/sidepanel/v1` (Zod nas duas pontas; o `PROTOCOL_VERSION` fica 1, porque o painel e o SW saem no mesmo build, como no `analisar`)
+- **Painel → SW, `avaliar`:** `z.strictObject({ kind: "avaliar", analysisId: z.uuid(), agreement, reason })`, com o `agreement` e o `reason` tirados do `AnalysisFeedbackRequestSchema.shape` (o motivo é um enum fechado e anulável, sem texto livre). Um `refine` impõe o motivo **só com "discordo"** (com "concordo", `reason: null`). Chave extra, id fora do UUID ou motivo com "concordo" derrubam a porta (SR-10).
+- **SW → painel, `avaliacao`:** `z.strictObject({ kind: "avaliacao", analysisId: z.uuid(), resultado, requestId: z.uuid().nullable() })`, com `resultado` em `registrada | nao_guardada | nao_confirmada | sem_sessao | falha`. O `requestId` é o do `ApiError` do servidor, quando houver um no contrato (cuidado 40), ou `null`. Nenhum texto do servidor vai ao painel.
+
+#### D29. O SW só avalia o relatório que entregou àquela porta
+- O `analysis-service` registra, por porta, o `analysisId` de cada `result` que o `PanelHub` entregou a ela (um `WeakMap`; o `broadcast` passa a avisar cada porta que recebeu). A leitura sai pelo `deliveredReport(port)`. Uma porta que entrou depois do resultado não tem relatório, e a que caiu sai com a GC.
+- O `feedback-service` (novo, `src/api/feedback-service.ts`) recebe o `avaliar` já validado e, **antes de qualquer rede**:
+  1. confere que o `analysisId` é o `deliveredReport(port)`. Se não for (um painel comprometido, um id digitado ou de outra aba, ou a corrida com um resultado novo), ignora sem resposta e sem rede, com o log `avaliacao_fora_do_relatorio`. A corrida legítima não perde nada: o resultado novo já zerou a avaliação no painel (D32);
+  2. aceita uma avaliação em curso por porta (`avaliacao_em_curso` para a segunda, sem resposta; a em curso responde);
+  3. sem o `api` (build sem origens): `falha`, log `avaliacao_sem_api`;
+  4. sem token: a regra do §6.6 D27 (`hasSession()` falso dá `sem_sessao`; verdadeiro, ou leitura que lança, dá `nao_confirmada`), log `avaliacao_sem_token`.
+- **O consentimento de envio não é portão da avaliação.** O aviso do D2 trata da saída do **texto da vaga**, e a avaliação leva só o id da análise, o acordo e um motivo de lista fechada, por clique explícito do usuário. A retirada do consentimento deixa o relatório na tela (§6.3 D17), e a avaliação dele continua possível.
+
+#### D30. A rota na lista `ROUTES` do `api-client` (o `fetch` continua só ali, B2 e B9)
+- A `ROUTES` ganha a entrada pelo **padrão** `ANALYSIS_FEEDBACK_ROUTE`, com Bearer, o `AnalysisFeedbackRequestSchema` e 16 KiB de resposta (o 204 é vazio; o erro é o `ApiError`). A `ApiCall` ganha a variante `{ path: ANALYSIS_FEEDBACK_ROUTE, analysisId, body, accessToken }`. O caminho concreto sai **só** do `analysisFeedbackPath(analysisId)` do contrato, que lança fora do UUID, e o lançamento vira `pedido_recusado` (nada sai). O padrão nunca é enviado como caminho: um `path` cru igual ao caminho concreto, sem a variante, não está na lista.
+- Vai pelo `post` de sempre: 10 s, as opções do B9 e só `content-type` e `authorization`. O BFF não muda. O `AuthConfig.api` do `auth-service` continua `Pick<ApiClient, "post">`.
+
+#### D31. Cada resposta (tabela do `feedback-service`)
+
+| Resposta da API | `resultado` | `requestId` ao painel | Log |
+|---|---|---|---|
+| 204 | `registrada` | `null` | nenhum |
+| 404 com o `ApiError` `PROIBIDO` (a análise não guardada, o caso normal com o histórico desligado, ou de outro dono, sem oráculo) | `nao_guardada` | o do servidor | nenhum |
+| 401 com o `ApiError` `NAO_AUTENTICADO` | `onUnauthorized(1, token do envio)` e o mesmo pedido de novo com o token novo; o 2º 401 chama `onUnauthorized(2, token do reenvio)` e dá `sem_sessao` | o do servidor | `avaliacao_recusada` |
+| 401 e a renovação sem token | a regra do D27: `sem_sessao` sem sessão; `nao_confirmada` com ela ou na dúvida | o do 1º 401 | `avaliacao_recusada` ou `avaliacao_indisponivel` |
+| 429, 5xx, `sem_resposta` e `resposta_ilegivel` | `nao_confirmada` (o upsert é idempotente: repetir é seguro) | o do servidor, se houver | `avaliacao_indisponivel` |
+| qualquer outro status (200, 400, 403, 404 sem `PROIBIDO`, 413…) e `pedido_recusado` | `falha` | o do servidor, se houver | `avaliacao_violacao` |
+| dependência que lança | `falha` | `null` | `avaliacao_falha_interna` |
+
+- Não há 3º envio (o tipo `1 | 2` do `onUnauthorized`). O log leva só motivos da lista fechada `FEEDBACK_LOG_REASONS`, nunca o `analysisId`, o token, o status nem o corpo (T23). A resposta vai só à porta que pediu.
+
+#### D32. O estado no painel (`panel-state.ts`, puro)
+- `PanelState.avaliacao`: `{ estado: "livre" }`, `{ estado: "enviando", desde }` ou `{ estado: "resposta", resultado, requestId }`. Só em memória, nunca em `storage` (B1).
+- **Zera sempre que a `analise` muda** (outro relatório, um `stage`, um erro, a captura, o clique em "Analisar", a queda e o teto do envio): a avaliação é do relatório que está na tela. A retirada do consentimento não muda a `analise` concluída, então não zera.
+- **`feedbackView(state)`** (o mesmo para a tela e para o redutor, como o `analysisControl`): nada sem conexão pronta ou sem relatório na tela. Com relatório, mostra a resposta (se houver), o "enviando" e a oferta dos botões. A oferta exige o `api` do `ready`, a sessão autenticada, nenhum envio em curso e nenhuma resposta final (`registrada` e `nao_guardada` são finais; `nao_confirmada`, `sem_sessao` e `falha` deixam tentar de novo).
+- **Clique `avaliar { agreement, reason, agora }`:** aceito só com a oferta e com o motivo só em "discordo". O App posta `{ kind: "avaliar", analysisId, agreement, reason }` **só quando o redutor aceitaria**, com o `analysisId` lido do relatório na tela (nunca de um campo). O duplo clique não manda dois pedidos: o primeiro tira os botões da tela, e o SW recusa o segundo em curso.
+- **A resposta `avaliacao`:** vale só com o envio em curso e o mesmo `analysisId` do relatório na tela; fora disso é ignorada (a resposta atrasada de um relatório que já saiu). Não é violação de contrato: a forma é do contrato.
+- **Teto `AVALIANDO_TETO_MS = 40_000`:** 3 × o `API_CLIENT_POLICY.timeoutMs` (o envio, a renovação e o reenvio) + 10 s, preso por teste (o painel nunca importa `src/api`). No teto, ou com o relógio que volta, a resposta vira `nao_confirmada` local, sem `requestId`. O tique é o mesmo intervalo de 1 s, armado também enquanto a avaliação estiver em curso.
+
+#### D33. Textos (`texts.ts`, catálogos exaustivos por enum)
+- A pergunta "Você concorda com esta nota?"; "Concordo com a nota" e "Discordo da nota"; um rótulo por motivo do contrato e "Sem motivo"; "Enviando a sua avaliação…".
+- Por resultado: `registrada` "Avaliação registrada. Obrigado!"; `nao_guardada` "Esta análise não foi guardada, então não dá para avaliá-la." com o convite "Para avaliar as próximas, entre no portal do Trampo, abra Conta e ligue a opção 'Guardar o meu histórico por 90 dias'." **em texto, sem link** (o lint do D5 continua valendo); `nao_confirmada` "A avaliação não foi confirmada. Tente de novo."; `sem_sessao` "A sua sessão não foi aceita. Entre de novo para avaliar."; `falha` "Não deu para registrar a avaliação.". O `requestId` aparece como "Código do pedido", como no erro da análise.
+- Todos entram no teste de "nenhum link, nenhum `<` ou `>`".
+
+#### D34. Barreiras e superfície
+- **B1 a B5 intactas:** o painel não ganha rede, armazenamento nem import de `src/auth` ou `src/api`. A avaliação passa pela porta, o motivo escolhido pelo usuário fica num `<select>` local do componente, e o clique só avisa o App. O manifesto e a CSP do painel não mudam.
+- **Nenhum texto livre** sai do painel (o motivo é enum), e nenhum texto do servidor entra (só o código do resultado e o `requestId`).
+
+#### `[APPSEC]` sobre o desenho (sem veto; condições numeradas)
+1. O `avaliar` é estrito, com o `refine` do motivo: chave extra, id fora do UUID e motivo com "concordo" derrubam a porta (teste do protocolo e do `worker-port`).
+2. O SW só manda o `analysisId` do último relatório entregue àquela porta. O id de outro relatório, de outra porta ou de porta sem relatório não sai (teste de unidade com o `api` espião, sem nenhuma chamada).
+3. O caminho só sai do `analysisFeedbackPath`; o Bearer só pelo `AccessTokenSchema`; nenhum cabeçalho novo; as opções do B9 (teste do `api-client`).
+4. O 401 renova com o token capturado no envio e reenvia uma vez; o 2º 401 chama o `onUnauthorized(2)` com o token do reenvio; nunca um 3º envio (teste).
+5. O painel nunca mostra o `message` do servidor, e o "Código do pedido" é o do servidor (o BFF falso carimba o id dele, cuidado 40).
+6. Um envio por vez e por relatório: o duplo clique dá um pedido só no BFF falso (E2E), e o estado nunca vai a `storage` (lint B1 e o E2E das áreas de armazenamento).
+7. O texto do 404 não tem link nem URL (teste do catálogo e o E2E que varre o DOM).
+8. O log só com a lista fechada, sem o `analysisId` (teste).
+
+#### Plano de testes e mutação
+- **Unidade, antes do código:** o protocolo (as duas mensagens, o `refine`); o `worker-port` (`onRate`); o `api-client` (a rota pelo contrato, o UUID, os cabeçalhos, os códigos); o `panel-hub` (o aviso por porta entregue); o `analysis-service` (o `deliveredReport`); o `feedback-service` (a tabela do D31 inteira, a ordem dos portões, o 401 com a renovação); o redutor e o `feedbackView` (a oferta, o motivo, o teto, a resposta atrasada, o zerar), e a busca em largura do invariante com as ações novas; os textos.
+- **E2E no Edge, 3 rodadas:** a rota no BFF falso imitando a API real (as barreiras de sempre, o corpo de 256 bytes, o parâmetro UUID, o 404 `PROIBIDO` sem oráculo com o id do servidor, a análise "guardada" só quando o falso foi mandado guardar) e os roteiros 429, 503 e 401; no `analysis.e2e.test.ts`, o 204, o 404 da análise não guardada, o 429, o 503, o 401 com a renovação e o duplo clique; no `panel.e2e.test.ts` (porta falsa), o que o painel posta e os relatórios hostis de novo.
+- **Mutação `mut_ext10.py`:** o id digitado aceito; o id de outro relatório aceito no SW; o motivo com "concordo"; o segundo envio permitido; o estado em `storage`; o 404 com o texto do 503; o `ApiError` sem o id do servidor; a rota fora do contrato; e as regras do D31 e do D32, uma a uma.
+
+#### Implementação da §6.7 (2026-11-29, sessão 38)
+- **Código:** `src/messaging/protocol.ts` (o `avaliar` com o `refine`, a `avaliacao`, o `FEEDBACK_RESULTS`), `src/messaging/worker-port.ts` (o `onRate` com a porta e só os três campos), `src/messaging/panel-hub.ts` (o `send` diz se entregou; o `broadcast` avisa cada porta que recebeu), `src/api/api-client.ts` (a rota pelo padrão, com o `concretePath` do contrato; o `analysisId` recusado nas rotas sem parâmetro), `src/api/analysis-service.ts` (o `deliveredReport`), `src/api/feedback-service.ts` (novo), `src/panel/panel-state.ts` (a `avaliacao`, o `feedbackView`, o `acceptsFeedback`, o zerar pela identidade da `analise` e o teto), `src/panel/texts.ts`, `Analysis.tsx` (o `Feedback`, com `key` por relatório), `App.tsx` e `background.ts`.
+- **Ajustes ao desenho, decididos na implementação:**
+  - **D31:** o 401 **sem** o `ApiError` `NAO_AUTENTICADO` vira `nao_confirmada` (`avaliacao_indisponivel`), e não `falha`: a ambiguidade nunca empurra para um novo login (T30), como no `codeForStatus` da análise;
+  - **D32:** o App não confere mais o `acceptsFeedback` antes de postar. O mutante Q-01 (o App posta sem conferir) sobreviveu por ser **equivalente**: os botões só existem com a oferta do `feedbackView` (o mesmo critério do redutor), o "Concordo" sempre manda o motivo nulo, e o React tira os botões no mesmo evento do clique. A trava redundante saiu, como as do 04b-1; o redutor e o SW (uma avaliação em curso por porta, e o `refine` que derruba a porta) continuam.
+- **BFF falso:** a rota com as barreiras de sempre e a regex fechada do caminho cru (`..`, `%2F`, a barra dupla, as maiúsculas e a query dão o 404 de rota desconhecida), o corpo de até 256 bytes, o JSON declarado, o Bearer de sessão viva, o parâmetro e o corpo do contrato, o 404 `PROIBIDO` com o id do servidor, e os roteiros `historico` (a análise do stream padrão fica guardada) e `feedback` (`401`, `429` e `503`). A regra de vazamento (`leaks.ts`) passou a esperar o Bearer também na avaliação, e os três testes que comparam os contadores do falso ganharam `feedback: { ok: 0, recusado: 0 }` (os fluxos de login não avaliam).
+- **Provas:** testes antes do código (vermelhos pelos módulos e funções ausentes, pela rota fora da lista e pelo `analysisId` aceito no logout). Extensão com **2.326 testes** e 100% nas 4 métricas (o `test/e2e/support/**` também); typecheck e lint verdes; a varredura B5 do `manifest.test.ts` e o lint B1 de novo. **E2E no Edge: 3 rodadas de 159/159** com o código final (o painel com a porta falsa, 7 casos: o que posta, o motivo, o duplo clique, o 404 a 320 px sem rolagem, a resposta de outro relatório, a forma errada que derruba a porta, e o teto de 40 s pelo relógio falso; o SW real com o BFF falso, 6 casos: o 404 com o id do servidor e sem link, o 204 com o motivo, o 429 e o 503 com a 3ª tentativa, o 401 com a renovação, o duplo clique com um pedido só, e outra porta sem relatório entregue que não manda nada).
+- **Mutação, em primeiro plano, com `anchors_check`, `git add` e `tree_check` antes e depois:** `mut_ext10.py` (scratchpad da sessão 38) **52/52**: K- 5, W- 1, A- 6, D- 4, F- 15, U- 12, X- 2, L- 1 (o `sessionStorage` no App barrado pelo lint B1) e Q- 6 pelo E2E (lotes de 3 e 4). Na 1ª rodada, o D-02 (o relatório registrado sem ter chegado) sobreviveu, mascarado pelo `hub.has` do `deliveredReport`: o contrato do `broadcast` ganhou o teste próprio (`test/panel-hub.test.ts`). O Q-01 saiu como equivalente (acima).
+- **`[APPSEC]`:** as 8 condições cumpridas, cada uma com teste e mutante: (1) K-01 a K-03; (2) F-01, D-01 a D-04 e Q-07; (3) A-01 a A-06; (4) F-07 a F-09; (5) F-06, K-04 e K-05; (6) F-02, F-03, U-11, L-01 e os dois duplos cliques do E2E; (7) X-01, X-02 e o E2E que varre o DOM; (8) F-13. Nenhuma fronteira nova: a rota e o Bearer já estavam no T38 e no SR-21. Sem veto.

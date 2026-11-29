@@ -374,6 +374,16 @@ Depois de o `result` sair no stream, a rota entrega o relatório ao `AnalysisRec
 
 O banco confere de novo (`supabase/migrations/20261128150000_analysis_history_consent.sql`): o gatilho recusa com **412** a gravação de quem não ligou a opção, inclusive uma feita direto no banco com o próprio token, e força a data e o teto de 100 por dia. Desligar a opção (na página **Seus dados**) apaga todo o histórico na mesma transação, e a resposta só sai depois disso.
 
+### E.6 "Concordo / Discordo" no painel (F1-EXT-10)
+
+Ao lado do "Código da análise", o painel pergunta **"Você concorda com esta nota?"**. O caminho de um clique:
+
+1. **O painel** (`entrypoints/sidepanel/App.tsx` e `Analysis.tsx`) manda pela porta só o id **do relatório que está na tela**, o acordo e, se for "Discordo", um motivo de uma lista fechada (um `<select>`, nunca texto livre). Um envio por vez: o botão some no clique, e um relatório novo zera a avaliação (`panel/panel-state.ts`, o `feedbackView`).
+2. **O Service Worker** (`api/feedback-service.ts`) confere de novo que esse id é o do último relatório que ele **entregou àquela porta** (um painel adulterado não avalia a análise de outro) e manda o `POST /v1/analyses/:analysisId/feedback` pelo `api-client`, com o mesmo token da sessão. No 401, renova uma vez e reenvia.
+3. **A API** grava a avaliação só se a análise estiver guardada, e só para o dono dela. Com o histórico desligado (o padrão), a resposta é o mesmo **404** de uma análise que não existe, e o painel diz **"Esta análise não foi guardada, então não dá para avaliá-la."**, com o convite para ligar a opção no portal, em texto e sem link.
+
+O painel nunca mostra o texto do servidor: só uma das 5 respostas do catálogo (registrada, não guardada, não confirmada, sem sessão, falha) e o "Código do pedido" do servidor. A avaliação não depende do consentimento de envio da vaga, porque não leva o texto dela.
+
 ## Fora da análise: levar e apagar os seus dados
 
 A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, **só se você ligar a opção do histórico**, o registro mínimo de cada análise (nota, veredito e caminho, sem o texto da vaga), guardado por 90 dias. O portal tem a página **Seus dados** para os direitos que isso gera:

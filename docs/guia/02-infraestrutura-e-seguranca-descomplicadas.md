@@ -34,15 +34,18 @@ O Upstash é um Redis acessado por HTTP (REST). No trampo.app ele tem quatro fun
 
 ### 1.1 Rate limit
 
-- Janela de 60 s, deslizante aproximada (`application/limits/windows.ts:25-31`). Os limites ficam em `RATE_LIMIT_POLICY` (`application/limits/limit-policy.ts:7-16`):
+- Janela de 60 s, deslizante aproximada (`application/limits/windows.ts:25-31`). Os limites ficam em `RATE_LIMIT_POLICY` (`application/limits/limit-policy.ts`):
 
-  | Classe | Por usuário | Por endereço |
-  |---|---|---|
-  | `padrao` | 60 | 120 |
-  | `analise` | 5 | 20 |
-  | `criterios` | 10 | 30 |
+  | Classe | Por usuário | Por endereço | Onde |
+  |---|---|---|---|
+  | `padrao` | 60 | 120 | as rotas sem classe |
+  | `analise` | 5 | 20 | `POST /v1/analyze` |
+  | `criterios` | 10 | 30 | `GET` e `PUT /v1/criteria` |
+  | `conta` | 3 | 10 | exportar e excluir a conta, e a opção do histórico |
+  | `feedback` | 10 | 30 | a avaliação de uma análise ("concordo/discordo") |
+  | `historico` | 10 | 30 | a página do histórico no portal (`GET /v1/account/analyses`) |
 
-- Uma classe desconhecida usa a mais estrita (`analise`). Os pedidos negados também contam.
+- Uma classe desconhecida usa a mais estrita (`conta`). Os pedidos negados também contam. A guarda (`limit-guards.ts`) confere a classe numa lista fechada: uma classe nova que fique fora dela faz a rota responder 503 (falha fechada).
 - **Privacidade:** o identificador do usuário e o IP **nunca** entram no Redis em claro. Entram como `HMAC-SHA256(RATE_KEY_PEPPER, …)`, truncado em 128 bits (`crypto/hmac-key-pseudonymizer.ts`). O IPv6 conta pelo prefixo /64, porque um usuário controla o bloco inteiro.
 - Antes do JWT, há um limite **em memória**, só nas rotas públicas de login: 10 trocas e 30 renovações por minuto por IP (`presentation/edge/pre-auth-limit.ts`).
 
@@ -173,7 +176,7 @@ O jeito comum de apagar um usuário no Supabase é a API de administração, que
 
 **Estado:** a função está no projeto real desde 2026-11-16 (*HITL-QUEUE §HITL-045*, fechado: a exportação e duas exclusões numa conta de teste, conforme).
 
-### 2.6 Gravar o histórico e apagá-lo em 90 dias (F1-API-06, em construção)
+### 2.6 Gravar o histórico e apagá-lo em 90 dias (F1-API-06)
 
 A API vai gravar **uma linha mínima por análise**: o id, a data, o caminho de decisão, o veredito e a nota. Nunca o texto da vaga, o título ou a empresa. Sobre essa linha, o usuário dá o feedback ("concordo" ou "discordo").
 
@@ -186,6 +189,10 @@ A API vai gravar **uma linha mínima por análise**: o id, a data, o caminho de 
 
 **Estado:** o banco está pronto e testado na pilha local; o projeto real é o *HITL-QUEUE §HITL-049*. A API só passa a gravar depois do consentimento (*HITL-QUEUE §HITL-048*).
 
+
+**A avaliação e o histórico na tela (sessão 38):**
+- **No painel da extensão** ([ADR-025-side-panel-ui](../arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.7), o "Concordo / Discordo" só vale para o relatório que o Service Worker **entregou àquele painel**: um painel adulterado não consegue mandar o id de outra análise. O motivo é de uma lista fechada, e só com "Discordo". Com o histórico desligado, a API responde o mesmo 404 de uma análise que não existe (sem dizer se ela é de outra pessoa), e o painel diz "Esta análise não foi guardada".
+- **No portal** ([ADR-031-analysis-history-and-feedback](../arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) §7.9), a página do histórico lê 20 análises por vez pela rota `GET /v1/account/analyses`. A "próxima página" usa um **cursor** com a data crua do banco e o id da última linha, conferido antes de qualquer leitura. Ele não é assinado, porque toda leitura filtra pelo dono do token: um cursor inventado só muda o ponto de partida dentro das próprias análises. A resposta nunca traz o texto, o título nem a empresa da vaga.
 ## 3. Criptografia de dupla camada (AEAD AES-256-GCM)
 
 **AEAD** quer dizer "cifra autenticada com dados associados". O AES-256-GCM faz duas coisas ao mesmo tempo:

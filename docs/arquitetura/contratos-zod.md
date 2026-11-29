@@ -176,6 +176,12 @@ export const ACCESS_TOKEN_MAX_CHARS = 8_192;
  */
 export const ACCOUNT_EXPORT_MAX_ROWS = 10_000;
 
+/**
+ * Itens por página do histórico no portal (`GET /v1/account/analyses`, ADR-031 §7.9 D9.1): cabe numa tela, e a página
+ * cheia fica abaixo de 8 KiB. O teto do desenho é 50.
+ */
+export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
+
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 
@@ -1060,7 +1066,7 @@ export * from './account.js';
 ```ts
 import { z } from 'zod';
 import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
-import { ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
 import { UserCriteriaSchema } from './user-criteria.js';
 
 /**
@@ -1078,6 +1084,8 @@ export const ACCOUNT_ROUTES = Object.freeze({
   settings: '/v1/account/settings',
   /** PUT: liga ou desliga o histórico das análises; desligar apaga o histórico (D6.2). */
   analysisHistory: '/v1/account/analysis-history',
+  /** GET: uma página do histórico das análises, da mais nova para a mais velha (ADR-031 §7.9). */
+  analyses: '/v1/account/analyses',
 } as const);
 
 /**
@@ -1149,6 +1157,48 @@ export const AccountExportSchema = z.strictObject({
   feedbackTruncated: z.boolean(),
 });
 export type AccountExport = z.infer<typeof AccountExportSchema>;
+
+/**
+ * O cursor da próxima página do histórico (ADR-031 §7.9 D9.2): opaco para o portal, em base64url. A API o decodifica e
+ * confere o par de dentro (a data crua do Postgres e o UUID) antes de qualquer leitura; fora da forma, 400.
+ */
+export const AccountAnalysesCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+
+/** A query do `GET /v1/account/analyses`: só o cursor, e opcional. Outra chave dá 400. */
+export const AccountAnalysesQuerySchema = z.strictObject({ cursor: AccountAnalysesCursorSchema.optional() });
+export type AccountAnalysesQuery = z.infer<typeof AccountAnalysesQuerySchema>;
+
+/** Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto, o título nem a empresa. */
+export const AccountAnalysisItemSchema = z.strictObject({
+  id: z.uuid(),
+  createdAt: z.iso.datetime(),
+  decisionPath: DecisionPathSchema,
+  verdict: VerdictSchema,
+  score: z.int().min(0).max(100),
+  feedback: z
+    .strictObject({
+      agreement: z.enum(['concordo', 'discordo']),
+      reason: z.enum(['nota_alta_demais', 'nota_baixa_demais', 'fato_extraido_errado', 'veredito_errado', 'outro']).nullable(),
+    })
+    .nullable(),
+});
+export type AccountAnalysisItem = z.infer<typeof AccountAnalysisItemSchema>;
+
+/**
+ * `GET /v1/account/analyses`, validado na saída (ADR-031 §7.9): até ACCOUNT_ANALYSES_PAGE_ROWS itens, da mais nova para a
+ * mais velha. Com a opção do histórico desligada, a lista é vazia e sem próxima página. A próxima só existe com a página
+ * cheia.
+ */
+export const AccountAnalysesPageSchema = z
+  .strictObject({
+    schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+    analysisHistory: z.boolean(),
+    analyses: z.array(AccountAnalysisItemSchema).max(ACCOUNT_ANALYSES_PAGE_ROWS),
+    nextCursor: AccountAnalysesCursorSchema.nullable(),
+  })
+  .refine((page) => page.analysisHistory || (page.analyses.length === 0 && page.nextCursor === null))
+  .refine((page) => page.nextCursor === null || page.analyses.length === ACCOUNT_ANALYSES_PAGE_ROWS);
+export type AccountAnalysesPage = z.infer<typeof AccountAnalysesPageSchema>;
 ```
 
 ---
@@ -1275,6 +1325,7 @@ Fonte: `git log -- packages/contracts/src`. Todas ficaram no `schemaVersion` 1 (
 | `31f7a9b` | 2026-11-16 | F1-API-06, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) D2 a D4 | `limits.ts`: `ANALYSES_RETENTION_DAYS` (90), `ANALYSES_DAILY_ROW_CAP` (100) e `ANALYSIS_FEEDBACK_BODY_MAX_BYTES` (256). `api.ts`: `ANALYSIS_FEEDBACK_ROUTE`, o `AnalysisFeedbackParamsSchema` (só o UUID, estrito) e o `analysisFeedbackPath`, que lança fora do UUID. Nenhum schema existente muda; o teto da exportação continua 500 até a fatia 5. A seção 4 foi regerada do `src/` por script, com 10 de 10 arquivos idênticos |
 | `c72ed51` | 2026-11-28 | F1-API-06 fatia 6b, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) §7.2 D6.5 | `account.ts`: `ACCOUNT_ROUTES` ganhou `settings` (`GET /v1/account/settings`) e `analysisHistory` (`PUT /v1/account/analysis-history`); `AccountSettingsSchema` (`{ analysisHistory: boolean }`, estrito, validado na saída), `AnalysisHistoryRequestSchema` (`{ enabled: boolean }`, estrito, sem alvo no corpo) e `AnalysisHistoryResultSchema` (`ligado`, `desligado`, as duas palavras das funções do banco). `limits.ts`: `ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES` (64). Nenhum código novo no `ApiErrorCodeSchema`; o `schemaVersion` da conta continua 1 (a exportação não mudou de forma). |
 | `c1e6340` | 2026-11-27 | F1-API-06 fatia 5, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) D5 | `limits.ts`: `ACCOUNT_EXPORT_MAX_ROWS` passa de 500 para **10.000** (a exportação paginada em páginas de 1.000, com a marca de corte só no caso impossível). O `AccountExportSchema` não muda de forma, e o `schemaVersion` continua 1 (todos os leitores estão no monorepo). Fora do `src/` (não exportada pelo pacote): a tabela `fixtures/api-errors.json` da F1-EXT-09 (`33ffed0`), um `ApiError` por código com um id de servidor, que o teste da API e o da extensão conferem. A seção 4 foi regerada do `src/` por script, com 10 de 10 arquivos idênticos |
+| `159ae18` | 2026-11-29 | F1-PORTAL-06 (a rota da API), [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) §7.9 D9.1 | `limits.ts`: `ACCOUNT_ANALYSES_PAGE_ROWS` (20). `account.ts`: `ACCOUNT_ROUTES` ganhou `analyses` (`GET /v1/account/analyses`); `AccountAnalysesCursorSchema` (o cursor opaco, base64url de 1 a 160), `AccountAnalysesQuerySchema` (estrita, só o `cursor`), `AccountAnalysisItemSchema` (o registro mínimo e a avaliação) e `AccountAnalysesPageSchema` (até 20 itens; a opção desligada só com a lista vazia; a próxima só com a página cheia) | A API serve a página validada na saída; o portal (a página, na sessão seguinte) valida o cursor antes de repassá-lo. A extensão não alcança a rota (CORS). Nada muda para os consumidores antigos |
 
 Também entraram no pacote, sem mudar forma: os tipos `DimensionOutcome` e `AppliedImportance` (exportados para o domínio) e os comentários do SR-11 no `ScoreBreakdownEntrySchema`.
 
