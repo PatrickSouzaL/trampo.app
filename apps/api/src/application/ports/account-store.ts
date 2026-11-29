@@ -2,7 +2,7 @@
 // exportação. O adapter em Supabase fica em infrastructure/persistence e entra sempre embrulhado no AccountService
 // (prazo e revalidação). Como nos critérios, o dono vem do `sub` verificado, e o token só trafega: é o mesmo já
 // verificado nesta requisição, levado ao PostgREST para a RLS e o `auth.uid()` valerem.
-import type { AccountDeleteResult, ExportedAnalysis, ExportedFeedback } from "@trampo/contracts/account";
+import type { AccountDeleteResult, AccountSettings, AnalysisHistoryResult, ExportedAnalysis, ExportedFeedback } from "@trampo/contracts/account";
 
 export interface AccountSubject {
   readonly userId: string;
@@ -28,9 +28,26 @@ export type AccountRecords =
     }
   | { readonly found: false; readonly unavailable: true };
 
+/** A opção do histórico (ADR-031 §7.2 D6.5): sem linha no banco é desligada. `found: false` é sempre `unavailable`. */
+export type AccountSettingsLookup =
+  | { readonly found: true; readonly settings: AccountSettings }
+  | { readonly found: false; readonly unavailable: true };
+
+/**
+ * A palavra da função do banco, já conferida contra o pedido (ADR-031 §7.2 D6.2). `done: false` é sempre `unavailable`,
+ * e NÃO prova que nada mudou (a função pode ter terminado depois do prazo).
+ */
+export type AnalysisHistoryChange =
+  | { readonly done: true; readonly result: AnalysisHistoryResult }
+  | { readonly done: false; readonly unavailable: true };
+
 export interface AccountStore {
   /** Apaga a conta do dono do token. Nunca rejeita: qualquer falha é `unavailable`. */
   deleteOwn(subject: AccountSubject, signal?: AbortSignal): Promise<AccountDeletion>;
   /** As análises e as avaliações do dono. Nunca rejeita: qualquer falha é `unavailable`. */
   records(subject: AccountSubject, signal?: AbortSignal): Promise<AccountRecords>;
+  /** A opção do histórico do dono. Nunca rejeita: qualquer falha é `unavailable`, nunca "desligada". */
+  settings(subject: AccountSubject, signal?: AbortSignal): Promise<AccountSettingsLookup>;
+  /** Liga (`true`) ou desliga e apaga (`false`) o histórico do dono. Nunca rejeita. */
+  setAnalysisHistory(subject: AccountSubject, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryChange>;
 }

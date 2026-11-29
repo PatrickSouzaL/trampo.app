@@ -10,10 +10,15 @@ import {
   AccountDeleteRequestSchema,
   AccountDeleteResultSchema,
   AccountExportSchema,
+  AccountSettingsSchema,
+  AnalysisHistoryRequestSchema,
+  AnalysisHistoryResultSchema,
   ExportedAnalysisSchema,
   ExportedFeedbackSchema,
   type AccountDeleteRequest,
   type AccountExport,
+  type AccountSettings,
+  type AnalysisHistoryRequest,
 } from '../src/account.js';
 import { ApiErrorCodeSchema, ApiErrorSchema } from '../src/api.js';
 import { RedFlagSignalSchema } from '../src/enums.js';
@@ -45,7 +50,12 @@ const criteria = UserCriteriaSchema.parse({
 describe('constantes (ADR-029 D10)', () => {
   test('versão, rotas exatas e a frase de confirmação', () => {
     expect(ACCOUNT_SCHEMA_VERSION).toBe(1);
-    expect(ACCOUNT_ROUTES).toEqual({ export: '/v1/account/export', delete: '/v1/account/delete' });
+    expect(ACCOUNT_ROUTES).toEqual({
+      export: '/v1/account/export',
+      delete: '/v1/account/delete',
+      settings: '/v1/account/settings',
+      analysisHistory: '/v1/account/analysis-history',
+    });
     expect(Object.isFrozen(ACCOUNT_ROUTES)).toBe(true);
     expect(ACCOUNT_DELETE_CONFIRMATION).toBe('excluir minha conta');
   });
@@ -56,6 +66,9 @@ describe('constantes (ADR-029 D10)', () => {
     expect(limits.ACCOUNT_RECENT_LOGIN_SECONDS).toBe(600);
     // O corpo válido cabe no teto com folga.
     expect(JSON.stringify({ schemaVersion: 1, confirmation: ACCOUNT_DELETE_CONFIRMATION }).length).toBeLessThan(limits.ACCOUNT_DELETE_BODY_MAX_BYTES / 2);
+    // ADR-031 §7.2 D6.5: o corpo da opção do histórico é um booleano só.
+    expect(limits.ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES).toBe(64);
+    expect(JSON.stringify({ enabled: false }).length).toBeLessThan(limits.ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES / 2);
   });
 
   test('a raiz e o subpath exportam o contrato', () => {
@@ -103,6 +116,37 @@ describe('AccountDeleteRequestSchema (ADR-029 D3)', () => {
     ['nulo', null],
   ])('recusa: %s', (_caso, body) => {
     expect(AccountDeleteRequestSchema.safeParse(body).success).toBe(false);
+  });
+});
+
+describe('a opção do histórico (ADR-031 §7.2 D6.2 e D6.5)', () => {
+  test('AccountSettingsSchema: só o booleano, estrito', () => {
+    expect(AccountSettingsSchema.parse({ analysisHistory: true })).toEqual({ analysisHistory: true });
+    expect(AccountSettingsSchema.parse({ analysisHistory: false })).toEqual({ analysisHistory: false });
+    expectTypeOf<AccountSettings>().toEqualTypeOf<{ analysisHistory: boolean }>();
+    for (const value of [{}, { analysisHistory: 'true' }, { analysisHistory: 1 }, { analysisHistory: null }, { analysisHistory: true, userId: ID }, [true], null]) {
+      expect(AccountSettingsSchema.safeParse(value).success).toBe(false);
+    }
+  });
+
+  test('AnalysisHistoryRequestSchema: só o booleano, estrito (sem alvo no corpo)', () => {
+    expect(AnalysisHistoryRequestSchema.parse({ enabled: false })).toEqual({ enabled: false });
+    expect(AnalysisHistoryRequestSchema.parse({ enabled: true })).toEqual({ enabled: true });
+    expectTypeOf<AnalysisHistoryRequest>().toEqualTypeOf<{ enabled: boolean }>();
+    for (const value of [{}, { enabled: 'false' }, { enabled: 0 }, { enabled: null }, { enabled: true, userId: ID }, { analysisHistory: true }, [false], null]) {
+      expect(AnalysisHistoryRequestSchema.safeParse(value).success).toBe(false);
+    }
+  });
+
+  test('AnalysisHistoryResultSchema: as duas palavras das funções do banco', () => {
+    expect(AnalysisHistoryResultSchema.options).toEqual(['ligado', 'desligado']);
+    for (const value of ['Ligado', 'ligado ', '', 'excluida', true, null, ['ligado']]) expect(AnalysisHistoryResultSchema.safeParse(value).success).toBe(false);
+  });
+
+  test('a raiz exporta os três', () => {
+    expect(root.AccountSettingsSchema).toBe(AccountSettingsSchema);
+    expect(root.AnalysisHistoryRequestSchema).toBe(AnalysisHistoryRequestSchema);
+    expect(root.AnalysisHistoryResultSchema).toBe(AnalysisHistoryResultSchema);
   });
 });
 

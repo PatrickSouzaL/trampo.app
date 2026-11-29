@@ -31,6 +31,7 @@ import {
   AnalyzeJob,
   AccountService,
   AnalysisFeedbackService,
+  AnalysisRecorder,
   CriteriaGuard,
   DailyQuotaGuard,
   InMemoryProviderStateStore,
@@ -71,6 +72,7 @@ import { createRedisQuotaLedger } from "../infrastructure/limits/redis-quota-led
 import { createRedisRateLimiter } from "../infrastructure/limits/redis-rate-limiter.js";
 import { createSupabaseAccountStore } from "../infrastructure/persistence/supabase-account-store.js";
 import { createSupabaseAnalysisFeedbackStore } from "../infrastructure/persistence/supabase-analysis-feedback.js";
+import { createSupabaseAnalysisLog } from "../infrastructure/persistence/supabase-analysis-log.js";
 import { createSupabaseCriteriaRepository } from "../infrastructure/persistence/supabase-criteria-repository.js";
 import { cryptoRandom } from "../infrastructure/random/crypto-random.js";
 import { createUpstashRestClient, type RedisTransactions } from "../infrastructure/redis/upstash-rest-client.js";
@@ -180,6 +182,16 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
   const telemetry = options.telemetry ?? new InMemoryTelemetry();
   const authRoutes = composeAuth({ verifier, supabaseOrigin, publishableKey, authSession, pseudonymizer, telemetry, now });
 
+  // O histórico das análises (ADR-031 D1 e §7.2 D6.4): o gravador com um cliente de usuário próprio, no prazo padrão de
+  // 900 ms por chamada (a leitura da opção e o insert cabem nos 2.000 ms dele). Sem a opção ligada no banco, nada é
+  // gravado: o gravador lê antes, e o gatilho confere de novo (412). O deploy com ele só depois da migration do
+  // consentimento no projeto real (HITL; a leitura falha fechada se a tabela não existir).
+  const recorder = new AnalysisRecorder({
+    log: createSupabaseAnalysisLog({ client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey }) }),
+    clock: systemClock,
+    telemetry,
+  });
+
   const extractorVersion = extractorVersionTag({
     prompt: options.llm?.promptVersion ?? NO_EXTRACTOR_PROMPT_VERSION,
     normalizer: JOB_TEXT_NORMALIZER_VERSION,
@@ -219,7 +231,7 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
     },
     corsAllowedOrigins: server.CORS_ALLOWED_ORIGINS,
     trustProxy: server.TRUST_PROXY,
-    analysis: { job, criteria },
+    analysis: { job, criteria, recorder },
     // O mesmo guarda (prazo e revalidação) lê para a análise e lê e grava para o portal.
     criteria: { repository: criteria },
     account: { service: account },

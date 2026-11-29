@@ -2,10 +2,14 @@
 // stream, sem esperar: ele copia do relatório só a linha mínima (o id do servidor, o caminho, o veredito e a nota),
 // grava num prazo próprio de 2.000 ms e conta o resultado na telemetria. Nunca rejeita e nunca toca no relatório:
 // a análise já saiu, e a falha da gravação não muda nada do que o usuário viu.
+// Consentimento (ADR-031 §7.2 D6.4; condições 16 e 20): antes do insert, no mesmo prazo, a leitura da opção do dono;
+// só com `ligado` o insert é tentado. Desligada é `sem_consentimento`; a leitura que falha, trava ou devolve lixo não
+// grava (falha fechada, `indisponivel`). O gatilho do banco confere de novo (o 412 também é `sem_consentimento`).
 import type { AnalysisReport } from "@trampo/contracts";
 
 import {
   ANALYSIS_LOG_OUTCOMES,
+  type AnalysisConsent,
   type AnalysisLog,
   type AnalysisLogEntry,
   type AnalysisLogOutcome,
@@ -33,6 +37,14 @@ function outcomeOf(value: unknown): AnalysisLogOutcome {
   return OUTCOMES.has(value) ? (value as AnalysisLogOutcome) : "indisponivel";
 }
 
+/** A porta é de outra camada: só a palavra `ligado` deixa gravar. */
+async function attempt(log: AnalysisLog, subject: AnalysisLogSubject, report: AnalysisReport, signal: AbortSignal): Promise<AnalysisLogOutcome> {
+  const consent: AnalysisConsent = await log.consent(subject, signal);
+  if (consent === "desligado") return "sem_consentimento";
+  if (consent !== "ligado") return "indisponivel";
+  return outcomeOf(await log.append(subject, entryOf(report), signal));
+}
+
 /** Só os quatro campos da linha mínima saem do relatório (condição 1 do ADR-031 §3). */
 function entryOf(report: AnalysisReport): AnalysisLogEntry {
   return { analysisId: report.analysisId, decisionPath: report.decisionPath, verdict: report.verdict, score: report.score };
@@ -51,7 +63,7 @@ export class AnalysisRecorder {
     const outcome = await withDeadline(
       clock,
       ANALYSIS_RECORDER_POLICY.timeoutMs,
-      async (signal) => outcomeOf(await log.append(subject, entryOf(report), signal)),
+      (signal) => attempt(log, subject, report, signal),
       "indisponivel" as AnalysisLogOutcome,
     );
     try {

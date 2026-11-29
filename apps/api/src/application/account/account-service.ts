@@ -6,11 +6,17 @@
 //   `excluida` (repetir o pedido é seguro).
 // - Exportação: falha fechada. Se os critérios ou as listas não vierem, não sai documento nenhum: nunca um arquivo
 //   pela metade parecendo completo. O documento é reparseado pelo AccountExportSchema antes de sair.
+// - A opção do histórico (ADR-031 §7.2 D6.5): a leitura revalidada pelo AccountSettingsSchema (falha nunca vira
+//   "desligada"); ligar e desligar só com o booleano exato, e só a palavra do pedido confirma. `indisponivel` NÃO
+//   prova que nada mudou (desligar pode ter apagado depois do prazo).
 // Nunca rejeita, e nada do `sub`, do token ou dos dados vai a log.
 import {
   type AccountExport,
+  type AccountSettings,
+  type AnalysisHistoryResult,
   AccountDeleteResultSchema,
   AccountExportSchema,
+  AccountSettingsSchema,
   ACCOUNT_SCHEMA_VERSION,
   ExportedAnalysisSchema,
   ExportedFeedbackSchema,
@@ -18,7 +24,14 @@ import {
 import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
-import type { AccountDeletion, AccountRecords, AccountStore, AccountSubject } from "../ports/account-store.js";
+import type {
+  AccountDeletion,
+  AccountRecords,
+  AccountSettingsLookup,
+  AccountStore,
+  AccountSubject,
+  AnalysisHistoryChange,
+} from "../ports/account-store.js";
 import type { Clock } from "../ports/clock.js";
 import type { CriteriaLookup, CriteriaReader } from "../ports/criteria-repository.js";
 import { withDeadline } from "../shared/with-deadline.js";
@@ -29,12 +42,19 @@ export const ACCOUNT_SERVICE_POLICY = {
   deleteTimeoutMs: 2_000,
   /** As duas listas inteiras, em até 10 páginas cada (ADR-031 D5): falha de qualquer página derruba a exportação. */
   recordsTimeoutMs: 10_000,
+  /** A leitura da opção do histórico (ADR-031 §7.2 D6.5): um `select` de uma linha. */
+  settingsTimeoutMs: 2_000,
+  /** Ligar ou desligar: desligar apaga o histórico do dono na mesma transação, como a exclusão. */
+  historyTimeoutMs: 2_000,
   accessTokenMaxChars: ACCESS_TOKEN_MAX_CHARS,
 } as const;
 
 /** `excluida` cobre a repetição; `login_antigo` não apagou nada; `indisponivel` não prova nada. */
 export type AccountDeleteOutcome = "excluida" | "login_antigo" | "indisponivel";
 export type AccountExportOutcome = { readonly ok: true; readonly document: AccountExport } | { readonly ok: false };
+export type AccountSettingsOutcome = { readonly ok: true; readonly settings: AccountSettings } | { readonly ok: false };
+/** A palavra do pedido; `indisponivel` não prova nada. */
+export type AnalysisHistoryOutcome = AnalysisHistoryResult | "indisponivel";
 
 export interface AccountServiceDeps {
   readonly store: AccountStore;
@@ -64,13 +84,28 @@ const RecordsSchema = z.strictObject({
 });
 
 const DELETE_UNAVAILABLE: AccountDeletion = { done: false, unavailable: true };
+const SettingsLookupSchema = z.strictObject({ found: z.literal(true), settings: AccountSettingsSchema });
+const HistoryChangeSchema = z.strictObject({ done: z.literal(true), result: z.enum(["ligado", "desligado"]) });
+
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
+const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
+const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const CRITERIA_UNAVAILABLE: CriteriaLookup = { found: false, unavailable: true };
 const EXPORT_UNAVAILABLE: AccountExportOutcome = { ok: false };
 
 function revalidateDeletion(value: unknown): AccountDeletion {
   const parsed = DeletionSchema.safeParse(value);
   return parsed.success ? { done: true, result: parsed.data.result } : DELETE_UNAVAILABLE;
+}
+
+function revalidateSettings(value: unknown): AccountSettingsLookup {
+  const parsed = SettingsLookupSchema.safeParse(value);
+  return parsed.success ? parsed.data : SETTINGS_UNAVAILABLE;
+}
+
+function revalidateChange(value: unknown): AnalysisHistoryChange {
+  const parsed = HistoryChangeSchema.safeParse(value);
+  return parsed.success ? parsed.data : CHANGE_UNAVAILABLE;
 }
 
 function revalidateRecords(value: unknown): AccountRecords {
@@ -98,6 +133,36 @@ export class AccountService {
     );
     if (!deletion.done) return "indisponivel";
     return deletion.result === "login_antigo" ? "login_antigo" : "excluida";
+  }
+
+  /** A opção do histórico do dono, ou nada (nunca "desligada" por falha). */
+  async settings(subject: AccountSubject): Promise<AccountSettingsOutcome> {
+    const input = SubjectSchema.safeParse(subject);
+    if (!input.success) return { ok: false };
+    const { store, clock } = this.#deps;
+    const lookup = await withDeadline(
+      clock,
+      ACCOUNT_SERVICE_POLICY.settingsTimeoutMs,
+      (signal) => store.settings(input.data, signal).then(revalidateSettings),
+      SETTINGS_UNAVAILABLE,
+    );
+    return lookup.found ? { ok: true, settings: lookup.settings } : { ok: false };
+  }
+
+  /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Só o booleano exato chega à porta. */
+  async setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
+    const input = SubjectSchema.safeParse(subject);
+    if (!input.success || typeof enabled !== "boolean") return "indisponivel";
+    const { store, clock } = this.#deps;
+    const change = await withDeadline(
+      clock,
+      ACCOUNT_SERVICE_POLICY.historyTimeoutMs,
+      (signal) => store.setAnalysisHistory(input.data, enabled, signal).then(revalidateChange),
+      CHANGE_UNAVAILABLE,
+    );
+    if (!change.done) return "indisponivel";
+    // A palavra tem de ser a do pedido: `desligado` nunca confirma um ligar, nem o contrário.
+    return change.result === (enabled ? "ligado" : "desligado") ? change.result : "indisponivel";
   }
 
   /** O documento da exportação, ou nada. */

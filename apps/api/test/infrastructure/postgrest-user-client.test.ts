@@ -31,6 +31,8 @@ let short: PostgrestUserClient;
 beforeEach(async () => {
   postgrest = await startFakePostgrest(PUBLISHABLE);
   postgrest.sessions.set(TOKEN, USER);
+  // A opção do histórico ligada (ADR-031 §7.2): sem ela, o gatilho recusa o insert com 412.
+  postgrest.settings.set(USER, true);
   postgrest.rows.push(ROW);
   client = createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS });
   short = createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: 300 });
@@ -83,6 +85,7 @@ describe("construtor: só a chave publishable", () => {
       accessTokenMaxChars: 8_192,
       rpcMaxResponseBytes: 64,
       insertRefusedStatuses: [400, 403, 409],
+      insertNoConsentStatus: 412,
       upsertDeniedStatuses: [403, 409],
     });
   });
@@ -575,6 +578,8 @@ describe("insert: a classificação é só pelo status, e o corpo da resposta nu
     [403, "recusada"],
     [404, "indisponivel"],
     [409, "recusada"],
+    [411, "indisponivel"],
+    [412, "sem_consentimento"],
     [413, "indisponivel"],
     [429, "limite"],
     [500, "indisponivel"],
@@ -605,8 +610,17 @@ describe("insert: a classificação é só pelo status, e o corpo da resposta nu
     expect(postgrest.analyses).toEqual([expect.objectContaining(INSERT_ROW)]);
   });
 
-  test("linha de outro dono (403 da RLS): `recusada`, e nada é guardado", async () => {
-    await expect(insert(TOKEN, undefined, { ...INSERT, row: { ...INSERT_ROW, user_id: "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a" } })).resolves.toBe("recusada");
+  // ADR-031 §7.4 (M8): o gatilho do consentimento roda antes da RLS e não enxerga a opção de outro dono.
+  test("linha de outro dono (412 do gatilho, antes da RLS): `sem_consentimento`, e nada é guardado", async () => {
+    await expect(insert(TOKEN, undefined, { ...INSERT, row: { ...INSERT_ROW, user_id: "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a" } })).resolves.toBe("sem_consentimento");
+    expect(postgrest.analyses).toEqual([]);
+  });
+
+  test("sem a opção do histórico ligada (412 PT412 do gatilho): `sem_consentimento`, e nada é guardado", async () => {
+    postgrest.settings.set(USER, false);
+    await expect(insert()).resolves.toBe("sem_consentimento");
+    postgrest.settings.delete(USER);
+    await expect(insert()).resolves.toBe("sem_consentimento");
     expect(postgrest.analyses).toEqual([]);
   });
 

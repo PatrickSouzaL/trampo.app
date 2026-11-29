@@ -58,7 +58,9 @@ export {
   type FeedbackSaveOutcome,
 } from "./ports/analysis-feedback-store.js";
 export {
+  ANALYSIS_CONSENT_STATES,
   ANALYSIS_LOG_OUTCOMES,
+  type AnalysisConsent,
   type AnalysisLog,
   type AnalysisLogEntry,
   type AnalysisLogOutcome,
@@ -150,9 +152,18 @@ export {
   AccountService,
   type AccountDeleteOutcome,
   type AccountExportOutcome,
+  type AccountSettingsOutcome,
+  type AnalysisHistoryOutcome,
   type AccountServiceDeps,
 } from "./account/account-service.js";
-export type { AccountDeletion, AccountRecords, AccountStore, AccountSubject } from "./ports/account-store.js";
+export type {
+  AccountDeletion,
+  AccountRecords,
+  AccountSettingsLookup,
+  AccountStore,
+  AccountSubject,
+  AnalysisHistoryChange,
+} from "./ports/account-store.js";
 export type {
   CriteriaLookup,
   CriteriaReader,

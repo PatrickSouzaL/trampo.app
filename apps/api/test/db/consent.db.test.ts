@@ -10,6 +10,11 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 
+import { ACCOUNT_POSTGREST_CLIENT } from "../../src/composition/compose-app.js";
+import { createSupabaseAccountStore } from "../../src/infrastructure/persistence/supabase-account-store.js";
+import { createSupabaseAnalysisLog } from "../../src/infrastructure/persistence/supabase-analysis-log.js";
+import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
+
 import { sqlStateAsRoleSql } from "./support/catalog-sql.js";
 import {
   ADVISORY_WAITERS_SQL,
@@ -307,5 +312,44 @@ describe("o gatilho e o lock de gravação do dono (condição 19; a corrida com
     expect(Date.now() - started).toBeGreaterThanOrEqual(2_000);
     expect(await released).toBe(0);
     expect(historyOf(owner)).toEqual({ analises: 0, feedback: 0 });
+  });
+});
+
+describe("o adapter da API contra o PostgREST real (ADR-031 §7.2 D6.4 e D6.5; fatia 6b)", () => {
+  const client = () => createPostgrestUserClient({ url: new URL("/", stack.apiUrl), publishableKey: stack.publishableKey, timeoutMs: 5_000 });
+  const accountStore = () => createSupabaseAccountStore({ client: createPostgrestUserClient({ url: new URL("/", stack.apiUrl), publishableKey: stack.publishableKey, ...ACCOUNT_POSTGREST_CLIENT }) });
+  const subjectOf = (user: StackUser) => ({ userId: user.userId, accessToken: user.accessToken });
+  const entry = () => ({ analysisId: randomUUID(), decisionPath: "cache_jobfacts", verdict: "neutro", score: 40 }) as const;
+
+  test("sem linha: o gravador lê `desligado`, e o insert direto volta como `sem_consentimento` (o 412 do gatilho)", async () => {
+    const owner = await signUp(stack);
+    const log = createSupabaseAnalysisLog({ client: client() });
+    await expect(log.consent(subjectOf(owner))).resolves.toBe("desligado");
+    await expect(log.append(subjectOf(owner), entry())).resolves.toBe("sem_consentimento");
+    await expect(accountStore().settings(subjectOf(owner))).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    expect(historyOf(owner)).toEqual({ analises: 0, feedback: 0 });
+  });
+
+  test("ligar pelo store: `ligado`; o gravador lê `ligado` e grava; desligar pelo store apaga e responde `desligado`", async () => {
+    const owner = await signUp(stack);
+    const store = accountStore();
+    const log = createSupabaseAnalysisLog({ client: client() });
+    await expect(store.setAnalysisHistory(subjectOf(owner), true)).resolves.toEqual({ done: true, result: "ligado" });
+    await expect(store.settings(subjectOf(owner))).resolves.toEqual({ found: true, settings: { analysisHistory: true } });
+    await expect(log.consent(subjectOf(owner))).resolves.toBe("ligado");
+    await expect(log.append(subjectOf(owner), entry())).resolves.toBe("gravada");
+    expect(historyOf(owner)).toEqual({ analises: 1, feedback: 0 });
+    await expect(store.setAnalysisHistory(subjectOf(owner), false)).resolves.toEqual({ done: true, result: "desligado" });
+    expect(historyOf(owner)).toEqual({ analises: 0, feedback: 0 });
+    await expect(log.consent(subjectOf(owner))).resolves.toBe("desligado");
+  });
+
+  test("a opção de outro dono não aparece pelo adapter: com o token de A e o id de B, desligada (a RLS)", async () => {
+    const a = await signUp(stack);
+    const b = await signUp(stack);
+    expect(await enableAnalysisHistory(stack, b)).toEqual({ status: 200, body: "ligado" });
+    await expect(accountStore().settings({ userId: b.userId, accessToken: a.accessToken })).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    await expect(createSupabaseAnalysisLog({ client: client() }).consent({ userId: b.userId, accessToken: a.accessToken })).resolves.toBe("desligado");
+    expect(await disable(b)).toEqual({ status: 200, body: "desligado" });
   });
 });

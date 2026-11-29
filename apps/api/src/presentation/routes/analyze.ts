@@ -92,7 +92,8 @@ export function createCriteriaPreHandler(repository: CriteriaReader, loaded: Loa
 
 /**
  * Dispara a gravação sem esperar (ADR-031 D1). O gravador nunca rejeita pelo contrato; mesmo assim, o que ele lançar,
- * rejeitar ou devolver fora de `gravada` vira só a linha de log sem campo.
+ * rejeitar ou devolver fora de `gravada` vira só a linha de log sem campo. A opção do histórico desligada
+ * (`sem_consentimento`, ADR-031 §7.2 D6.4) é o caso normal de quem não ligou: sem log.
  */
 function recordInBackground(recorder: Pick<AnalysisRecorder, "record">, request: FastifyRequest, subject: CriteriaSubject, report: AnalysisReport): void {
   const failed = (): void => safely(() => request.log.warn("analise_gravacao_falhou"));
@@ -103,7 +104,7 @@ function recordInBackground(recorder: Pick<AnalysisRecorder, "record">, request:
     pending = Promise.resolve(null);
   }
   void pending.then((outcome) => {
-    if (outcome !== "gravada") failed();
+    if (outcome !== "gravada" && outcome !== "sem_consentimento") failed();
   }, failed);
 }
 

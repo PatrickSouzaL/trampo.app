@@ -1,5 +1,5 @@
-// GET /v1/account/export e POST /v1/account/delete (ADR-029 D3 a D5; SR-16). Registradas só com a opção `account`
-// do buildApp.
+// GET /v1/account/export e POST /v1/account/delete (ADR-029 D3 a D5; SR-16), GET /v1/account/settings e
+// PUT /v1/account/analysis-history (ADR-031 §7.2 D6.5). Registradas só com a opção `account` do buildApp.
 //
 // Ordem na borda, da rejeição mais barata à mais cara: hooks globais (CORS por rota, tipo de mídia, JWT e rate limit
 // da classe `conta`, a mais estrita), no POST o bodyLimit de 256 bytes (413 sem parse) e o AccountDeleteRequestSchema
@@ -10,18 +10,37 @@
 // (apagou, ou já estava apagada), 403 `PROIBIDO` (o login não é recente: nada foi apagado) ou 503, que NÃO prova que
 // nada foi apagado. A exportação sai validada pelo serializerCompiler ou não sai. `Cache-Control: no-store` em toda
 // resposta. Nada do `sub`, do token nem dos dados vai para o log (SR-12): a linha `conta_excluida` não tem campo.
+//
+// A opção do histórico (ADR-031 §7.2 D6.5): a leitura responde 200 só com a opção revalidada (a falha é 503, nunca
+// "desligada"); o PUT, com o bodyLimit de 64 bytes e o AnalysisHistoryRequestSchema, responde 204 só com a palavra do
+// pedido vinda do banco, e 503 no resto (que NÃO prova que nada mudou: desligar pode ter apagado). Nenhum sucesso vai
+// ao log; os avisos `conta_opcoes_indisponivel` e `historico_opcao_indisponivel` não têm campo. As duas ficam fora de
+// EXTENSION_ROUTES, como as outras da conta.
 import type { FastifyPluginAsyncZod } from "@fastify/type-provider-zod";
-import { ACCOUNT_ROUTES, AccountDeleteRequestSchema, AccountExportSchema } from "@trampo/contracts/account";
-import { ACCOUNT_DELETE_BODY_MAX_BYTES } from "@trampo/contracts/limits";
+import {
+  ACCOUNT_ROUTES,
+  AccountDeleteRequestSchema,
+  AccountExportSchema,
+  AccountSettingsSchema,
+  AnalysisHistoryRequestSchema,
+  type AnalysisHistoryRequest,
+} from "@trampo/contracts/account";
+import { ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES, ACCOUNT_DELETE_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
-import type { AccountDeleteOutcome, AccountExportOutcome, AccountService } from "../../application/account/account-service.js";
+import type {
+  AccountDeleteOutcome,
+  AccountExportOutcome,
+  AccountService,
+  AccountSettingsOutcome,
+  AnalysisHistoryOutcome,
+} from "../../application/account/account-service.js";
 import type { AccountSubject } from "../../application/ports/account-store.js";
 import { sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
 
 export interface AccountRouteOptions {
-  readonly service: Pick<AccountService, "delete" | "export">;
+  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory">;
 }
 
 /** O log nunca derruba a resposta (um destino que lança, por exemplo). */
@@ -78,6 +97,40 @@ export function createDeleteAccountHandler(service: AccountRouteOptions["service
   };
 }
 
+export function createAccountSettingsHandler(service: AccountRouteOptions["service"]) {
+  return async function accountSettingsHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+    const subject = subjectOf(request);
+    if (subject === null) return unauthenticated(request, reply);
+    let outcome: AccountSettingsOutcome;
+    try {
+      outcome = await service.settings(subject);
+    } catch {
+      outcome = { ok: false };
+    }
+    if (outcome.ok) return reply.code(200).send(outcome.settings);
+    safely(() => request.log.warn("conta_opcoes_indisponivel"));
+    return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
+  };
+}
+
+export function createAnalysisHistoryHandler(service: AccountRouteOptions["service"]) {
+  return async function analysisHistoryHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+    const subject = subjectOf(request);
+    if (subject === null) return unauthenticated(request, reply);
+    const { enabled } = request.body as AnalysisHistoryRequest;
+    let outcome: AnalysisHistoryOutcome;
+    try {
+      outcome = await service.setAnalysisHistory(subject, enabled);
+    } catch {
+      outcome = "indisponivel";
+    }
+    // A promessa só com a palavra do pedido (condição 21): desligar confirma só com `desligado`.
+    if (outcome === (enabled ? "ligado" : "desligado")) return reply.code(204).send();
+    safely(() => request.log.warn("historico_opcao_indisponivel"));
+    return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
+  };
+}
+
 /** onSend da rota: vale para o sucesso, para o erro do handler e para o erro dos hooks globais (401, 403, 413, 429). */
 async function noStore(_request: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
   void reply.header("cache-control", "no-store");
@@ -87,6 +140,8 @@ async function noStore(_request: FastifyRequest, reply: FastifyReply, payload: u
 export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (app, options) => {
   const exportHandler = createExportAccountHandler(options.service);
   const deleteHandler = createDeleteAccountHandler(options.service);
+  const settingsHandler = createAccountSettingsHandler(options.service);
+  const historyHandler = createAnalysisHistoryHandler(options.service);
   app.get(
     ACCOUNT_ROUTES.export,
     { config: { rateLimit: "conta" }, schema: { response: { 200: AccountExportSchema } }, onSend: noStore },
@@ -101,5 +156,20 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
       onSend: noStore,
     },
     async (request, reply) => deleteHandler(request, reply),
+  );
+  app.get(
+    ACCOUNT_ROUTES.settings,
+    { config: { rateLimit: "conta" }, schema: { response: { 200: AccountSettingsSchema } }, onSend: noStore },
+    async (request, reply) => settingsHandler(request, reply),
+  );
+  app.put(
+    ACCOUNT_ROUTES.analysisHistory,
+    {
+      config: { rateLimit: "conta" },
+      bodyLimit: ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES,
+      schema: { body: AnalysisHistoryRequestSchema },
+      onSend: noStore,
+    },
+    async (request, reply) => historyHandler(request, reply),
   );
 };

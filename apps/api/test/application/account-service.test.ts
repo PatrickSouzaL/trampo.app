@@ -1,6 +1,8 @@
 // AccountService (ADR-029 D3 e D4): a porta que lança, rejeita, trava, demora ou devolve lixo dá `indisponivel`,
 // nunca uma exclusão confirmada nem um arquivo pela metade. A entrada é conferida antes de tocar na porta, a resposta
 // é revalidada, `ja_excluida` conta como `excluida`, e a exportação só sai inteira e reparseada pelo contrato.
+// A opção do histórico (ADR-031 §7.2 D6.5): a leitura revalidada (nunca "desligada" por falha) e o ligar/desligar com
+// a palavra do pedido; o resto é `indisponivel`, que NÃO prova que nada mudou.
 import { AccountExportSchema } from "@trampo/contracts/account";
 import { ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { describe, expect, test } from "vitest";
@@ -34,13 +36,15 @@ type Behavior =
 interface HarnessOptions {
   readonly deletion?: Behavior;
   readonly records?: Behavior;
+  readonly settings?: Behavior;
+  readonly change?: Behavior;
   readonly lookup?: CriteriaLookup | "rejeita" | "lanca";
   readonly now?: () => number;
 }
 
 function harness(options: HarnessOptions = {}) {
   const clock = new FakeClock();
-  const calls: { readonly op: string; readonly subject: AccountSubject; readonly signal: AbortSignal | undefined }[] = [];
+  const calls: { readonly op: string; readonly subject: AccountSubject; readonly signal: AbortSignal | undefined; readonly enabled?: boolean }[] = [];
   const respond = (behavior: Behavior, signal: AbortSignal | undefined): Promise<never> => {
     switch (behavior.kind) {
       case "lanca":
@@ -64,6 +68,14 @@ function harness(options: HarnessOptions = {}) {
     records: (subject, signal) => {
       calls.push({ op: "records", subject, signal });
       return respond(options.records ?? { kind: "valor", value: RECORDS }, signal);
+    },
+    settings: (subject, signal) => {
+      calls.push({ op: "settings", subject, signal });
+      return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true } } }, signal);
+    },
+    setAnalysisHistory: (subject, enabled, signal) => {
+      calls.push({ op: "setAnalysisHistory", subject, signal, enabled });
+      return respond(options.change ?? { kind: "valor", value: { done: true, result: enabled ? "ligado" : "desligado" } }, signal);
     },
   };
   const lookups: AccountSubject[] = [];
@@ -90,7 +102,13 @@ const BAD_SUBJECTS: ReadonlyArray<readonly [string, unknown]> = [
 
 describe("política (ADR-029 D3)", () => {
   test("prazos de 2 s e o teto do token do contrato", () => {
-    expect(ACCOUNT_SERVICE_POLICY).toEqual({ deleteTimeoutMs: 2_000, recordsTimeoutMs: 10_000, accessTokenMaxChars: 8_192 });
+    expect(ACCOUNT_SERVICE_POLICY).toEqual({
+      deleteTimeoutMs: 2_000,
+      recordsTimeoutMs: 10_000,
+      settingsTimeoutMs: 2_000,
+      historyTimeoutMs: 2_000,
+      accessTokenMaxChars: 8_192,
+    });
   });
 });
 
@@ -244,5 +262,100 @@ describe("export", () => {
     const broken = { found: true, criteria: { ...criteria(), salary: { minimum: -1 } } } as unknown as CriteriaLookup;
     const { clock, service } = harness({ lookup: broken });
     expect(await clock.run(service.export(SUBJECT))).toEqual(EXPORT_UNAVAILABLE);
+  });
+});
+
+describe("settings (ADR-031 §7.2 D6.5)", () => {
+  test.each([true, false])("a opção %s volta revalidada, por uma chamada só com o signal do serviço", async (analysisHistory) => {
+    const { clock, service, calls } = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory } } } });
+    expect(await clock.run(service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory } });
+    expect(calls.map((call) => call.op)).toEqual(["settings"]);
+    expect(calls[0]?.subject).toEqual(SUBJECT);
+    expect(calls[0]?.subject).not.toBe(SUBJECT);
+    expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test.each(BAD_SUBJECTS)("entrada inválida (%s): indisponível sem tocar na porta", async (_caso, subject) => {
+    const { clock, service, calls } = harness();
+    expect(await clock.run(service.settings(subject as AccountSubject))).toEqual({ ok: false });
+    expect(calls).toHaveLength(0);
+  });
+
+  test.each<[string, Behavior]>([
+    ["a porta lança", { kind: "lanca" }],
+    ["a porta rejeita", { kind: "rejeita" }],
+    ["a porta trava", { kind: "trava" }],
+    ["a porta rejeita depois do prazo", { kind: "rejeita_tarde", latencyMs: 5_000 }],
+    ["a falha declarada", { kind: "valor", value: { found: false, unavailable: true } }],
+    ["texto no lugar do booleano", { kind: "valor", value: { found: true, settings: { analysisHistory: "true" } } }],
+    ["chave a mais", { kind: "valor", value: { found: true, settings: { analysisHistory: true }, userId: USER } }],
+    ["opção a mais", { kind: "valor", value: { found: true, settings: { analysisHistory: true, outra: true } } }],
+    ["nulo", { kind: "valor", value: null }],
+  ])("%s: indisponível, nunca a opção desligada", async (_caso, settings) => {
+    const { clock, service } = harness({ settings });
+    expect(await clock.run(service.settings(SUBJECT))).toEqual({ ok: false });
+  });
+
+  test("o prazo: 1 ms antes ainda vale; no prazo, indisponível, e a porta é abortada", async () => {
+    const value = { found: true, settings: { analysisHistory: true } };
+    const early = harness({ settings: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.settingsTimeoutMs - 1 } });
+    expect(await early.clock.run(early.service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory: true } });
+    const late = harness({ settings: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.settingsTimeoutMs } });
+    expect(await late.clock.run(late.service.settings(SUBJECT))).toEqual({ ok: false });
+    expect(late.calls[0]?.signal?.aborted).toBe(true);
+  });
+});
+
+describe("setAnalysisHistory (ADR-031 §7.2 D6.2 e D6.5)", () => {
+  test.each([
+    [true, "ligado"],
+    [false, "desligado"],
+  ] as const)("%s → %s, com o booleano chegando à porta", async (enabled, outcome) => {
+    const { clock, service, calls } = harness();
+    expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled))).toBe(outcome);
+    expect(calls.map((call) => [call.op, call.enabled])).toEqual([["setAnalysisHistory", enabled]]);
+    expect(calls[0]?.subject).not.toBe(SUBJECT);
+    expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test.each(BAD_SUBJECTS)("entrada inválida (%s): indisponível sem tocar na porta", async (_caso, subject) => {
+    const { clock, service, calls } = harness();
+    expect(await clock.run(service.setAnalysisHistory(subject as AccountSubject, false))).toBe("indisponivel");
+    expect(calls).toHaveLength(0);
+  });
+
+  test.each([["texto", "false"], ["número", 0], ["nulo", null], ["indefinido", undefined]])(
+    "opção que não é booleana (%s): indisponível sem tocar na porta (desligar apaga)",
+    async (_caso, enabled) => {
+      const { clock, service, calls } = harness();
+      expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled as unknown as boolean))).toBe("indisponivel");
+      expect(calls).toHaveLength(0);
+    },
+  );
+
+  test.each<[string, boolean, Behavior]>([
+    ["a porta lança", false, { kind: "lanca" }],
+    ["a porta rejeita", false, { kind: "rejeita" }],
+    ["a porta trava", false, { kind: "trava" }],
+    ["a porta rejeita depois do prazo", false, { kind: "rejeita_tarde", latencyMs: 5_000 }],
+    ["a falha declarada", false, { kind: "valor", value: { done: false, unavailable: true } }],
+    ["desligar com a palavra ligado", false, { kind: "valor", value: { done: true, result: "ligado" } }],
+    ["ligar com a palavra desligado", true, { kind: "valor", value: { done: true, result: "desligado" } }],
+    ["palavra fora da lista", false, { kind: "valor", value: { done: true, result: "apagado" } }],
+    ["chave a mais", false, { kind: "valor", value: { done: true, result: "desligado", linhas: 3 } }],
+    ["a palavra solta", false, { kind: "valor", value: "desligado" }],
+  ])("%s: indisponível, uma chamada só", async (_caso, enabled, change) => {
+    const { clock, service, calls } = harness({ change });
+    expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled))).toBe("indisponivel");
+    expect(calls).toHaveLength(1);
+  });
+
+  test("o prazo: 1 ms antes ainda vale; no prazo, indisponível, e a porta é abortada", async () => {
+    const value = { done: true, result: "desligado" };
+    const early = harness({ change: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.historyTimeoutMs - 1 } });
+    expect(await early.clock.run(early.service.setAnalysisHistory(SUBJECT, false))).toBe("desligado");
+    const late = harness({ change: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.historyTimeoutMs } });
+    expect(await late.clock.run(late.service.setAnalysisHistory(SUBJECT, false))).toBe("indisponivel");
+    expect(late.calls[0]?.signal?.aborted).toBe(true);
   });
 });
