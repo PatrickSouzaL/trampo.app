@@ -85,6 +85,54 @@ export const ACCOUNT_PAGE_TEXTS = Object.freeze({
   historicoDesligar: "Desligar e apagar o histórico",
 } as const);
 
+/**
+ * Avisos da avaliação pelo histórico (ADR-031 §7.10 D10.5; PH10), num catálogo próprio: o `?aviso=` da `/conta/analises`
+ * só escolhe daqui. "Registrada" só com o 204; o "não confirmada" nunca promete (o upsert é idempotente: repetir é seguro).
+ */
+export const HISTORY_NOTICES = Object.freeze({
+  avaliacao_registrada: "Avaliação registrada.",
+  avaliacao_nao_encontrada:
+    "Esta análise não está mais guardada: o histórico guarda cada análise por 90 dias, e desligar a opção apaga tudo. Nada foi registrado.",
+  avaliacao_indisponivel: "Não deu para registrar a avaliação agora: o serviço está indisponível. Nada mudou. Tente de novo em instantes.",
+  avaliacao_nao_confirmada: "Não conseguimos confirmar a avaliação. Veja a linha da análise: se a avaliação não aparecer, avalie de novo.",
+  avaliacao_recusada: "O formulário chegou alterado. Recarregue a página e tente de novo. Nada mudou.",
+} as const);
+
+export type HistoryNotice = keyof typeof HISTORY_NOTICES;
+
+export function parseHistoryNotice(value: unknown): HistoryNotice | null {
+  return typeof value === "string" && Object.hasOwn(HISTORY_NOTICES, value) ? (value as HistoryNotice) : null;
+}
+
+/** Os textos fixos da página do histórico (ADR-031 §7.10). Nenhum texto do servidor vai à tela (PH6). */
+export const HISTORY_PAGE_TEXTS = Object.freeze({
+  titulo: "Seu histórico de análises",
+  explicacao: "As análises guardadas por 90 dias, da mais nova para a mais velha: a data, a nota, o veredito e o caminho da decisão. Nunca o texto da vaga.",
+  desligada: "O histórico está desligado: nenhuma análise é guardada.",
+  convite: "Para guardar as próximas análises, ligue a opção em Seus dados.",
+  irParaDados: "Ir para Seus dados",
+  vazia: "Nenhuma análise guardada ainda.",
+  indisponivel: "Não deu para carregar o histórico agora. Tente de novo em instantes.",
+  linkInvalido: "O endereço desta página não vale. Volte ao começo do histórico.",
+  colunaData: "Data (horário de Brasília)",
+  colunaNota: "Nota",
+  colunaVeredito: "Veredito",
+  colunaCaminho: "Como foi decidida",
+  colunaAvaliacao: "Sua avaliação",
+  colunaCodigo: "Código da análise",
+  semAvaliacao: "Sem avaliação",
+  concordou: "Você concordou com a nota",
+  discordou: "Você discordou da nota",
+  concordo: "Concordo com a nota",
+  discordo: "Discordo da nota",
+  motivo: "Se discordar, o motivo (opcional)",
+  semMotivo: "Sem motivo",
+  proxima: "Próxima página",
+  comeco: "Voltar ao começo",
+  voltarConta: "Voltar para a sua conta",
+  linkHistorico: "Seu histórico de análises",
+} as const);
+
 /** Avisos da página de critérios (ADR-028 D5 e D6), num catálogo próprio: o `?aviso=` da `/conta/criterios` só escolhe daqui. */
 export const CRITERIA_NOTICES = Object.freeze({
   criterios_salvos: "Critérios salvos.",

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetPortalConfigForTests } from "../../src/server/config";
 import { COOKIE_NAMES } from "../../src/server/cookies";
 import { SESSION_STATE_HEADER, handleProxy, isPageRequest, toResponse } from "../../src/server/edge";
-import { getPortalAccount, getPortalAuth, getPortalCriteria, resetPortalAuthForTests, runInBackground } from "../../src/server/runtime";
+import { getPortalAccount, getPortalAuth, getPortalCriteria, getPortalHistory, resetPortalAuthForTests, runInBackground } from "../../src/server/runtime";
 import type { PortalAuth, ResolvedSession } from "../../src/server/session";
 
 const PORTAL = "https://portal.exemplo.invalid";
@@ -204,6 +204,16 @@ describe("getPortalAuth", () => {
     expect(await first.page({ sessionCookie: undefined, aviso: undefined })).toEqual({ kind: "sem_sessao" });
     resetPortalAuthForTests();
     expect(getPortalAccount()).not.toBe(first);
+  });
+
+  it("getPortalHistory: monta uma vez, com a mesma sessão, e falha fechado sem ambiente", async () => {
+    expect(() => getPortalHistory()).toThrow(/configuração do portal inválida/);
+    stubEnv();
+    const first = getPortalHistory();
+    expect(getPortalHistory()).toBe(first);
+    expect(await first.page({ sessionCookie: undefined, query: {} })).toEqual({ kind: "sem_sessao" });
+    resetPortalAuthForTests();
+    expect(getPortalHistory()).not.toBe(first);
   });
 
   it("runInBackground não espera a tarefa", () => {

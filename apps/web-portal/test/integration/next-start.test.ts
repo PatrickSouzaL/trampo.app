@@ -944,6 +944,196 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
   });
 });
 
+describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
+  const PAGINA = "/conta/analises";
+  const AVALIAR = "/conta/analises/avaliar";
+  const FORM = "application/x-www-form-urlencoded";
+  const OWNER = GOTRUE_CANARIES.userId;
+  const withSession = (session: string) => ({ headers: { cookie: `${COOKIE_NAMES.sessao}=${session}` } });
+  const rate = (session: string | null, pairs: ReadonlyArray<readonly [string, string]>, over: Record<string, string> = {}) => {
+    const headers = Object.fromEntries(
+      Object.entries({
+        ...(session === null ? {} : { cookie: `${COOKIE_NAMES.sessao}=${session}` }),
+        origin: portal,
+        "sec-fetch-site": "same-origin",
+        "content-type": FORM,
+        ...over,
+      }).filter(([, value]) => value !== ""),
+    );
+    return fetch(`${portal}${AVALIAR}`, { method: "POST", redirect: "manual", headers, body: new URLSearchParams(pairs.map(([key, value]) => [key, value])).toString() });
+  };
+  const lists = () => api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses"));
+  const feedbackPosts = () => api.requests.filter((request) => request.method === "POST" && request.url.endsWith("/feedback"));
+  const rowIds = (html: string) => [...html.matchAll(/<tr[^>]*data-analise="([0-9a-f-]{36})"/g)].map((match) => match[1] as string);
+  const nextHref = (html: string) => /<a href="(\/conta\/analises\?cursor=[A-Za-z0-9_-]+)"[^>]*data-paginacao="proxima"/.exec(html)?.[1];
+  /** `count` análises com a data crua em microssegundos e empates de 4 em 4 (a fronteira da página cai num empate). */
+  const plant = (count: number): string[] => {
+    const ids: string[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      const second = String(Math.floor(index / 4)).padStart(2, "0");
+      api.analyses.push({ id, createdAt: `2026-11-20T10:00:${second}.000Z`, decisionPath: "extracao_llm", verdict: "recomendado", score: 70 });
+      api.rawKeys.set(id, `2026-11-20T10:00:${second}.654321+00:00`);
+      ids.push(id);
+    }
+    return ids;
+  };
+
+  beforeEach(() => api.rawKeys.clear());
+
+  it("(PH12) a página e a rota: cabeçalhos uma vez cada, no-store, nonce em todo script e os status de cada caminho", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    plant(1);
+    const page = await get(PAGINA, withSession(session));
+    expect(page.status).toBe(200);
+    expectSecurityHeaders(page, PAGINA);
+    expect(page.headers.get("cache-control")).toContain("no-store");
+    const nonce = /'nonce-([^']+)'/.exec(page.headers.get("content-security-policy") ?? "")?.[1];
+    const scripts = [...(await page.text()).matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
+    const cases: Array<readonly [string, Promise<Response>, number]> = [
+      ["a página sem sessão", get(PAGINA), 307],
+      ["o GET da rota", get(AVALIAR, withSession(session)), 405],
+      ["o POST sem Origin", rate(session, [["analise", "00000000-0000-4000-8000-000000000000"], ["acordo", "concordo"]], { origin: "" }), 403],
+      ["o POST de outro site", rate(session, [["analise", "00000000-0000-4000-8000-000000000000"], ["acordo", "concordo"]], { "sec-fetch-site": "cross-site" }), 403],
+      ["o POST", rate(session, [["analise", "00000000-0000-4000-8000-000000000000"], ["acordo", "concordo"]]), 303],
+    ];
+    for (const [where, pending, status] of cases) {
+      const response = await pending;
+      expect(response.status, where).toBe(status);
+      expectSecurityHeaders(response, where);
+      // O 405 e o 307 são do próprio Next (sem corpo nosso), como no logout.
+      if (status !== 405 && status !== 307) expect(response.headers.get("cache-control"), where).toBe("no-store");
+    }
+    expect((await get(PAGINA)).headers.get("location")).toBe("/");
+    // Só o POST com o Origin exato chegou à API.
+    expect(feedbackPosts()).toHaveLength(1);
+  });
+
+  it("a /conta e a /conta/dados (com a opção ligada) levam ao histórico por link", async () => {
+    const session = await login();
+    expect(await (await get("/conta", withSession(session))).text()).toMatch(/<a[^>]*href="\/conta\/analises"[^>]*>Seu histórico de análises<\/a>/);
+    expect(await (await get("/conta/dados", withSession(session))).text()).not.toContain('href="/conta/analises"');
+    api.history.set(OWNER, true);
+    expect(await (await get("/conta/dados", withSession(session))).text()).toMatch(/<a[^>]*href="\/conta\/analises"[^>]*>Seu histórico de análises<\/a>/);
+  });
+
+  it("a opção desligada: só o convite, com o link para Seus dados, sem tabela nem formulário", async () => {
+    const session = await login();
+    const html = await (await get(PAGINA, withSession(session))).text();
+    expect(html).toContain('data-historico="desligada"');
+    expect(html).toContain("ligue a opção em Seus dados");
+    expect(html).toMatch(/<a[^>]*href="\/conta\/dados"[^>]*>Ir para Seus dados<\/a>/);
+    expect(html).not.toContain("<table");
+    expect(html).not.toContain("<form");
+    expect(lists().map((request) => request.url)).toEqual(["/v1/account/analyses"]);
+  });
+
+  it("a lista: 20 por página, a próxima pelo link, o começo sem cursor; sem repetição nem buraco nos empates; uma chamada por visita", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    const ids = plant(23);
+    const first = await (await get(PAGINA, withSession(session))).text();
+    expect(rowIds(first)).toEqual([...ids].reverse().slice(0, 20));
+    expect(first).not.toContain('data-paginacao="comeco"');
+    // A data no fuso de Brasília, o rótulo do veredito e do caminho, e o código da análise.
+    expect(first).toContain("20/11/2026 às 07:00");
+    expect(first).toContain("Recomendada");
+    expect(first).toContain("Com fatos lidos pela IA");
+    expect(first).toContain("Código da análise");
+    const next = nextHref(first) as string;
+    expect(next).toBeDefined();
+    const second = await (await get(next, withSession(session))).text();
+    expect(rowIds(second)).toEqual([...ids].reverse().slice(20));
+    expect(nextHref(second)).toBeUndefined();
+    expect(second).toMatch(/<a href="\/conta\/analises"[^>]*data-paginacao="comeco"/);
+    // O cursor da página vai nos formulários, para a avaliação voltar à mesma página.
+    const cursor = new URL(next, portal).searchParams.get("cursor") as string;
+    expect(second).toContain(`<input type="hidden" name="cursor" value="${cursor}"/>`);
+    expect(first).not.toContain('name="cursor"');
+    expect(lists().map((request) => request.url)).toEqual(["/v1/account/analyses", `/v1/account/analyses?cursor=${cursor}`]);
+    // A API recebe só a lista fechada de cabeçalhos.
+    for (const request of lists()) {
+      expect(Object.keys(request.headers).sort()).toEqual(expect.arrayContaining(["accept", "authorization"]));
+      for (const name of ["cookie", "origin", "referer", "x-forwarded-for"]) expect(request.headers[name]).toBeUndefined();
+    }
+  });
+
+  it("(PH2, PH3) a query fora da forma e o cursor adulterado: link inválido, com o começo; só o cursor bem formado chega à API", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    plant(2);
+    for (const query of ["?cursor=a%2Fb", "?pagina=2", "?cursor=abc&cursor=def", `?cursor=${"x".repeat(161)}`, "?cursor=abc&destino=https%3A%2F%2Fevil.invalid"]) {
+      const html = await (await get(`${PAGINA}${query}`, withSession(session))).text();
+      expect(html, query).toContain('data-historico="link_invalido"');
+      expect(html, query).toMatch(/<a href="\/conta\/analises"[^>]*data-paginacao="comeco"/);
+      expect(html, query).not.toContain("<table");
+    }
+    expect(lists()).toHaveLength(0);
+    // Bem formado por fora, adulterado por dentro: a API recusa (400), e a página diz o mesmo.
+    const forged = Buffer.from(JSON.stringify(["2026-11-20 10:00:00", "x"])).toString("base64url");
+    expect(await (await get(`${PAGINA}?cursor=${forged}`, withSession(session))).text()).toContain('data-historico="link_invalido"');
+    expect(lists().map((request) => request.url)).toEqual([`/v1/account/analyses?cursor=${forged}`]);
+  });
+
+  it("(PH5) a API fora: indisponível, sem tabela e sem o texto do servidor", async () => {
+    const session = await login();
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    const html = await (await get(PAGINA, withSession(session))).text();
+    expect(html).toContain('data-historico="indisponivel"');
+    expect(html).toContain("Não deu para carregar o histórico agora.");
+    expect(html).not.toContain("Serviço indisponível");
+    expect(html).not.toContain("<table");
+  });
+
+  it("(PH8, PH10) avaliar: os dois formulários por linha, o 303 com o aviso, a linha relida com a avaliação; o 404 e o formulário adulterado", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    const [id] = plant(1) as [string];
+    const html = await (await get(PAGINA, withSession(session))).text();
+    const forms = [...html.matchAll(/<form\b[^>]*>/g)].map((match) => match[0]);
+    expect(forms).toHaveLength(2);
+    for (const form of forms) expect(form).toContain('action="/conta/analises/avaliar"');
+    expect(html).toContain(`<input type="hidden" name="analise" value="${id}"/>`);
+    expect(html).toContain('<option value="nenhum" selected="">Sem motivo</option>');
+    const done = await rate(session, [["analise", id], ["acordo", "discordo"], ["motivo", "nota_baixa_demais"]]);
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toBe(`${portal}${PAGINA}?aviso=avaliacao_registrada`);
+    expect(feedbackPosts().map((request) => [request.url, request.body])).toEqual([[`/v1/analyses/${id}/feedback`, JSON.stringify({ agreement: "discordo", reason: "nota_baixa_demais" })]]);
+    expect(feedbackPosts()[0]?.headers.origin).toBeUndefined();
+    const after = await (await get(`${PAGINA}?aviso=avaliacao_registrada`, withSession(session))).text();
+    expect(after).toContain("Avaliação registrada.");
+    expect(after).toContain("Você discordou da nota: A nota está baixa demais");
+    // A análise que não está guardada: aviso próprio.
+    const missing = await rate(session, [["analise", "11111111-2222-4333-8444-555555555555"], ["acordo", "concordo"]]);
+    expect(missing.headers.get("location")).toBe(`${portal}${PAGINA}?aviso=avaliacao_nao_encontrada`);
+    // O formulário adulterado não chega à API.
+    const before = feedbackPosts().length;
+    for (const pairs of [
+      [["analise", id], ["acordo", "concordo"], ["usuario", OWNER]],
+      [["analise", id], ["acordo", "concordo"], ["motivo", "outro"]],
+      [["analise", `${id}/../x`], ["acordo", "concordo"]],
+    ] as const) {
+      expect((await rate(session, pairs)).headers.get("location"), JSON.stringify(pairs)).toBe(`${portal}${PAGINA}?aviso=avaliacao_recusada`);
+    }
+    expect(feedbackPosts()).toHaveLength(before);
+  });
+
+  it("(PH11) nenhum parâmetro ou cabeçalho muda o destino da avaliação (sem open redirect)", async () => {
+    const session = await login();
+    const hostile = { "x-forwarded-host": "evil.invalid", referer: "https://evil.invalid/" };
+    const response = await fetch(`${portal}${AVALIAR}?destino=https://evil.invalid&next=//evil.invalid`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie: `${COOKIE_NAMES.sessao}=${session}`, origin: portal, "sec-fetch-site": "same-origin", "content-type": FORM, ...hostile },
+      body: new URLSearchParams({ analise: "11111111-2222-4333-8444-555555555555", acordo: "concordo" }).toString(),
+    });
+    expect(response.headers.get("location")).toBe(`${portal}${PAGINA}?aviso=avaliacao_nao_encontrada`);
+  });
+});
+
 describe("SR-12", () => {
   it("nada sensível na saída do processo do portal", () => {
     expect(secrets.size).toBeGreaterThan(Object.keys(GOTRUE_CANARIES).length - 1);

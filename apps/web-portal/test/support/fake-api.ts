@@ -13,6 +13,13 @@
 // - a opção do histórico (ADR-031 §7.2 D6.5): `GET /v1/account/settings` devolve `{ analysisHistory }` do dono (sem
 //   valor = desligada); `PUT /v1/account/analysis-history` exige `application/json`, até 64 bytes e o
 //   `AnalysisHistoryRequestSchema` (senão 415, 413 ou 400) e responde 204; desligar apaga as listas da exportação;
+// - o histórico (ADR-031 §7.9): `GET /v1/account/analyses` com a query estrita (só o `cursor`; outra chave, 400), o
+//   cursor como a API real o escreve (o base64url canônico do par `[chave crua, id]`; fora da forma, 400), a opção
+//   desligada com a lista vazia, e páginas de 20 da mais nova para a mais velha (a 21ª só diz que há próxima). A
+//   chave crua de cada análise é `rawKeys` (o valor do Postgres, com microssegundos) ou, sem ela, o `createdAt`;
+// - a avaliação (ADR-031 D4): `POST /v1/analyses/:analysisId/feedback` com o id pelo UUID (senão 400), 415, 413
+//   acima de 256 bytes, 400 fora do `AnalysisFeedbackRequestSchema`, o mesmo 404 `PROIBIDO` para a análise que não
+//   existe (sem oráculo) e 204 gravando (o upsert por análise);
 // - os modos `responde`, `trava`, `lento`, `corta` e `redireciona` agem depois da borda, como os do GoTrue simulado;
 // - cada pedido fica registrado com os cabeçalhos (a lista fechada do portal, condição 2).
 import { randomUUID } from "node:crypto";
@@ -20,7 +27,14 @@ import { createServer, type IncomingHttpHeaders, type ServerResponse } from "nod
 import type { AddressInfo } from "node:net";
 
 import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
-import { ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES, ACCOUNT_DELETE_BODY_MAX_BYTES, CRITERIA_BODY_MAX_BYTES } from "@trampo/contracts/limits";
+import { AnalysisFeedbackParamsSchema, AnalysisFeedbackRequestSchema } from "@trampo/contracts/api";
+import {
+  ACCOUNT_ANALYSES_PAGE_ROWS,
+  ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES,
+  ACCOUNT_DELETE_BODY_MAX_BYTES,
+  ANALYSIS_FEEDBACK_BODY_MAX_BYTES,
+  CRITERIA_BODY_MAX_BYTES,
+} from "@trampo/contracts/limits";
 import { UserCriteriaSchema } from "@trampo/contracts/user-criteria";
 
 export type FakeApiMode =
@@ -68,7 +82,40 @@ export interface FakeApi {
   readonly deletions: string[];
   /** A opção do histórico, por dono (sem valor = desligada). */
   readonly history: Map<string, boolean>;
+  /** A chave crua do Postgres de cada análise, pelo id (com microssegundos); sem ela, vale o `createdAt`. */
+  readonly rawKeys: Map<string, string>;
   close(): Promise<void>;
+}
+
+/** O `timestamptz` como o PostgREST o escreve (a mesma forma que a API confere no cursor). */
+const RAW_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?[+-]\d{2}:\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** O cursor como a API o escreve: o base64url, sem preenchimento, do JSON `[chave crua, id]`. */
+export function historyCursor(key: string, id: string): string {
+  return Buffer.from(JSON.stringify([key, id]), "utf8").toString("base64url");
+}
+
+/** O par de dentro, ou `null` fora da forma exata ou da codificação canônica (o 400 da API). */
+function readHistoryCursor(text: string): readonly [string, string] | null {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(text)) return null;
+  let pair: unknown;
+  try {
+    pair = JSON.parse(Buffer.from(text, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(pair) || pair.length !== 2) return null;
+  const [key, id] = pair as unknown[];
+  if (typeof key !== "string" || typeof id !== "string" || !RAW_TIMESTAMP.test(key) || !UUID.test(id)) return null;
+  return historyCursor(key, id) === text ? [key, id] : null;
+}
+
+/** O instante de uma chave crua em microssegundos (para a ordem; o Postgres compara o instante, não o texto). */
+function microsOf(key: string): bigint {
+  const match = /^(.{19})(?:\.(\d{1,6}))?([+-]\d{2}:\d{2}|Z)$/.exec(key) as RegExpExecArray;
+  const millis = Date.parse(`${match[1] as string}${match[3] as string}`);
+  return BigInt(millis) * 1000n + BigInt((match[2] ?? "").padEnd(6, "0"));
 }
 
 const MESSAGES: Readonly<Record<string, string>> = {
@@ -102,20 +149,73 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const feedback: ExportedFeedback[] = [];
   const deletions: string[] = [];
   const history = new Map<string, boolean>();
-  const state = { mode: { kind: "normal" } as FakeApiMode, deleteResult: "excluida" as "excluida" | "login_antigo" };
+  const rawKeys = new Map<string, string>();
+  const state ={ mode: { kind: "normal" } as FakeApiMode, deleteResult: "excluida" as "excluida" | "login_antigo" };
 
   const error = (status: number, code: string, extra: Readonly<Record<string, string>> = {}): Reply => ({ status, body: apiErrorBody(code), headers: extra });
 
-  const handle = (method: string, path: string, headers: IncomingHttpHeaders, body: Buffer): Reply => {
+  /** A página do histórico do dono (as listas são de um usuário só), a partir do cursor já conferido. */
+  const historyPage = (owner: string, after: readonly [string, string] | null): Reply => {
+    if (history.get(owner) !== true) return { status: 200, body: JSON.stringify({ schemaVersion: 1, analysisHistory: false, analyses: [], nextCursor: null }) };
+    const keyOf = (row: ExportedAnalysis): string => rawKeys.get(row.id) ?? row.createdAt.replace(/Z$/, "+00:00");
+    const newerFirst = (a: ExportedAnalysis, b: ExportedAnalysis): number => {
+      const byKey = microsOf(keyOf(b)) - microsOf(keyOf(a));
+      return byKey === 0n ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : byKey > 0n ? 1 : -1;
+    };
+    const ordered = [...analyses].sort(newerFirst);
+    // A borda exata da chave composta: só o que vem depois do par, na mesma ordem (o `or` cru da API).
+    const rest = after === null ? ordered : ordered.filter((row) => microsOf(keyOf(row)) < microsOf(after[0]) || (microsOf(keyOf(row)) === microsOf(after[0]) && row.id < after[1]));
+    const page = rest.slice(0, ACCOUNT_ANALYSES_PAGE_ROWS);
+    const last = page.at(-1);
+    const items = page.map((row) => {
+      const given = feedback.find((entry) => entry.analysisId === row.id);
+      return { ...row, feedback: given === undefined ? null : { agreement: given.agreement, reason: given.reason } };
+    });
+    const nextCursor = rest.length > ACCOUNT_ANALYSES_PAGE_ROWS && last !== undefined ? historyCursor(keyOf(last), last.id) : null;
+    return { status: 200, body: JSON.stringify({ schemaVersion: 1, analysisHistory: true, analyses: items, nextCursor }) };
+  };
+
+  const handle = (method: string, path: string, headers: IncomingHttpHeaders, body: Buffer, search: URLSearchParams): Reply => {
     const exporting = method === "GET" && path === "/v1/account/export";
     const deleting = method === "POST" && path === "/v1/account/delete";
     const reading = method === "GET" && path === "/v1/account/settings";
     const switching = method === "PUT" && path === "/v1/account/analysis-history";
-    if (!exporting && !deleting && !reading && !switching && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
+    const listing = method === "GET" && path === "/v1/account/analyses";
+    const rated = method === "POST" ? /^\/v1\/analyses\/([^/]+)\/feedback$/.exec(path)?.[1] : undefined;
+    const known = exporting || deleting || reading || switching || listing || rated !== undefined;
+    if (!known && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
     const token = BEARER.exec(headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : options.owner(token);
     if (owner === null) return error(401, "NAO_AUTENTICADO", { "www-authenticate": "Bearer" });
     if (reading) return { status: 200, body: JSON.stringify({ analysisHistory: history.get(owner) ?? false }) };
+    if (listing) {
+      const keys = [...search.keys()];
+      if (keys.some((key) => key !== "cursor") || search.getAll("cursor").length > 1) return error(400, "PAYLOAD_INVALIDO");
+      const text = search.get("cursor");
+      const after = text === null ? null : readHistoryCursor(text);
+      if (text !== null && after === null) return error(400, "PAYLOAD_INVALIDO");
+      return historyPage(owner, after);
+    }
+    if (rated !== undefined) {
+      if (!AnalysisFeedbackParamsSchema.safeParse({ analysisId: rated }).success) return error(400, "PAYLOAD_INVALIDO");
+      if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") return error(415, "PAYLOAD_INVALIDO");
+      if (body.length > ANALYSIS_FEEDBACK_BODY_MAX_BYTES) return error(413, "PAYLOAD_GRANDE_DEMAIS");
+      let sent: unknown;
+      try {
+        sent = JSON.parse(body.toString("utf8"));
+      } catch {
+        return error(400, "PAYLOAD_INVALIDO");
+      }
+      const parsed = AnalysisFeedbackRequestSchema.safeParse(sent);
+      if (!parsed.success) return error(400, "PAYLOAD_INVALIDO");
+      // A análise que não existe e a de outro dono dão o mesmo 404 da rota inexistente (sem oráculo, ADR-031 D4).
+      if (!analyses.some((row) => row.id === rated)) return error(404, "PROIBIDO");
+      const entry = { analysisId: rated, agreement: parsed.data.agreement, reason: parsed.data.reason, updatedAt: new Date().toISOString() };
+      const index = feedback.findIndex((row) => row.analysisId === rated);
+      if (index === -1) feedback.push(entry);
+      else feedback[index] = entry;
+      return { status: 204, body: "", contentType: null };
+    }
     if (switching) {
       if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") return error(415, "PAYLOAD_INVALIDO");
       if (body.length > ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES) return error(413, "PAYLOAD_GRANDE_DEMAIS");
@@ -196,12 +296,13 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     request.on("end", () => {
       const body = Buffer.concat(chunks);
       const method = request.method ?? "";
-      const path = new URL(request.url ?? "/", "http://api.invalid").pathname;
+      const target = new URL(request.url ?? "/", "http://api.invalid");
+      const path = target.pathname;
       requests.push({ method, url: request.url ?? "", headers: request.headers, body: body.toString("utf8") });
       const mode = state.mode;
       switch (mode.kind) {
         case "normal":
-          send(response, handle(method, path, request.headers, body));
+          send(response, handle(method, path, request.headers, body, target.searchParams));
           return;
         case "responde":
           send(response, {
@@ -214,12 +315,12 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
         case "trava":
           return;
         case "lento": {
-          const reply = handle(method, path, request.headers, body);
+          const reply = handle(method, path, request.headers, body, target.searchParams);
           setTimeout(() => send(response, reply), mode.delayMs);
           return;
         }
         case "corta": {
-          const reply = handle(method, path, request.headers, body);
+          const reply = handle(method, path, request.headers, body, target.searchParams);
           const full = reply.body.length > 0 ? reply.body : "{}";
           response.writeHead(reply.status === 204 ? 200 : reply.status, { "content-type": "application/json", "content-length": String(full.length + 100) });
           response.write(full.slice(0, Math.max(1, Math.floor(full.length / 2))));
@@ -250,6 +351,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     feedback,
     deletions,
     history,
+    rawKeys,
     get deleteResult() {
       return state.deleteResult;
     },
