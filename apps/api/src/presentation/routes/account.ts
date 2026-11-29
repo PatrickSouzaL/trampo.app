@@ -16,9 +16,17 @@
 // pedido vinda do banco, e 503 no resto (que NÃO prova que nada mudou: desligar pode ter apagado). Nenhum sucesso vai
 // ao log; os avisos `conta_opcoes_indisponivel` e `historico_opcao_indisponivel` não têm campo. As duas ficam fora de
 // EXTENSION_ROUTES, como as outras da conta.
+//
+// O histórico no portal (ADR-031 §7.9 D9.4): GET /v1/account/analyses na classe `historico`, com a query estrita (só o
+// cursor opaco: outra chave dá 400) e a página validada na saída. O cursor que não decodifica para o par dá 400
+// `PAYLOAD_INVALIDO` sem tocar no banco; a falha dá 503 com o aviso `conta_historico_indisponivel`, sem campo. Fora do
+// EXTENSION_ROUTES: o portal chama servidor a servidor.
 import type { FastifyPluginAsyncZod } from "@fastify/type-provider-zod";
 import {
   ACCOUNT_ROUTES,
+  AccountAnalysesPageSchema,
+  AccountAnalysesQuerySchema,
+  type AccountAnalysesQuery,
   AccountDeleteRequestSchema,
   AccountExportSchema,
   AccountSettingsSchema,
@@ -29,6 +37,7 @@ import { ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES, ACCOUNT_DELETE_BODY_MAX_BYTES 
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type {
+  AccountAnalysesOutcome,
   AccountDeleteOutcome,
   AccountExportOutcome,
   AccountService,
@@ -40,7 +49,7 @@ import { sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
 
 export interface AccountRouteOptions {
-  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory">;
+  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "analyses">;
 }
 
 /** O log nunca derruba a resposta (um destino que lança, por exemplo). */
@@ -131,6 +140,25 @@ export function createAnalysisHistoryHandler(service: AccountRouteOptions["servi
   };
 }
 
+export function createAccountAnalysesHandler(service: AccountRouteOptions["service"]) {
+  return async function accountAnalysesHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+    const subject = subjectOf(request);
+    if (subject === null) return unauthenticated(request, reply);
+    const { cursor } = (request.query ?? {}) as AccountAnalysesQuery;
+    let outcome: AccountAnalysesOutcome;
+    try {
+      outcome = await service.analyses(subject, cursor);
+    } catch {
+      outcome = { ok: false, reason: "indisponivel" };
+    }
+    if (outcome.ok) return reply.code(200).send(outcome.page);
+    // O cursor do pedido fora da forma: nada foi lido (H2).
+    if (outcome.reason === "cursor_invalido") return sendApiError(reply, request.id, "PAYLOAD_INVALIDO");
+    safely(() => request.log.warn("conta_historico_indisponivel"));
+    return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
+  };
+}
+
 /** onSend da rota: vale para o sucesso, para o erro do handler e para o erro dos hooks globais (401, 403, 413, 429). */
 async function noStore(_request: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
   void reply.header("cache-control", "no-store");
@@ -142,6 +170,7 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
   const deleteHandler = createDeleteAccountHandler(options.service);
   const settingsHandler = createAccountSettingsHandler(options.service);
   const historyHandler = createAnalysisHistoryHandler(options.service);
+  const analysesHandler = createAccountAnalysesHandler(options.service);
   app.get(
     ACCOUNT_ROUTES.export,
     { config: { rateLimit: "conta" }, schema: { response: { 200: AccountExportSchema } }, onSend: noStore },
@@ -171,5 +200,14 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
       onSend: noStore,
     },
     async (request, reply) => historyHandler(request, reply),
+  );
+  app.get(
+    ACCOUNT_ROUTES.analyses,
+    {
+      config: { rateLimit: "historico" },
+      schema: { querystring: AccountAnalysesQuerySchema, response: { 200: AccountAnalysesPageSchema } },
+      onSend: noStore,
+    },
+    async (request, reply) => analysesHandler(request, reply),
   );
 };

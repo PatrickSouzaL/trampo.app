@@ -2,13 +2,18 @@
 // nenhum <a>, nenhum href (o lint barra). O que chega aqui já passou pelo WorkerToPanelSchema.
 import type { AnalysisReport, ReportItem } from "@trampo/contracts/analysis-report";
 import type { ApiError } from "@trampo/contracts/api";
+import { useState } from "react";
 
-import type { AnaliseView, BloqueioAnalise } from "../../panel/panel-state";
+import { FeedbackReasonSchema, type FeedbackAgreement, type FeedbackReason } from "../../messaging/protocol";
+import type { AnaliseView, BloqueioAnalise, FeedbackViewState } from "../../panel/panel-state";
 import {
   ANALYZE_BLOCKED_TEXTS,
   DECISION_PATH_LABELS,
   DIMENSION_LABELS,
   ERROR_TEXTS,
+  FEEDBACK_REASON_LABELS,
+  FEEDBACK_RESULT_TEXTS,
+  FEEDBACK_TEXTS,
   OUTCOME_LABELS,
   STAGE_LABELS,
   SENDING_TEXT,
@@ -157,5 +162,59 @@ export function Report({ report }: { report: AnalysisReport }) {
       <p className="nota">{DECISION_PATH_LABELS[report.decisionPath]}</p>
       <p className="nota">Código da análise: {report.analysisId}</p>
     </article>
+  );
+}
+
+/** O valor do `<select>` volta como texto do DOM: só um motivo do contrato passa; o resto vira "sem motivo". */
+function readReason(value: string): FeedbackReason {
+  const parsed = FeedbackReasonSchema.safeParse(value === "" ? null : value);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * "Concordo" e "Discordo" (F1-EXT-10; ADR-025 §6.7 D32 a D34), ao lado do código da análise. O que aparece sai do
+ * `feedbackView`; o motivo é um `<select>` local (enum do contrato, sem texto livre), e o clique só avisa o App, que
+ * confere a oferta, despacha a ação e posta o `avaliar`. A resposta sai só do catálogo, pelo código do resultado.
+ */
+export function Feedback({ view, onRate }: { view: FeedbackViewState; onRate: (agreement: FeedbackAgreement, reason: FeedbackReason) => void }) {
+  const [motivo, setMotivo] = useState<FeedbackReason>(null);
+  const resposta = view.resposta === null ? null : FEEDBACK_RESULT_TEXTS[view.resposta.resultado];
+  return (
+    <section data-avaliacao={view.enviando ? "enviando" : (view.resposta?.resultado ?? "livre")} aria-labelledby="avaliacao-titulo">
+      <h3 id="avaliacao-titulo">{FEEDBACK_TEXTS.pergunta}</h3>
+      {view.enviando && <p aria-live="polite">{FEEDBACK_TEXTS.enviando}</p>}
+      {resposta !== null && view.resposta !== null && (
+        <div role="status" data-avaliacao-resultado={view.resposta.resultado}>
+          <p>
+            <strong>{resposta.titulo}</strong>
+          </p>
+          {resposta.acao !== null && <p>{resposta.acao}</p>}
+          {view.resposta.requestId !== null && <p className="nota">Código do pedido: {view.resposta.requestId}</p>}
+        </div>
+      )}
+      {view.oferta && (
+        <>
+          <p className="acoes">
+            <button type="button" data-avaliar="concordo" onClick={() => onRate("concordo", null)}>
+              {FEEDBACK_TEXTS.concordo}
+            </button>
+            <button type="button" data-avaliar="discordo" onClick={() => onRate("discordo", motivo)}>
+              {FEEDBACK_TEXTS.discordo}
+            </button>
+          </p>
+          <p>
+            <label htmlFor="motivo-avaliacao">{FEEDBACK_TEXTS.motivo}</label>
+            <select id="motivo-avaliacao" value={motivo ?? ""} onChange={(e) => setMotivo(readReason(e.target.value))}>
+              <option value="">{FEEDBACK_TEXTS.semMotivo}</option>
+              {FeedbackReasonSchema.unwrap().options.map((reason) => (
+                <option key={reason} value={reason}>
+                  {FEEDBACK_REASON_LABELS[reason]}
+                </option>
+              ))}
+            </select>
+          </p>
+        </>
+      )}
+    </section>
   );
 }

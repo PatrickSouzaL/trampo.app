@@ -20,6 +20,7 @@ import {
   type AccountSettingsLookup,
   type AccountStore,
   type AccountSubject,
+  type AnalysesPageRead,
   type AnalysisHistoryChange,
 } from "../src/application/index.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
@@ -59,6 +60,10 @@ class FakeSettingsStore implements AccountStore {
   setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryChange> {
     this.changes.push({ subject, enabled });
     return Promise.resolve(this.change === null ? { done: true, result: enabled ? "ligado" : "desligado" } : this.change(enabled));
+  }
+
+  analysesPage(): Promise<AnalysesPageRead> {
+    return Promise.resolve({ found: false, unavailable: true });
   }
 }
 
@@ -195,6 +200,7 @@ describe("GET /v1/account/settings", () => {
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.reject(new Error("x")),
       setAnalysisHistory: () => Promise.resolve("indisponivel"),
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await readSettings(settingsApp({ service }).app), 503, "SERVICO_INDISPONIVEL");
     const lying: AccountRouteOptions["service"] = { ...service, settings: () => Promise.resolve({ ok: true, settings: { analysisHistory: "sim" as unknown as boolean } }) };
@@ -300,6 +306,7 @@ describe("PUT /v1/account/analysis-history", () => {
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
       setAnalysisHistory: () => Promise.resolve(word),
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await setHistory(settingsApp({ service }).app, { enabled }), 503, "SERVICO_INDISPONIVEL");
   });
@@ -310,6 +317,7 @@ describe("PUT /v1/account/analysis-history", () => {
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
       setAnalysisHistory: () => Promise.reject(new Error("x")),
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await setHistory(settingsApp({ service }).app), 503, "SERVICO_INDISPONIVEL");
   });
@@ -342,6 +350,7 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
         touched += 1;
         return Promise.resolve("indisponivel");
       },
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });
     bare.decorateRequest("principal", null);

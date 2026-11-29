@@ -146,6 +146,9 @@ describe("o total do que os falsos receberam (§4.5 item 10)", () => {
     // 04b-3, cenário 12: a análise leva o Bearer, e o preflight dela não.
     req({ server: "bff", method: "OPTIONS", path: "/v1/analyze" }),
     req({ server: "bff", path: "/v1/analyze", authorization: true }),
+    // F1-EXT-10: a avaliação leva o Bearer, e o preflight dela não.
+    req({ server: "bff", method: "OPTIONS", path: "/v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback" }),
+    req({ server: "bff", path: "/v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback", authorization: true }),
   ];
 
   test("o caminho de sempre não fere regra nenhuma (o Supabase pode ver o cookie do IdP)", () => {
@@ -157,13 +160,16 @@ describe("o total do que os falsos receberam (§4.5 item 10)", () => {
     [req({ server: "bff", path: "/v1/auth/exchange", origin: "chrome-extension://outra" }), "bff POST /v1/auth/exchange: origem diferente da extensão"],
     [req({ server: "bff", path: "/v1/auth/exchange", origin: null }), "bff POST /v1/auth/exchange: origem diferente da extensão"],
     [req({ server: "bff", path: "/v1/auth/refresh", cookie: true }), "bff POST /v1/auth/refresh: Cookie"],
-    [req({ server: "bff", path: "/v1/auth/exchange", authorization: true }), "bff POST /v1/auth/exchange: Authorization fora do logout e da análise"],
-    [req({ server: "bff", path: "/v1/auth/refresh", authorization: true }), "bff POST /v1/auth/refresh: Authorization fora do logout e da análise"],
-    [req({ server: "bff", method: "OPTIONS", path: "/v1/auth/logout", authorization: true }), "bff OPTIONS /v1/auth/logout: Authorization fora do logout e da análise"],
+    [req({ server: "bff", path: "/v1/auth/exchange", authorization: true }), "bff POST /v1/auth/exchange: Authorization fora do logout, da análise e da avaliação"],
+    [req({ server: "bff", path: "/v1/auth/refresh", authorization: true }), "bff POST /v1/auth/refresh: Authorization fora do logout, da análise e da avaliação"],
+    [req({ server: "bff", method: "OPTIONS", path: "/v1/auth/logout", authorization: true }), "bff OPTIONS /v1/auth/logout: Authorization fora do logout, da análise e da avaliação"],
     [req({ server: "bff", path: "/v1/auth/logout" }), "bff POST /v1/auth/logout: logout sem Bearer"],
     [req({ server: "bff", path: "/v1/analyze" }), "bff POST /v1/analyze: análise sem Bearer"],
-    [req({ server: "bff", method: "OPTIONS", path: "/v1/analyze", authorization: true }), "bff OPTIONS /v1/analyze: Authorization fora do logout e da análise"],
-    [req({ server: "bff", method: "GET", path: "/v1/health", authorization: true }), "bff GET /v1/health: Authorization fora do logout e da análise"],
+    [req({ server: "bff", path: "/v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback" }), "bff POST /v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback: avaliação sem Bearer"],
+    [req({ server: "bff", method: "OPTIONS", path: "/v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback", authorization: true }), "bff OPTIONS /v1/analyses/0b7d4b1e-5c3a-4f2e-8d6c-1a2b3c4d5e6f/feedback: Authorization fora do logout, da análise e da avaliação"],
+    [req({ server: "bff", path: "/v1/analyses/x/feedback", authorization: true }), "bff POST /v1/analyses/x/feedback: Authorization fora do logout, da análise e da avaliação"],
+    [req({ server: "bff", method: "OPTIONS", path: "/v1/analyze", authorization: true }), "bff OPTIONS /v1/analyze: Authorization fora do logout, da análise e da avaliação"],
+    [req({ server: "bff", method: "GET", path: "/v1/health", authorization: true }), "bff GET /v1/health: Authorization fora do logout, da análise e da avaliação"],
     [req({ server: "supabase", method: "POST", path: "/auth/v1/authorize" }), "supabase POST /auth/v1/authorize: fora do authorize"],
     [req({ server: "supabase", method: "GET", path: "/auth/v1/token" }), "supabase GET /auth/v1/token: fora do authorize"],
     [req({ server: "supabase", method: "GET", path: "/auth/v1/authorize", authorization: true }), "supabase GET /auth/v1/authorize: Authorization"],

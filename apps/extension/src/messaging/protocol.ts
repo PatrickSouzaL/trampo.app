@@ -1,7 +1,7 @@
 // Contrato PRIVADO da extensão entre o Side Panel e o Service Worker (F1-EXT-02).
 // Fica fora do @trampo/contracts porque não cruza a rede. Estrito dos dois lados: chave extra,
 // tipo desconhecido ou versão errada derrubam a porta (SR-10).
-import { AnalysisStreamEventSchema, AnalyzeJobRequestSchema, ApiErrorCodeSchema } from "@trampo/contracts/api";
+import { AnalysisFeedbackRequestSchema, AnalysisStreamEventSchema, AnalyzeJobRequestSchema, ApiErrorCodeSchema } from "@trampo/contracts/api";
 import { JOB_TEXT_MAX_CHARS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
@@ -72,6 +72,29 @@ export function toSessaoView(view: SessaoView): SessaoView {
 export const AnalysisModeSchema = AnalyzeJobRequestSchema.shape.mode;
 export type AnalysisMode = z.infer<typeof AnalysisModeSchema>;
 
+/** O acordo e o motivo da avaliação (F1-EXT-10; ADR-025 §6.7 D28), os mesmos do contrato público: o motivo é enum, sem texto livre. */
+export const FeedbackAgreementSchema = AnalysisFeedbackRequestSchema.shape.agreement;
+export type FeedbackAgreement = z.infer<typeof FeedbackAgreementSchema>;
+export const FeedbackReasonSchema = AnalysisFeedbackRequestSchema.shape.reason;
+export type FeedbackReason = z.infer<typeof FeedbackReasonSchema>;
+
+/** O motivo só acompanha "discordo"; com "concordo", ele é nulo. */
+function reasonOnlyWhenDisagreeing(rating: { readonly agreement: FeedbackAgreement; readonly reason: FeedbackReason }): boolean {
+  return rating.reason === null || rating.agreement === "discordo";
+}
+
+/** A avaliação que o painel pede: o id do relatório que ele mostra, o acordo e o motivo. */
+export interface FeedbackRating {
+  readonly analysisId: string;
+  readonly agreement: FeedbackAgreement;
+  readonly reason: FeedbackReason;
+}
+
+/** O que o SW responde a cada avaliação (D31). Só o código: o texto é do catálogo do painel. */
+export const FEEDBACK_RESULTS = ["registrada", "nao_guardada", "nao_confirmada", "sem_sessao", "falha"] as const;
+export const FeedbackResultSchema = z.enum(FEEDBACK_RESULTS);
+export type FeedbackResult = z.infer<typeof FeedbackResultSchema>;
+
 export const PanelToWorkerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("hello"), protocolVersion: z.literal(PROTOCOL_VERSION) }),
   // Fallback "colar o texto" (ADR-001 D10; ADR-024 D5). O texto é dado, nunca comando.
@@ -84,6 +107,11 @@ export const PanelToWorkerSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sair") }),
   // Envio da vaga (F1-EXT-04 parte 2): só o modo. O SW confere o consentimento, a vaga e a sessão.
   z.strictObject({ kind: z.literal("analisar"), mode: AnalysisModeSchema }),
+  // Avaliação (F1-EXT-10; ADR-025 §6.7 D28): o id do relatório na tela, o acordo e o motivo de lista fechada. O SW
+  // confere de novo que o id é o do último relatório que ele entregou a esta porta (D29).
+  z
+    .strictObject({ kind: z.literal("avaliar"), analysisId: z.uuid(), agreement: FeedbackAgreementSchema, reason: FeedbackReasonSchema })
+    .refine(reasonOnlyWhenDisagreeing),
 ]);
 export type PanelToWorker = z.infer<typeof PanelToWorkerSchema>;
 
@@ -113,5 +141,7 @@ export const WorkerToPanelSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sessao"), sessao: SessaoViewSchema }),
   // O que o painel renderiza vem do contrato público e é revalidado antes de qualquer render.
   z.strictObject({ kind: z.literal("stream"), event: AnalysisStreamEventSchema }),
+  // A resposta da avaliação (D28): só o código do resultado e o `requestId` do servidor (cuidado 40), nunca o texto dele.
+  z.strictObject({ kind: z.literal("avaliacao"), analysisId: z.uuid(), resultado: FeedbackResultSchema, requestId: z.uuid().nullable() }),
 ]);
 export type WorkerToPanel = z.infer<typeof WorkerToPanelSchema>;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
-import { ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
 import { UserCriteriaSchema } from './user-criteria.js';
 
 /**
@@ -18,6 +18,8 @@ export const ACCOUNT_ROUTES = Object.freeze({
   settings: '/v1/account/settings',
   /** PUT: liga ou desliga o histórico das análises; desligar apaga o histórico (D6.2). */
   analysisHistory: '/v1/account/analysis-history',
+  /** GET: uma página do histórico das análises, da mais nova para a mais velha (ADR-031 §7.9). */
+  analyses: '/v1/account/analyses',
 } as const);
 
 /**
@@ -89,3 +91,45 @@ export const AccountExportSchema = z.strictObject({
   feedbackTruncated: z.boolean(),
 });
 export type AccountExport = z.infer<typeof AccountExportSchema>;
+
+/**
+ * O cursor da próxima página do histórico (ADR-031 §7.9 D9.2): opaco para o portal, em base64url. A API o decodifica e
+ * confere o par de dentro (a data crua do Postgres e o UUID) antes de qualquer leitura; fora da forma, 400.
+ */
+export const AccountAnalysesCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+
+/** A query do `GET /v1/account/analyses`: só o cursor, e opcional. Outra chave dá 400. */
+export const AccountAnalysesQuerySchema = z.strictObject({ cursor: AccountAnalysesCursorSchema.optional() });
+export type AccountAnalysesQuery = z.infer<typeof AccountAnalysesQuerySchema>;
+
+/** Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto, o título nem a empresa. */
+export const AccountAnalysisItemSchema = z.strictObject({
+  id: z.uuid(),
+  createdAt: z.iso.datetime(),
+  decisionPath: DecisionPathSchema,
+  verdict: VerdictSchema,
+  score: z.int().min(0).max(100),
+  feedback: z
+    .strictObject({
+      agreement: z.enum(['concordo', 'discordo']),
+      reason: z.enum(['nota_alta_demais', 'nota_baixa_demais', 'fato_extraido_errado', 'veredito_errado', 'outro']).nullable(),
+    })
+    .nullable(),
+});
+export type AccountAnalysisItem = z.infer<typeof AccountAnalysisItemSchema>;
+
+/**
+ * `GET /v1/account/analyses`, validado na saída (ADR-031 §7.9): até ACCOUNT_ANALYSES_PAGE_ROWS itens, da mais nova para a
+ * mais velha. Com a opção do histórico desligada, a lista é vazia e sem próxima página. A próxima só existe com a página
+ * cheia.
+ */
+export const AccountAnalysesPageSchema = z
+  .strictObject({
+    schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+    analysisHistory: z.boolean(),
+    analyses: z.array(AccountAnalysisItemSchema).max(ACCOUNT_ANALYSES_PAGE_ROWS),
+    nextCursor: AccountAnalysesCursorSchema.nullable(),
+  })
+  .refine((page) => page.analysisHistory || (page.analyses.length === 0 && page.nextCursor === null))
+  .refine((page) => page.nextCursor === null || page.analyses.length === ACCOUNT_ANALYSES_PAGE_ROWS);
+export type AccountAnalysesPage = z.infer<typeof AccountAnalysesPageSchema>;

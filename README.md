@@ -106,7 +106,7 @@ flowchart TB
 | **Fail-Closed** | Redis, JWKS ou banco fora do ar viram **503**, nunca "liberado". O cliente do Upstash tem prazo de 200 ms e nega em qualquer desvio. A cota de LLM esgotada leva à análise determinística degradada, e você sempre recebe um relatório. |
 | **Privilégio mínimo (MV3)** | Só `activeTab`, `identity`, `scripting`, `sidePanel` e `storage`. **Nenhum `host_permissions`**: sem o seu clique, a extensão não lê página nenhuma. |
 | **LGPD** | O seu perfil **nunca** vai ao LLM. O e-mail, o telefone e o CPF da vaga são mascarados antes. A pretensão salarial é **cifrada na API** (AES-256-GCM, envelope `s1`, AAD com o `userId`) antes de ir ao banco. Os logs aceitam só uma lista fechada de campos, e os identificadores no Redis entram como HMAC. |
-| **Banco** | RLS **habilitada e forçada** nas 3 tabelas. `revoke all` de `anon`, `authenticated` e `service_role`, com a concessão mínima depois. A API nunca usa `service_role`: usa a chave *publishable* e o JWT do usuário. O *Custom Access Token Hook* recusa sessões com mais de 24 h. |
+| **Banco** | RLS **habilitada e forçada** nas 4 tabelas. `revoke all` de `anon`, `authenticated` e `service_role`, com a concessão mínima depois. A API nunca usa `service_role`: usa a chave *publishable* e o JWT do usuário. O *Custom Access Token Hook* recusa sessões com mais de 24 h. |
 | **Sessões** | Extensão: PKCE S256 com o BFF, o refresh selado no envelope `r1` (só a API abre) e o access de no máximo 15 min no `storage.session`. Portal: PKCE no servidor e cookies `__Host-` `HttpOnly; Secure; SameSite=Lax` selados em AES-256-GCM, com CSP de nonce por pedido. |
 | **Anti-Prompt Injection** | Texto oculto descartado no DOM, delimitadores neutralizados, envelope `<vaga id=NONCE>` de 128 bits, heurísticas da Camada 1 (injection forte nunca vai ao LLM), guarda `g4` (schema estrito, sem URL, recusa `__proto__`) e **a nota fora do alcance do LLM**. |
 | **Pureza de domínio** | O domínio é TypeScript puro. A dependência só aponta para dentro, imposta pelo `dependency-cruiser` em cada `pnpm lint:deps` e no CI. |
@@ -167,7 +167,7 @@ Pré-requisitos: Node `^24.22.1 || >=26.12.1 <27` e pnpm `>=11.4.0 <12` (ou `cor
 
 O projeto é construído por uma **equipe multiagente** com 6 personas: `[ORCHESTRATOR]`, `[ARCHITECT]`, `[APPSEC]` (com poder de veto), `[DEV]`, `[QA_EVALS]` e `[SCRIBE]`. Ela segue um ciclo de 5 fases por sessão, com HITL para toda ação humana. As regras estão em **[`AGENTS.md`](./AGENTS.md)**.
 
-**Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md). As decisões de arquitetura (26 ADRs), o *threat model* e os contratos Zod estão em [`docs/arquitetura/`](./docs/arquitetura/). A política de segurança e de divulgação de vulnerabilidades está no [`SECURITY.md`](./SECURITY.md).
+**Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md). As decisões de arquitetura (30 ADRs), o *threat model* e os contratos Zod estão em [`docs/arquitetura/`](./docs/arquitetura/). A política de segurança e de divulgação de vulnerabilidades está no [`SECURITY.md`](./SECURITY.md).
 
 A fonte única da verdade fica num cofre Obsidian privado, irmão deste repositório (`../base/`, fora do git). A pasta `docs/` é o espelho público e sanitizado do guia e da arquitetura; o estado operacional (fila HITL, backlog, runbooks de contas) fica só no cofre:
 
@@ -175,24 +175,26 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 |---|---|
 | `00-orquestracao/` | `STATE`, `TRILHAS`, `BACKLOG`, `HITL-QUEUE` e `SESSION-LOG` |
 | `01-requisitos/` | `ideia_projeto.md` (o Blueprint, somente leitura) |
-| `02-arquitetura/` | 26 ADRs (001 a 027), `contratos-zod`, `threat-model` v2 (T1–T50, SR-01–SR-26) e as revisões adversariais (espelho em [`docs/arquitetura/`](./docs/arquitetura/)) |
+| `02-arquitetura/` | 30 ADRs (001 a 031; não existe o 003), `contratos-zod`, `threat-model` v2 (T1–T55, SR-01–SR-28), as revisões adversariais e o roadmap da Fase 2 (espelho em [`docs/arquitetura/`](./docs/arquitetura/)) |
 | `03-infra-runbook/` | o passo a passo das ações humanas |
 | `04-qualidade-evals/` | a especificação do golden dataset e as métricas dos spikes |
 | `05-guia-do-projeto/` | **o guia didático**: visão geral, jornada dos dados, infraestrutura e segurança, mapa de arquivos e operação da esteira (espelho em [`docs/guia/`](./docs/guia/)) |
 
 ## Status das entregas
 
-*Conferido em 2026-11-13. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-11-29. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
 | Domínio da API (`n1`, `sel1`, `pf1`, `td1`, `rt1`, `fr1`, `se1`, `rc1`) | ✅ concluído, 100% de cobertura |
 | Borda, rate limit, cota, cache e cadeia de LLM (`p3`, `g4`) | ✅ concluído |
-| `POST /v1/analyze` com SSE, e `GET`/`PUT /v1/criteria` | ✅ concluído |
+| `POST /v1/analyze` com SSE, critérios, avaliação da análise e as rotas da conta | ✅ concluído |
 | BFF de login da extensão (troca, renovação e logout) | ✅ concluído |
-| Extensão: captura, extratores, Side Panel, login e envio de ponta a ponta | ✅ no código. O fechamento da F1-EXT-05 espera o spike S-3 contra o projeto real |
-| Banco: schema, RLS e *Custom Access Token Hook* | ✅ no código e no CI (PR #24 mergeado, `db` com 147 passed). Aplicar no projeto real é o HITL-040 |
-| Portal: login OAuth no servidor (F1-PORTAL-01, parte 1) | ✅ concluído |
-| Portal: E2E no Edge, 1º login real (HITL-041) e critérios (F1-PORTAL-02) | 🔜 próximo |
-| Feedback, exportar e excluir conta, gate de evals no CI, hospedagem (S-5) | ⏳ pendente |
-| Planos, cobrança, loja, Firefox | 🧊 Fases 2 e 3 |
+| Extensão: captura, extratores, Side Panel, login, envio e o "concordo/discordo" (F1-EXT-10) | ✅ no código, com E2E no Edge. O bloco final do spike S-3 roda depois do deploy real |
+| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código e no CI (job `db` com 231 passed). A migration do consentimento no projeto real é uma ação humana pendente |
+| Portal: login, critérios, sair de todos, exportar e excluir a conta e a opção do histórico | ✅ concluído |
+| Portal: a página do histórico (`/conta/analises`) | 🟡 a rota da API pronta (`GET /v1/account/analyses`); a página é o próximo passo |
+| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no código. A sonda no Cloud Run e o deploy real são ações humanas |
+| `AuthCodeSchema` como UUID (F1-AUTH-01) | 📐 desenho pronto; o código vem a seguir |
+| Gate de evals no CI, build de loja da extensão | ⏳ pendente |
+| Planos, cobrança, loja, Firefox, busca automática local, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |

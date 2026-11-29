@@ -13,13 +13,20 @@
 // A opção do histórico (ADR-031 §7.2 D6.2 e D6.5): a leitura é um `select` só da coluna `analysis_history` da
 // `user_settings` com o filtro pelo dono (sem linha = desligada); ligar e desligar chamam as duas funções do banco por
 // RPC, e a palavra que volta tem de ser a do pedido. Só o booleano exato escolhe a função: desligar apaga.
+//
+// O histórico no portal (ADR-031 §7.9 D9.3): uma página pelo mesmo `select` da exportação (colunas, dono, ordem e o `or`
+// de borda exata com o valor cru), com o `limit` pedido (a linha a mais é do serviço), e depois as avaliações só dos
+// ids dessa página (`analysis_id=in.(…)`, com o filtro pelo dono). Qualquer leitura que falha, ou sai da forma, derruba
+// a página inteira. O cursor chega já conferido pelo serviço (a data crua sem aspas, vírgula nem parênteses).
 import { AccountDeleteResultSchema, AnalysisHistoryResultSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { DecisionPathSchema, VerdictSchema } from "@trampo/contracts/analysis-report";
-import { ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
 import type {
   AccountDeletion,
+  AnalysesPageRead,
+  AnalysisHistoryRow,
   AccountRecords,
   AccountSettingsLookup,
   AccountStore,
@@ -36,6 +43,8 @@ export const SETTINGS_SELECT = "analysis_history";
 /** As colunas de cada lista, e só elas: nada do `user_id`. */
 export const ANALYSES_SELECT = "id,created_at,decision_path,verdict,score";
 export const FEEDBACK_SELECT = "analysis_id,agreement,reason,updated_at";
+/** As colunas da avaliação no histórico: só o acordo e o motivo de cada id. */
+export const HISTORY_FEEDBACK_SELECT = "analysis_id,agreement,reason";
 /** O tamanho da página: o `max_rows` do PostgREST do Supabase (ADR-031 D5). */
 export const ACCOUNT_EXPORT_PAGE_ROWS = 1_000;
 /** Páginas por lista até o teto do contrato. */
@@ -106,6 +115,17 @@ const FEEDBACK_LIST: ListSpec<z.infer<typeof FeedbackRowsSchema>[number], Export
   toOut: (row) => ({ analysisId: row.analysis_id, agreement: row.agreement, reason: row.reason, updatedAt: utc(row.updated_at) }),
 };
 
+/** As avaliações de uma página do histórico: no máximo uma por análise (a chave primária é a análise). */
+const HistoryFeedbackRowsSchema = z
+  .array(
+    z.strictObject({
+      analysis_id: z.uuid(),
+      agreement: z.enum(["concordo", "discordo"]),
+      reason: z.enum(["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro"]).nullable(),
+    }),
+  )
+  .max(ACCOUNT_ANALYSES_PAGE_ROWS + 1);
+
 /** No máximo uma linha (a chave primária é o dono), só a coluna pedida. */
 const SettingsRowsSchema = z.array(z.strictObject({ analysis_history: z.boolean() })).max(1);
 
@@ -113,6 +133,7 @@ const DELETE_UNAVAILABLE: AccountDeletion = { done: false, unavailable: true };
 const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
+const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
 
 function utc(timestamp: string): string {
   return new Date(timestamp).toISOString();
@@ -181,6 +202,26 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
       const result = AnalysisHistoryResultSchema.safeParse(called.value);
       // A palavra tem de ser a do pedido: `ligado` para ligar, `desligado` para desligar.
       return result.success && result.data === (enabled ? "ligado" : "desligado") ? { done: true, result: result.data } : CHANGE_UNAVAILABLE;
+    },
+
+    async analysesPage(subject, cursor, limit, signal) {
+      // Só a página do histórico e a linha a mais: nada de ler a lista inteira por este caminho.
+      if (!Number.isInteger(limit) || limit < 1 || limit > ACCOUNT_ANALYSES_PAGE_ROWS + 1) return PAGE_UNAVAILABLE;
+      const current = await page(ANALYSES_LIST, subject, cursor, limit, signal);
+      if (current === null) return PAGE_UNAVAILABLE;
+      const feedback = new Map<string, AnalysisHistoryRow["feedback"]>();
+      if (current.length > 0) {
+        const query = { select: HISTORY_FEEDBACK_SELECT, user_id: `eq.${subject.userId}`, analysis_id: `in.(${current.map((row) => row.id).join(",")})` };
+        const read = await client.select("analysis_feedback", query, subject.accessToken, signal);
+        if (!read.ok) return PAGE_UNAVAILABLE;
+        const parsed = HistoryFeedbackRowsSchema.safeParse(read.value);
+        if (!parsed.success) return PAGE_UNAVAILABLE;
+        for (const row of parsed.data) feedback.set(row.analysis_id, { agreement: row.agreement, reason: row.reason });
+      }
+      return {
+        found: true,
+        rows: current.map((row) => ({ analysis: ANALYSES_LIST.toOut(row), feedback: feedback.get(row.id) ?? null, cursor: ANALYSES_LIST.cursorOf(row) })),
+      };
     },
 
     async records(subject, signal) {

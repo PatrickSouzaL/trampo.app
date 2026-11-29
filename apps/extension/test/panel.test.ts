@@ -49,7 +49,7 @@ describe("fixtures do stream", () => {
 });
 
 describe("reducePanel", () => {
-  test("começa conectando, na porta da geração 0, sem API, sem captura, sem consentimento nem sessão conhecidos, sem análise e sem envio", () => {
+  test("começa conectando, na porta da geração 0, sem API, sem captura, sem consentimento nem sessão conhecidos, sem análise, sem envio e com a avaliação livre", () => {
     expect(INITIAL_PANEL_STATE).toStrictEqual({
       geracao: 0,
       conexao: "conectando",
@@ -62,6 +62,7 @@ describe("reducePanel", () => {
       pediuSair: false,
       enviandoDesde: null,
       analise: { estado: "nenhuma" },
+      avaliacao: { estado: "livre" },
     });
   });
 

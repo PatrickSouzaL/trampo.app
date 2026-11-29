@@ -7,7 +7,16 @@
 // roteiros da análise e da renovação. O registro de cada análise guarda índice, contagem e hash, nunca token nem texto.
 import { createHash, randomUUID } from "node:crypto";
 
-import { type AnalysisStreamEvent, AnalysisStreamEventSchema, AnalyzeJobRequestSchema, type ApiError, type ApiErrorCode, ApiErrorSchema } from "@trampo/contracts/api";
+import {
+  AnalysisFeedbackParamsSchema,
+  AnalysisFeedbackRequestSchema,
+  type AnalysisStreamEvent,
+  AnalysisStreamEventSchema,
+  AnalyzeJobRequestSchema,
+  type ApiError,
+  type ApiErrorCode,
+  ApiErrorSchema,
+} from "@trampo/contracts/api";
 import { AUTH_SCHEMA_VERSION, AuthExchangeRequestSchema, AuthLogoutRequestSchema, AuthRefreshRequestSchema } from "@trampo/contracts/auth";
 import { z } from "zod";
 
@@ -64,6 +73,13 @@ export type AnalyzeScript = (typeof ANALYZE_SCRIPTS)[number];
 export const REFRESH_SCRIPTS = ["503", "segurar"] as const;
 export type RefreshScript = (typeof REFRESH_SCRIPTS)[number];
 
+/**
+ * Roteiro da avaliação (F1-EXT-10; ADR-025 §6.7), uma fila consumida um passo por pedido **válido** (origem, Bearer vivo,
+ * tipo de conteúdo, parâmetro e corpo do contrato já conferidos): o `ApiError` de cada código, com o id do servidor.
+ */
+export const FEEDBACK_SCRIPTS = ["401", "429", "503"] as const;
+export type FeedbackScript = (typeof FEEDBACK_SCRIPTS)[number];
+
 /** O roteiro chega pelo canal de controle e é dado do teste: forma fechada, e ao menos uma chave. */
 export const FakeScriptSchema = z
   .strictObject({
@@ -74,6 +90,12 @@ export const FakeScriptSchema = z
     refresh: z.array(z.enum(REFRESH_SCRIPTS)).min(1).max(4).optional(),
     /** O `expiresIn` dos próximos pares emitidos, até o zerar: só encurta a vida do token (cenários 3 e 5). */
     expiresIn: z.int().min(1).max(FAKE_AUTH_POLICY.expiresIn).optional(),
+    /**
+     * A opção do histórico do portal (ADR-031 §7.2), até o zerar: ligada, a análise do stream padrão fica guardada e a
+     * avaliação dela dá 204; desligada (o padrão, o caso normal), o 404 `PROIBIDO` sem oráculo.
+     */
+    historico: z.boolean().optional(),
+    feedback: z.array(z.enum(FEEDBACK_SCRIPTS)).min(1).max(4).optional(),
   })
   .refine((s) => Object.values(s).some((value) => value !== undefined));
 export type FakeScript = z.infer<typeof FakeScriptSchema>;
@@ -101,6 +123,17 @@ export interface FakeAuthCounters {
   readonly refresh: { ok: number; recusado: number };
   readonly logout: { ok: number; recusado: number };
   readonly analyze: { ok: number; recusado: number };
+  readonly feedback: { ok: number; recusado: number };
+}
+
+/** Uma avaliação que passou das barreiras. O access é o índice na lista dos emitidos, nunca o token. */
+export interface FeedbackRecord {
+  readonly analysisId: string;
+  readonly agreement: string;
+  readonly reason: string | null;
+  readonly access: number;
+  /** O que o falso respondeu: 204 (guardada), 404 (não guardada) ou o passo do roteiro. */
+  readonly resposta: "204" | "404" | FeedbackScript;
 }
 
 /** Uma análise que passou das barreiras. Nenhum valor de segredo: o access é o índice na lista dos emitidos. */
@@ -135,6 +168,8 @@ export interface FakeAuthSnapshot {
   readonly analyses: readonly AnalyzeRecord[];
   /** O `requestId` de cada `ApiError` respondido, na ordem: o id do servidor, como o da API real (F1-EXT-09). */
   readonly serverRequestIds: readonly string[];
+  /** As avaliações que passaram das barreiras, na ordem. */
+  readonly feedbacks: readonly FeedbackRecord[];
 }
 
 export interface FakeAuth {
@@ -148,6 +183,8 @@ export interface FakeAuth {
   logout(body: unknown, authorization: string | undefined): HttpReply;
   /** `POST /v1/analyze`, com o cabeçalho `Authorization` cru: o stream SSE, ou a recusa. */
   analyze(body: unknown, authorization: string | undefined): HttpReply;
+  /** `POST /v1/analyses/:analysisId/feedback`, com o parâmetro do caminho e o `Authorization` crus: 204, 404 ou a recusa. */
+  feedback(analysisId: string, body: unknown, authorization: string | undefined): HttpReply;
   /** Encerra todas as sessões vivas, como o logout em outro dispositivo (ADR-004 D11.6), e diz quantas eram. */
   revoke(): number;
   /** Arma o roteiro: cada chave presente substitui a pendente. */
@@ -171,6 +208,13 @@ const apiError = (code: ApiErrorCode): ApiError => ({ code, message: "Recusado p
 const NAO_AUTENTICADO: HttpReply = { status: 401, body: apiError("NAO_AUTENTICADO") };
 const PAYLOAD_INVALIDO: HttpReply = { status: 400, body: apiError("PAYLOAD_INVALIDO") };
 const SERVICO_INDISPONIVEL: HttpReply = { status: 503, body: apiError("SERVICO_INDISPONIVEL") };
+/** O par da rota inexistente da API real, para a análise que não existe e para a de outro dono (ADR-031 D4). */
+const NAO_GUARDADA: HttpReply = { status: 404, body: apiError("PROIBIDO") };
+const FEEDBACK_FAILURES: Record<FeedbackScript, HttpReply> = {
+  "401": NAO_AUTENTICADO,
+  "429": { status: 429, body: apiError("LIMITE_DE_TAXA") },
+  "503": SERVICO_INDISPONIVEL,
+};
 
 /** Um evento na forma exata do ADR-017 D6, validado pelo contrato antes de sair. */
 const frame = (event: AnalysisStreamEvent): string => {
@@ -193,8 +237,14 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
     refresh: { ok: 0, recusado: 0 },
     logout: { ok: 0, recusado: 0 },
     analyze: { ok: 0, recusado: 0 },
+    feedback: { ok: 0, recusado: 0 },
   };
   const refusals: string[] = [];
+  const feedbacks: FeedbackRecord[] = [];
+  /** As análises guardadas com a opção do histórico ligada (o `analysisId` do relatório entregue). */
+  const stored = new Set<string>();
+  let historico = false;
+  let pendingFeedback: FeedbackScript[] = [];
   const serverRequestIds: string[] = [];
   const newServerRequestId = deps.newServerRequestId ?? randomUUID;
   const verifiers: string[] = [];
@@ -369,7 +419,34 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
       if (script === "depois_do_resultado") return { status: 200, sse: [recebido, result, pontuando] };
       if (script === "event_divergente") return { status: 200, sse: [recebido, result.replace("event: result", "event: stage")] };
       if (script === "grande_demais") return { status: 200, sse: [recebido, OVERSIZED_LINE] };
+      // Como a gravação da API (ADR-031 D1): só o relatório entregue, e só com a opção do histórico ligada.
+      if (historico) stored.add(REPORT.analysisId);
       return { status: 200, sse: [recebido, frame({ type: "stage", stage: "normalizando", elapsedMs: 5 }), pontuando, result] };
+    },
+
+    feedback(analysisId, body, authorization) {
+      // Como a API real: o Bearer antes do parâmetro e do corpo, e o roteiro só depois das barreiras.
+      const access = liveSession(authorization)?.[1];
+      if (access === undefined) return refuse("feedback", "bearer", NAO_AUTENTICADO);
+      if (!AnalysisFeedbackParamsSchema.safeParse({ analysisId }).success) return refuse("feedback", "parametro", PAYLOAD_INVALIDO);
+      const parsed = AnalysisFeedbackRequestSchema.safeParse(body);
+      if (!parsed.success) return refuse("feedback", "corpo", PAYLOAD_INVALIDO);
+      const script = pendingFeedback.shift();
+      const guardada = stored.has(analysisId);
+      feedbacks.push({
+        analysisId,
+        agreement: parsed.data.agreement,
+        reason: parsed.data.reason,
+        access: accessTokens.indexOf(access),
+        resposta: script ?? (guardada ? "204" : "404"),
+      });
+      if (script !== undefined) {
+        roteiro.push(`feedback:${script}`);
+        return refuse("feedback", `roteiro_${script}`, FEEDBACK_FAILURES[script]);
+      }
+      if (!guardada) return refuse("feedback", "nao_guardada", NAO_GUARDADA);
+      counters.feedback.ok += 1;
+      return { status: 204 };
     },
 
     revoke() {
@@ -385,10 +462,12 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
       if (script.analyze !== undefined) pendingAnalyze = [...script.analyze];
       if (script.refresh !== undefined) pendingRefresh = [...script.refresh];
       if (script.expiresIn !== undefined) expiresIn = script.expiresIn;
+      if (script.historico !== undefined) historico = script.historico;
+      if (script.feedback !== undefined) pendingFeedback = [...script.feedback];
     },
 
     snapshot() {
-      return structuredClone({ counters, refusals, verifiers, accessTokens, canaries, roteiro, analyses, serverRequestIds });
+      return structuredClone({ counters, refusals, verifiers, accessTokens, canaries, roteiro, analyses, serverRequestIds, feedbacks });
     },
   };
 }

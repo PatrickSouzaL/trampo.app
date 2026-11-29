@@ -9,10 +9,15 @@
 // - A opção do histórico (ADR-031 §7.2 D6.5): a leitura revalidada pelo AccountSettingsSchema (falha nunca vira
 //   "desligada"); ligar e desligar só com o booleano exato, e só a palavra do pedido confirma. `indisponivel` NÃO
 //   prova que nada mudou (desligar pode ter apagado depois do prazo).
+// - O histórico no portal (ADR-031 §7.9 D9.3): o cursor conferido antes de qualquer leitura; a opção desligada dá a
+//   lista vazia sem ler as análises; a página pede uma linha a mais só para saber se há próxima; qualquer falha, demora
+//   ou linha fora da forma dá `indisponivel`, nunca uma página parcial.
 // Nunca rejeita, e nada do `sub`, do token ou dos dados vai a log.
 import {
+  type AccountAnalysesPage,
   type AccountExport,
   type AccountSettings,
+  AccountAnalysisItemSchema,
   type AnalysisHistoryResult,
   AccountDeleteResultSchema,
   AccountExportSchema,
@@ -21,11 +26,14 @@ import {
   ExportedAnalysisSchema,
   ExportedFeedbackSchema,
 } from "@trampo/contracts/account";
-import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
+import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
 import type {
   AccountDeletion,
+  AnalysesCursor,
+  AnalysesPageRead,
+  AnalysisHistoryRow,
   AccountRecords,
   AccountSettingsLookup,
   AccountStore,
@@ -35,6 +43,7 @@ import type {
 import type { Clock } from "../ports/clock.js";
 import type { CriteriaLookup, CriteriaReader } from "../ports/criteria-repository.js";
 import { withDeadline } from "../shared/with-deadline.js";
+import { RAW_TIMESTAMP, decodeAnalysesCursor, encodeAnalysesCursor } from "./analyses-cursor.js";
 
 /** Hipóteses da Fase 1 (PostgREST na mesma região), calibradas no S-5. Mudam só por ADR. */
 export const ACCOUNT_SERVICE_POLICY = {
@@ -46,6 +55,8 @@ export const ACCOUNT_SERVICE_POLICY = {
   settingsTimeoutMs: 2_000,
   /** Ligar ou desligar: desligar apaga o histórico do dono na mesma transação, como a exclusão. */
   historyTimeoutMs: 2_000,
+  /** Uma página do histórico (ADR-031 §7.9 D9.3): 21 análises e as avaliações delas, em duas leituras curtas. */
+  analysesTimeoutMs: 5_000,
   accessTokenMaxChars: ACCESS_TOKEN_MAX_CHARS,
 } as const;
 
@@ -55,6 +66,10 @@ export type AccountExportOutcome = { readonly ok: true; readonly document: Accou
 export type AccountSettingsOutcome = { readonly ok: true; readonly settings: AccountSettings } | { readonly ok: false };
 /** A palavra do pedido; `indisponivel` não prova nada. */
 export type AnalysisHistoryOutcome = AnalysisHistoryResult | "indisponivel";
+/** Uma página do histórico; o cursor fora da forma é do pedido (400), o resto é `indisponivel` (503). */
+export type AccountAnalysesOutcome =
+  | { readonly ok: true; readonly page: AccountAnalysesPage }
+  | { readonly ok: false; readonly reason: "cursor_invalido" | "indisponivel" };
 
 export interface AccountServiceDeps {
   readonly store: AccountStore;
@@ -87,7 +102,20 @@ const DELETE_UNAVAILABLE: AccountDeletion = { done: false, unavailable: true };
 const SettingsLookupSchema = z.strictObject({ found: z.literal(true), settings: AccountSettingsSchema });
 const HistoryChangeSchema = z.strictObject({ done: z.literal(true), result: z.enum(["ligado", "desligado"]) });
 
+/** Uma linha da página: o item do contrato (sem a avaliação) e o cursor cru do mesmo id (H4). */
+const HistoryRowSchema = z
+  .strictObject({
+    analysis: ExportedAnalysisSchema,
+    feedback: AccountAnalysisItemSchema.shape.feedback,
+    cursor: z.strictObject({ key: z.string().regex(RAW_TIMESTAMP), id: z.uuid() }),
+  })
+  .refine((row) => row.cursor.id === row.analysis.id);
+/** No máximo a linha a mais que diz se há próxima página. */
+const PageReadSchema = z.strictObject({ found: z.literal(true), rows: z.array(HistoryRowSchema).max(ACCOUNT_ANALYSES_PAGE_ROWS + 1) });
+
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
+const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
+const ANALYSES_UNAVAILABLE: AccountAnalysesOutcome = { ok: false, reason: "indisponivel" };
 const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const CRITERIA_UNAVAILABLE: CriteriaLookup = { found: false, unavailable: true };
@@ -106,6 +134,11 @@ function revalidateSettings(value: unknown): AccountSettingsLookup {
 function revalidateChange(value: unknown): AnalysisHistoryChange {
   const parsed = HistoryChangeSchema.safeParse(value);
   return parsed.success ? parsed.data : CHANGE_UNAVAILABLE;
+}
+
+function revalidatePage(value: unknown): AnalysesPageRead {
+  const parsed = PageReadSchema.safeParse(value);
+  return parsed.success ? parsed.data : PAGE_UNAVAILABLE;
 }
 
 function revalidateRecords(value: unknown): AccountRecords {
@@ -163,6 +196,35 @@ export class AccountService {
     if (!change.done) return "indisponivel";
     // A palavra tem de ser a do pedido: `desligado` nunca confirma um ligar, nem o contrário.
     return change.result === (enabled ? "ligado" : "desligado") ? change.result : "indisponivel";
+  }
+
+  /** Uma página do histórico (ADR-031 §7.9 D9.3). O cursor vem do pedido, opaco; nada é lido antes de conferi-lo. */
+  async analyses(subject: AccountSubject, cursorText: string | undefined): Promise<AccountAnalysesOutcome> {
+    const input = SubjectSchema.safeParse(subject);
+    if (!input.success) return ANALYSES_UNAVAILABLE;
+    let cursor: AnalysesCursor | null = null;
+    if (cursorText !== undefined) {
+      cursor = decodeAnalysesCursor(cursorText);
+      if (cursor === null) return { ok: false, reason: "cursor_invalido" };
+    }
+    const settings = await this.settings(input.data);
+    if (!settings.ok) return ANALYSES_UNAVAILABLE;
+    // Desligada, a opção apagou o histórico na mesma transação: nada a ler (H6).
+    if (!settings.settings.analysisHistory) return { ok: true, page: { schemaVersion: ACCOUNT_SCHEMA_VERSION, analysisHistory: false, analyses: [], nextCursor: null } };
+    const { store, clock } = this.#deps;
+    const read = await withDeadline(
+      clock,
+      ACCOUNT_SERVICE_POLICY.analysesTimeoutMs,
+      (signal) => store.analysesPage(input.data, cursor, ACCOUNT_ANALYSES_PAGE_ROWS + 1, signal).then(revalidatePage),
+      PAGE_UNAVAILABLE,
+    );
+    if (!read.found) return ANALYSES_UNAVAILABLE;
+    const rows = read.rows.slice(0, ACCOUNT_ANALYSES_PAGE_ROWS);
+    // A linha a mais só diz que há próxima; o cursor é o da última que sai, a 20ª (H4).
+    const nextCursor = read.rows.length > ACCOUNT_ANALYSES_PAGE_ROWS ? encodeAnalysesCursor((rows[ACCOUNT_ANALYSES_PAGE_ROWS - 1] as AnalysisHistoryRow).cursor) : null;
+    // As linhas já vieram revalidadas (PageReadSchema); a rota confere a página de novo na saída (AccountAnalysesPageSchema).
+    const analyses = rows.map((row) => ({ ...row.analysis, feedback: row.feedback }));
+    return { ok: true, page: { schemaVersion: ACCOUNT_SCHEMA_VERSION, analysisHistory: true, analyses, nextCursor } };
   }
 
   /** O documento da exportação, ou nada. */

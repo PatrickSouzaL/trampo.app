@@ -16,7 +16,9 @@ import {
   canReconnect,
   logoutUnconfirmed,
   ENVIANDO_TETO_MS,
+  AVALIANDO_TETO_MS,
   analysisControl,
+  feedbackView,
   parseWorkerMessage,
   reducePanel,
   sessionActions,
@@ -422,6 +424,13 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     { type: "recusada" },
     { type: "reconectar" },
     msg({ kind: "ready", protocolVersion: 1, envio: true }),
+    // F1-EXT-10 (ADR-025 §6.7 D32): os cliques da avaliação, as respostas do SW e o teto.
+    { type: "avaliar", agreement: "concordo", reason: null, agora: 10 },
+    { type: "avaliar", agreement: "discordo", reason: "outro", agora: 10 },
+    { type: "avaliar", agreement: "concordo", reason: "outro", agora: 10 },
+    msg({ kind: "avaliacao", analysisId: REPORT.analysisId, resultado: "registrada", requestId: null }),
+    msg({ kind: "avaliacao", analysisId: REPORT.analysisId, resultado: "nao_confirmada", requestId: null }),
+    tique(10 + AVALIANDO_TETO_MS),
   ];
 
   /**
@@ -485,6 +494,32 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
         const label = `${JSON.stringify({ ...s, analise: s.analise.estado })} ${action.type}`;
         expect(action.type, label).toBe("analisar");
         expect(controle !== null && controle !== "aviso" && controle.bloqueio === null && action.type === "analisar" && controle.mode === action.mode, label).toBe(true);
+      }
+    }
+    expect(ligou).toBeGreaterThan(0);
+  });
+
+  test("a avaliação só existe com o relatório na tela (ADR-025 §6.7 D32)", () => {
+    const states = reachable();
+    expect(states.filter((s) => s.avaliacao.estado !== "livre" && s.analise.estado !== "concluida")).toStrictEqual([]);
+    // A busca passa pela avaliação em curso, pela resposta e pela resposta local do teto.
+    expect(states.some((s) => s.avaliacao.estado === "enviando")).toBe(true);
+    expect(states.some((s) => s.avaliacao.estado === "resposta" && s.avaliacao.resultado === "registrada")).toBe(true);
+    expect(states.some((s) => s.avaliacao.estado === "resposta" && s.avaliacao.resultado === "nao_confirmada")).toBe(true);
+  });
+
+  test("só o clique que a tela oferece liga a avaliação: nenhuma mensagem, tique, outro clique nem motivo com concordo", () => {
+    let ligou = 0;
+    for (const s of reachable()) {
+      for (const action of ACTIONS) {
+        const depois = reducePanel(s, action);
+        if (s.avaliacao.estado === "enviando" || depois.avaliacao.estado !== "enviando") continue;
+        ligou += 1;
+        const label = `${JSON.stringify({ ...s, analise: s.analise.estado })} ${action.type}`;
+        expect(action.type, label).toBe("avaliar");
+        if (action.type !== "avaliar") continue;
+        expect(feedbackView(s)?.oferta, label).toBe(true);
+        expect(action.reason === null || action.agreement === "discordo", label).toBe(true);
       }
     }
     expect(ligou).toBeGreaterThan(0);

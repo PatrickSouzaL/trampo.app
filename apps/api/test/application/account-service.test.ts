@@ -77,6 +77,8 @@ function harness(options: HarnessOptions = {}) {
       calls.push({ op: "setAnalysisHistory", subject, signal, enabled });
       return respond(options.change ?? { kind: "valor", value: { done: true, result: enabled ? "ligado" : "desligado" } }, signal);
     },
+    // O histórico no portal tem o teste próprio (account-analyses.test.ts).
+    analysesPage: () => Promise.resolve({ found: false, unavailable: true }),
   };
   const lookups: AccountSubject[] = [];
   const lookup = options.lookup ?? { found: true, criteria: criteria() };
@@ -107,6 +109,7 @@ describe("política (ADR-029 D3)", () => {
       recordsTimeoutMs: 10_000,
       settingsTimeoutMs: 2_000,
       historyTimeoutMs: 2_000,
+      analysesTimeoutMs: 5_000,
       accessTokenMaxChars: 8_192,
     });
   });

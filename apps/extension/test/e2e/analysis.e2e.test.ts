@@ -3,13 +3,15 @@
 // o consentimento, a vaga, o token da sessão, o `POST /v1/analyze` em SSE, o 401 com a renovação e o reenvio, o leitor
 // estrito e o cancelamento imediato. Nada gasta cota de LLM nem chama o Supabase real. Cada "0" tem o seu controle positivo.
 import { request } from "node:https";
+
+import { analysisFeedbackPath } from "@trampo/contracts/api";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 
 import { SESSION_STORAGE_KEY } from "../../src/auth/session-schema";
 import { CAPTURE_STORAGE_KEY } from "../../src/capture/capture-service";
 import { PANEL_PORT_NAME } from "../../src/messaging/protocol";
-import { ANALYZE_LABELS, ERROR_TEXTS, SENDING_TEXT, SESSION_TEXTS, SIGN_IN_LABELS } from "../../src/panel/texts";
+import { ANALYZE_LABELS, ERROR_TEXTS, FEEDBACK_RESULT_TEXTS, SENDING_TEXT, SESSION_TEXTS, SIGN_IN_LABELS } from "../../src/panel/texts";
 import { REPORT } from "../fixtures/stream";
 import { browserPath, loadExtension, unload, type Loaded } from "./browser";
 import { bffRequests, expectedLines, observeSessions, panelDump, sessionLines, storage } from "./session";
@@ -269,7 +271,7 @@ describe("envio da vaga com o BFF falso em SSE (ADR-025 §6.5 D22 e D23)", () =>
       req.end("{}");
     });
     expect(status).toBe(400);
-    expect(requestViolations(await control.state(), ORIGIN)).toEqual(["bff POST /v1/auth/refresh: Authorization fora do logout e da análise"]);
+    expect(requestViolations(await control.state(), ORIGIN)).toEqual(["bff POST /v1/auth/refresh: Authorization fora do logout, da análise e da avaliação"]);
   });
 });
 
@@ -476,5 +478,153 @@ describe("cenários 4 e 5: revogação e BFF fora, pelo caminho da análise (ADR
     expect(refreshPosts(state)).toHaveLength(refreshPosts(before).length + 1);
     expect(state.auth.roteiro.slice(-2)).toEqual(["analyze:401", "refresh:503"]);
     expect(authorizes(state)).toBe(authorizes(before));
+  });
+});
+
+describe("a avaliação do relatório, do painel ao BFF falso (F1-EXT-10; ADR-025 §6.7)", () => {
+  let l: Loaded | undefined;
+  beforeAll(async () => {
+    await control.reset();
+    l = await loadExtension(cfg.extAuth, options);
+    await signIn(l);
+    await paste(l, jobText("avaliacao"));
+    await consent(l.panel);
+  });
+  afterAll(() => unload(l));
+
+  const FEEDBACK_PATH = analysisFeedbackPath(REPORT.analysisId);
+  const feedbackPosts = (state: FakeState) => bffRequests(state, FEEDBACK_PATH).filter((r) => r.method === "POST");
+  const area = (page: Page) => page.locator("[data-avaliacao]");
+  const rate = (page: Page, agreement: "concordo" | "discordo") => page.locator(`[data-avaliar="${agreement}"]`);
+  const answer = (page: Page) => page.locator("[data-avaliacao-resultado]");
+  const answered = async (page: Page) => answer(page).getAttribute("data-avaliacao-resultado");
+
+  /** Um relatório novo na tela, com a opção do histórico como o teste pede, e a avaliação livre. */
+  async function freshReport(historico: boolean): Promise<void> {
+    await control.script({ historico });
+    const before = (await control.state()).auth.analyses.length;
+    await clickAnalyze(l!.panel);
+    await until("a análise nova no BFF falso", async () => (await control.state()).auth.analyses.length === before + 1);
+    await until("o relatório novo com a avaliação livre", async () => (await area(l!.panel).getAttribute("data-avaliacao").catch(() => null)) === "livre");
+  }
+
+  /** Espera o falso registrar mais `n` avaliações e a tela mostrar o resultado. */
+  async function rateAndWait(agreement: "concordo" | "discordo", n: number, resultado: string): Promise<FakeState> {
+    const before = (await control.state()).auth.feedbacks.length;
+    await rate(l!.panel, agreement).click();
+    await until(`${n} avaliação(ões) no BFF falso`, async () => (await control.state()).auth.feedbacks.length === before + n);
+    await until(`o resultado ${resultado} na tela`, async () => (await answered(l!.panel)) === resultado);
+    return control.state();
+  }
+
+  test("histórico desligado (o caso normal): o 404 PROIBIDO vira 'não foi guardada', com o convite em texto e o id do servidor", async () => {
+    const panel = l!.panel;
+    await freshReport(false);
+    const state = await rateAndWait("concordo", 1, "nao_guardada");
+    // O BFF recebeu só o id do relatório da tela, o acordo e o motivo nulo, com o Bearer da sessão gravada.
+    expect(state.auth.feedbacks).toEqual([{ analysisId: REPORT.analysisId, agreement: "concordo", reason: null, access: 0, resposta: "404" }]);
+    expect(feedbackPosts(state)).toEqual([{ server: "bff", method: "POST", path: FEEDBACK_PATH, origin: ORIGIN, authorization: true, cookie: false }]);
+    expect(state.auth.accessTokens[0]).toBe(await storedAccess(l!));
+    const text = await answer(panel).innerText();
+    expect(text).toContain(FEEDBACK_RESULT_TEXTS.nao_guardada.titulo);
+    expect(text).toContain(String(FEEDBACK_RESULT_TEXTS.nao_guardada.acao));
+    // O código do pedido é o id do servidor (cuidado 40), e o texto não é o do 503 nem o do PROIBIDO genérico.
+    expect(text).toContain(String(state.auth.serverRequestIds.at(-1)));
+    expect(text).not.toContain(FEEDBACK_RESULT_TEXTS.nao_confirmada.titulo);
+    expect(text).not.toContain(ERROR_TEXTS.PROIBIDO.titulo);
+    expect(await panel.locator("main").innerText()).not.toContain("Recusado pelo BFF falso");
+    // Final: os botões somem, e o painel continua sem nenhum elemento ou atributo de link (condição 7).
+    expect(await rate(panel, "concordo").count()).toBe(0);
+    expect(await panel.locator("main a, main [href], main [src], main [action], main [srcset]").count()).toBe(0);
+    expect(requestViolations(state, ORIGIN)).toEqual([]);
+  });
+
+  test("histórico ligado: Discordo com o motivo escolhido dá 204 e 'Avaliação registrada', sem código do pedido", async () => {
+    const panel = l!.panel;
+    await freshReport(true);
+    await panel.locator("#motivo-avaliacao").selectOption("fato_extraido_errado");
+    const state = await rateAndWait("discordo", 1, "registrada");
+    expect(state.auth.feedbacks.at(-1)).toEqual({ analysisId: REPORT.analysisId, agreement: "discordo", reason: "fato_extraido_errado", access: 0, resposta: "204" });
+    const text = await answer(panel).innerText();
+    expect(text).toContain(FEEDBACK_RESULT_TEXTS.registrada.titulo);
+    expect(text).not.toContain("Código do pedido");
+    expect(await rate(panel, "discordo").count()).toBe(0);
+  });
+
+  test("429 e 503: 'não confirmada' com o id do servidor e os botões de volta; a 3ª tentativa registra", async () => {
+    const panel = l!.panel;
+    await freshReport(true);
+    await control.script({ feedback: ["429", "503"] });
+    let state = await rateAndWait("concordo", 1, "nao_confirmada");
+    expect(await answer(panel).innerText()).toContain(String(state.auth.serverRequestIds.at(-1)));
+    expect(await rate(panel, "concordo").count()).toBe(1);
+    const before = state.auth.feedbacks.length;
+    await rate(panel, "concordo").click();
+    await until("a 2ª avaliação no BFF falso", async () => (await control.state()).auth.feedbacks.length === before + 1);
+    await until("o 503 na tela, com o id novo", async () => (await answer(panel).innerText()).includes(String((await control.state()).auth.serverRequestIds.at(-1))));
+    expect(await answered(panel)).toBe("nao_confirmada");
+    state = await rateAndWait("concordo", 1, "registrada");
+    expect(state.auth.feedbacks.slice(-3).map((f) => f.resposta)).toEqual(["429", "503", "204"]);
+    expect(state.auth.roteiro.slice(-2)).toEqual(["feedback:429", "feedback:503"]);
+  });
+
+  test("401 (D31): uma renovação com o token do envio, e o reenvio com o token novo, que é o da sessão gravada", async () => {
+    await freshReport(true);
+    await control.script({ feedback: ["401"] });
+    const refreshes = refreshPosts(await control.state()).length;
+    const state = await rateAndWait("concordo", 2, "registrada");
+    const [sent, resent] = state.auth.feedbacks.slice(-2);
+    expect(sent).toMatchObject({ resposta: "401", agreement: "concordo", reason: null });
+    expect(resent).toMatchObject({ resposta: "204", access: Number(sent?.access) + 1 });
+    expect(refreshPosts(state)).toHaveLength(refreshes + 1);
+    expect(state.auth.accessTokens.at(-1)).toBe(await storedAccess(l!));
+    expect(await sessionLines(l!)).toEqual(expectedLines(SESSION_TEXTS.conectado.nenhum));
+  });
+
+  test("duplo clique: um pedido só no BFF falso (condição 6)", async () => {
+    const panel = l!.panel;
+    await freshReport(true);
+    const before = feedbackPosts(await control.state()).length;
+    await rate(panel, "concordo").dblclick();
+    await until("o resultado na tela", async () => (await answered(panel)) === "registrada");
+    // Um pouco mais de espera: um 2º pedido atrasado ainda apareceria aqui.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(feedbackPosts(await control.state())).toHaveLength(before + 1);
+  });
+
+  test("outra porta do painel pede a avaliação: sem relatório entregue a ela, nada sai; o motivo com concordo derruba a porta (D28 e D29)", async () => {
+    const panel = l!.panel;
+    const before = feedbackPosts(await control.state()).length;
+    const dropped = await panel.evaluate(
+      ([name, analysisId]) =>
+        new Promise<boolean[]>((resolve) => {
+          const results: boolean[] = [];
+          // Uma porta confiável sem relatório entregue: o id certo e um id inventado, e nenhuma resposta.
+          const quiet = chrome.runtime.connect({ name });
+          let quietDropped = false;
+          quiet.onDisconnect.addListener(() => (quietDropped = true));
+          quiet.postMessage({ kind: "hello", protocolVersion: 1 });
+          quiet.postMessage({ kind: "avaliar", analysisId, agreement: "concordo", reason: null });
+          quiet.postMessage({ kind: "avaliar", analysisId: "3d8f0a6e-2b4c-4e7a-9c1d-5f6a7b8c9d0e", agreement: "discordo", reason: null });
+          // A forma proibida: motivo com "concordo".
+          const loud = chrome.runtime.connect({ name });
+          let loudDropped = false;
+          loud.onDisconnect.addListener(() => (loudDropped = true));
+          loud.postMessage({ kind: "hello", protocolVersion: 1 });
+          loud.postMessage({ kind: "avaliar", analysisId, agreement: "concordo", reason: "outro" });
+          setTimeout(() => {
+            results.push(quietDropped, loudDropped);
+            quiet.disconnect();
+            resolve(results);
+          }, 1_500);
+        }),
+      [PANEL_PORT_NAME, REPORT.analysisId] as const,
+    );
+    expect(dropped).toEqual([false, true]);
+    expect(feedbackPosts(await control.state())).toHaveLength(before);
+    // Controle positivo: o painel de verdade, com o relatório entregue a ele, ainda avalia.
+    await freshReport(true);
+    await rateAndWait("concordo", 1, "registrada");
+    expect(feedbackPosts(await control.state())).toHaveLength(before + 1);
   });
 });

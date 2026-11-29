@@ -6,6 +6,7 @@ import type { z } from "zod";
 import {
   AUTH_PROVIDERS,
   CONSENT_VERSION,
+  FEEDBACK_RESULTS,
   PANEL_PORT_NAME,
   PASTE_MAX_UTF16,
   PanelToWorkerSchema,
@@ -51,8 +52,11 @@ function hooks(logRejection: (r: RejectReason) => void) {
     onLogin: vi.fn(),
     onLogout: vi.fn(),
     onAnalyze: vi.fn(),
+    onRate: vi.fn(),
   };
 }
+
+const ANALYSIS_ID = "3d8f0a6e-2b4c-4e7a-9c1d-5f6a7b8c9d0e";
 
 function connect(name: string, sender: Sender) {
   const rejections: RejectReason[] = [];
@@ -150,6 +154,23 @@ describe("handlePanelConnection", () => {
     expect(c.port.disconnect).not.toHaveBeenCalled();
   });
 
+  // F1-EXT-10 (ADR-025 §6.7 D28): o painel manda o id do relatório, o acordo e o motivo de lista fechada.
+  const ratings = [
+    { analysisId: ANALYSIS_ID, agreement: "concordo", reason: null },
+    { analysisId: ANALYSIS_ID, agreement: "discordo", reason: null },
+    { analysisId: ANALYSIS_ID, agreement: "discordo", reason: "nota_alta_demais" },
+    { analysisId: ANALYSIS_ID, agreement: "discordo", reason: "outro" },
+  ] as const;
+  test.each(ratings)("avaliar ($agreement, $reason) chega ao Service Worker com a porta e a avaliação, sem resposta direta", (rating) => {
+    const c = connect(PANEL_PORT_NAME, { id: ID, url: PANEL_URL });
+    c.deliver({ kind: "avaliar", ...rating });
+    expect(c.ctx.onRate).toHaveBeenCalledExactlyOnceWith(c.port, rating);
+    expect(c.ctx.onAnalyze).not.toHaveBeenCalled();
+    expect(c.port.postMessage).not.toHaveBeenCalled();
+    expect(c.port.disconnect).not.toHaveBeenCalled();
+    expect(c.rejections).toEqual([]);
+  });
+
   test("sair chega ao Service Worker sem resposta direta", () => {
     const c = connect(PANEL_PORT_NAME, { id: ID, url: PANEL_URL });
     c.deliver({ kind: "sair" });
@@ -206,6 +227,17 @@ describe("handlePanelConnection", () => {
     ["analisar com requestId", { kind: "analisar", mode: "auto", requestId: "6f1c2a52-3b7e-4c1d-9a55-0d6b3f4e8a11" }],
     ["analisar com token", { kind: "analisar", mode: "auto", accessToken: "a.b.c" }],
     ["stream vindo do painel", { kind: "stream", event: { type: "stage", stage: "recebido", elapsedMs: 0 } }],
+    // Avaliação (ADR-025 §6.7 D28): só o UUID do relatório, o acordo e o motivo do contrato, e o motivo só com "discordo".
+    ["avaliar com motivo e concordo", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "concordo", reason: "outro" }],
+    ["avaliar sem motivo", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "discordo" }],
+    ["avaliar com motivo em texto livre", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "discordo", reason: "a nota está errada" }],
+    ["avaliar com acordo desconhecido", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "talvez", reason: null }],
+    ["avaliar com id fora do UUID", { kind: "avaliar", analysisId: "../conta", agreement: "concordo", reason: null }],
+    ["avaliar com espaço antes do id", { kind: "avaliar", analysisId: ` ${ANALYSIS_ID}`, agreement: "concordo", reason: null }],
+    ["avaliar sem id", { kind: "avaliar", agreement: "concordo", reason: null }],
+    ["avaliar com chave extra", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "concordo", reason: null, userId: ANALYSIS_ID }],
+    ["avaliar com token", { kind: "avaliar", analysisId: ANALYSIS_ID, agreement: "concordo", reason: null, accessToken: "a.b.c" }],
+    ["avaliacao vinda do painel", { kind: "avaliacao", analysisId: ANALYSIS_ID, resultado: "registrada", requestId: null }],
   ];
   test.each(invalid)("mensagem inválida (%s) derruba a porta sem resposta", (_label, msg) => {
     const c = connect(PANEL_PORT_NAME, { id: ID, url: PANEL_URL });
@@ -220,6 +252,7 @@ describe("handlePanelConnection", () => {
     expect(c.ctx.onLogin).not.toHaveBeenCalled();
     expect(c.ctx.onLogout).not.toHaveBeenCalled();
     expect(c.ctx.onAnalyze).not.toHaveBeenCalled();
+    expect(c.ctx.onRate).not.toHaveBeenCalled();
   });
 
   test("o log de recusa recebe só o motivo, nunca o conteúdo", () => {
@@ -280,6 +313,23 @@ describe("WorkerToPanelSchema (revalidação no painel)", () => {
     expect(WorkerToPanelSchema.safeParse({ kind: "consentimento", dado: false, versao: CONSENT_VERSION }).success).toBe(false);
     const stage = { type: "stage", stage: "extraindo_fatos", elapsedMs: 900 };
     expect(WorkerToPanelSchema.safeParse({ kind: "stream", event: stage }).success).toBe(true);
+  });
+
+  test("a avaliacao do SW: o id, um resultado da lista e o requestId do servidor ou nulo (ADR-025 §6.7 D28)", () => {
+    for (const resultado of FEEDBACK_RESULTS) {
+      expect(WorkerToPanelSchema.safeParse({ kind: "avaliacao", analysisId: ANALYSIS_ID, resultado, requestId: null }).success).toBe(true);
+      expect(WorkerToPanelSchema.safeParse({ kind: "avaliacao", analysisId: ANALYSIS_ID, resultado, requestId: ANALYSIS_ID }).success).toBe(true);
+    }
+    expect(FEEDBACK_RESULTS).toEqual(["registrada", "nao_guardada", "nao_confirmada", "sem_sessao", "falha"]);
+    const bad = [
+      { kind: "avaliacao", analysisId: ANALYSIS_ID, resultado: "gravada", requestId: null },
+      { kind: "avaliacao", analysisId: "x", resultado: "registrada", requestId: null },
+      { kind: "avaliacao", analysisId: ANALYSIS_ID, resultado: "registrada" },
+      { kind: "avaliacao", analysisId: ANALYSIS_ID, resultado: "registrada", requestId: "pedido-1" },
+      // Nenhum texto do servidor vai ao painel: nem a mensagem do ApiError, nem um texto livre.
+      { kind: "avaliacao", analysisId: ANALYSIS_ID, resultado: "falha", requestId: null, message: "O servidor disse" },
+    ];
+    for (const message of bad) expect(WorkerToPanelSchema.safeParse(message).success).toBe(false);
   });
 
   test("rejeita evento fora do contrato, HTML e chave extra", () => {

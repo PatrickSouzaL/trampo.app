@@ -18,6 +18,7 @@ import {
   type AccountRecords,
   type AccountSettingsLookup,
   type AccountStore,
+  type AnalysesPageRead,
   type AnalysisHistoryChange,
 } from "../src/application/index.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
@@ -65,6 +66,11 @@ class FakeAccountStore implements AccountStore {
 
   setAnalysisHistory(): Promise<AnalysisHistoryChange> {
     return Promise.resolve({ done: false, unavailable: true });
+  }
+
+  // O histórico no portal tem teste próprio (account-analyses-route.test.ts).
+  analysesPage(): Promise<AnalysesPageRead> {
+    return Promise.resolve({ found: false, unavailable: true });
   }
 }
 
@@ -151,6 +157,7 @@ describe("registro (ADR-029 D3 e D5)", () => {
       delete: DELETE_PATH,
       settings: "/v1/account/settings",
       analysisHistory: "/v1/account/analysis-history",
+      analyses: "/v1/account/analyses",
     });
   });
 
@@ -294,7 +301,7 @@ describe("POST /v1/account/delete", () => {
       { delete: () => Promise.resolve("ok" as never), export: () => Promise.resolve({ ok: false } as const) },
     ]) {
       const { app } = accountApp({
-        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel") },
+        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel"), analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }) },
       });
       expectApiError(await remove(app), 503, "SERVICO_INDISPONIVEL");
       await app.close();
@@ -353,7 +360,11 @@ describe("GET /v1/account/export", () => {
   });
 
   test("o serviço que rejeita: 503; documento fora do contrato não sai (o serializador barra)", async () => {
-    const unused = { settings: () => Promise.resolve({ ok: false } as const), setAnalysisHistory: () => Promise.resolve("indisponivel" as const) };
+    const unused = {
+      settings: () => Promise.resolve({ ok: false } as const),
+      setAnalysisHistory: () => Promise.resolve("indisponivel" as const),
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" } as const),
+    };
     const rejecting = accountApp({ service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.reject(new Error("x")), ...unused } });
     expectApiError(await exportData(rejecting.app), 503, "SERVICO_INDISPONIVEL");
     await rejecting.app.close();
@@ -404,6 +415,7 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
       },
       settings: () => Promise.resolve({ ok: false }),
       setAnalysisHistory: () => Promise.resolve("indisponivel"),
+      analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });
     bare.decorateRequest("principal", null);

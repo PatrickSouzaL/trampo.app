@@ -6,7 +6,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { AUTH_BODY_MAX_BYTES, AUTH_ROUTES } from "@trampo/contracts/auth";
-import { HTTP_BODY_MAX_BYTES } from "@trampo/contracts/limits";
+import { ANALYSIS_FEEDBACK_BODY_MAX_BYTES, HTTP_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 
 import { type FakeAuth, type FakeAuthSnapshot, type FakeScript, type HttpReply, FakeScriptSchema, createFakeAuth } from "./fake-auth";
 
@@ -69,6 +69,13 @@ const CONTROL_BODY_MAX_BYTES = 256;
 /** O caminho da análise (ADR-017 D6). O falso não importa `src/`: o E2E prova que o SW chama exatamente este. */
 export const ANALYZE_PATH = "/v1/analyze";
 const BFF_ROUTES: ReadonlySet<string> = new Set([...Object.values(AUTH_ROUTES), ANALYZE_PATH]);
+/**
+ * A avaliação (F1-EXT-10; ADR-031 D4): como a borda da API, o caminho cru casa a regex fechada do `cors.ts`
+ * (`..`, `%2F`, a barra dupla e as maiúsculas ficam de fora, com o 404 de rota desconhecida).
+ */
+const FEEDBACK_PATH = /^\/v1\/analyses\/([0-9a-f-]{36})\/feedback$/;
+/** O id da análise no caminho cru da avaliação, ou nada. O `url` do pedido é lido como veio, sem normalizar. */
+const feedbackIdOf = (req: IncomingMessage): string | undefined => FEEDBACK_PATH.exec(String(req.url))?.[1];
 /** O tipo do stream, como o `SSE_CONTENT_TYPE` da API. */
 const SSE_CONTENT_TYPE = "text/event-stream; charset=utf-8";
 const HEALTH_PATH = "/v1/health";
@@ -155,22 +162,25 @@ export function createFakeEnvironment(options: FakeEnvironmentOptions): FakeEnvi
   const bff: Handler = (req, res) => {
     requests.push(record("bff", req));
     void (async () => {
-      const body = await readBody(req, pathOf(req) === ANALYZE_PATH ? HTTP_BODY_MAX_BYTES : AUTH_BODY_MAX_BYTES);
+      const feedbackId = feedbackIdOf(req);
+      const bodyMax = feedbackId !== undefined ? ANALYSIS_FEEDBACK_BODY_MAX_BYTES : pathOf(req) === ANALYZE_PATH ? HTTP_BODY_MAX_BYTES : AUTH_BODY_MAX_BYTES;
+      const body = await readBody(req, bodyMax);
       // Como a borda da API (EXTENSION_ONLY_ROUTES): só a origem exata da extensão, e sem CORS para o resto.
       if (req.headers.origin !== extensionOrigin) return send(res, { status: 403 });
       const cors = { "access-control-allow-origin": extensionOrigin, vary: "Origin" };
       const path = pathOf(req);
       if (path === HEALTH_PATH && req.method === "GET") return send(res, { status: 200, body: { ok: true } }, cors);
-      if (!BFF_ROUTES.has(path)) return send(res, { status: 404 }, cors);
+      if (!BFF_ROUTES.has(path) && feedbackId === undefined) return send(res, { status: 404 }, cors);
       if (req.method === "OPTIONS") {
         return send(res, { status: 204 }, { ...cors, "access-control-allow-methods": "POST", "access-control-allow-headers": "authorization, content-type" });
       }
       if (req.method !== "POST") return send(res, { status: 405 }, cors);
       if (body === undefined) return send(res, { status: 413 }, cors);
-      // A análise só aceita JSON declarado, como a API real; as rotas de auth seguem como no 05c-1.
-      if (path === ANALYZE_PATH && req.headers["content-type"] !== "application/json") return send(res, { status: 415 }, cors);
+      // A análise e a avaliação só aceitam JSON declarado, como a API real; as rotas de auth seguem como no 05c-1.
+      if ((path === ANALYZE_PATH || feedbackId !== undefined) && req.headers["content-type"] !== "application/json") return send(res, { status: 415 }, cors);
       const json = parseJson(body);
       if (!json.ok) return send(res, { status: 400 }, cors);
+      if (feedbackId !== undefined) return send(res, auth.feedback(feedbackId, json.value, req.headers.authorization), cors);
       if (path === AUTH_ROUTES.exchange) return send(res, auth.exchange(json.value), cors);
       if (path === AUTH_ROUTES.refresh) return respond(res, auth.refresh(json.value), cors);
       if (path === ANALYZE_PATH) return respond(res, auth.analyze(json.value, req.headers.authorization), cors);
