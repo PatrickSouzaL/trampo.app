@@ -16,6 +16,8 @@ export const RATE_LIMIT_POLICY = {
     conta: { user: 3, address: 10 },
     /** A avaliação de uma análise (ADR-031 D4): uma escrita curta, idempotente, com o dono conferido no banco. */
     feedback: { user: 10, address: 30 },
+    /** O histórico no portal (ADR-031 §7.9 D9.4): até 3 leituras curtas por página; a `conta` é estrita demais para paginar. */
+    historico: { user: 10, address: 30 },
   },
 } as const satisfies { windowMs: number; classes: Record<RateLimitClass, { user: number; address: number }> };
 

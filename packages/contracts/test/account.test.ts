@@ -55,6 +55,7 @@ describe('constantes (ADR-029 D10)', () => {
       delete: '/v1/account/delete',
       settings: '/v1/account/settings',
       analysisHistory: '/v1/account/analysis-history',
+      analyses: '/v1/account/analyses',
     });
     expect(Object.isFrozen(ACCOUNT_ROUTES)).toBe(true);
     expect(ACCOUNT_DELETE_CONFIRMATION).toBe('excluir minha conta');

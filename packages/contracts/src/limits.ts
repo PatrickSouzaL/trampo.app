@@ -57,6 +57,12 @@ export const ACCESS_TOKEN_MAX_CHARS = 8_192;
  */
 export const ACCOUNT_EXPORT_MAX_ROWS = 10_000;
 
+/**
+ * Itens por página do histórico no portal (`GET /v1/account/analyses`, ADR-031 §7.9 D9.1): cabe numa tela, e a página
+ * cheia fica abaixo de 8 KiB. O teto do desenho é 50.
+ */
+export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
+
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 

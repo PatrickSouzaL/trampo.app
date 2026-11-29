@@ -27,6 +27,9 @@
 // Exportação paginada (ADR-031 D5): o `GET` das duas listas respeita o `order` (chaves em ordem decrescente), o filtro
 // `or` do cursor de chave composta (`(k.lt."v",and(k.eq."v",i.lt.id))`) e o `max_rows` de 1.000 do PostgREST real.
 //
+// Histórico no portal (ADR-031 §7.9): o `GET` das avaliações aceita o filtro `analysis_id=in.(<uuid>,…)` (só UUIDs; outra
+// forma é 400, como o real) e devolve só as linhas desses ids.
+//
 // Opcionalmente serve o JWKS do Auth no mesmo host (o teste de boot usa uma SUPABASE_URL só).
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -273,7 +276,12 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
           const order = compareValues(String(row[key]), value);
           return order < 0 || (order === 0 && compareValues(String(row[idKey]), id) < 0);
         };
-        const visible = ordered.filter((row) => row.user_id === owner && wanted === `eq.${row.user_id}` && after(row)).slice(0, limit);
+        // `analysis_id=in.(a,b)`: só UUIDs separados por vírgula; qualquer outra forma é 400.
+        const inFilter = url.searchParams.get("analysis_id");
+        const inIds = inFilter === null ? null : /^in\.\(([0-9a-f-]{36}(?:,[0-9a-f-]{36})*)\)$/.exec(inFilter);
+        if (inFilter !== null && inIds === null) return send(response, 400, '{"code":"PGRST100","message":"failed to parse filter"}');
+        const among = (row: OwnedRow): boolean => inIds === null || String(inIds[1]).split(",").includes(String(row["analysis_id"]));
+        const visible = ordered.filter((row) => row.user_id === owner && wanted === `eq.${row.user_id}` && after(row) && among(row)).slice(0, limit);
         return send(response, 200, JSON.stringify(visible.map((row) => Object.fromEntries(listed.filter((column) => column in row).map((column) => [column, row[column]])))));
       }
       if (method === "POST") {

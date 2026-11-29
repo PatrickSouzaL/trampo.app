@@ -48,6 +48,8 @@ export const LOG_MESSAGES = [
   // A opção do histórico (ADR-031 §7.2 D6.5): a leitura e o ligar/desligar que não confirmaram. Sem campo.
   "conta_opcoes_indisponivel",
   "historico_opcao_indisponivel",
+  // O histórico no portal (ADR-031 §7.9 D9.4): a página que não confirmou. Sem campo.
+  "conta_historico_indisponivel",
   // BFF de autenticação (ADR-004 D8 item 7, F1-API-07 07g): linhas amostradas, 1 por motivo a cada 60 s, com o
   // contador `suprimidas`. A lista é a de AUTH_LOG_MESSAGES (auth-log-sampler.ts), presa por teste.
   "auth_troca_recusada",

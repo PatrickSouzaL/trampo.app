@@ -2,7 +2,7 @@
 // exportação. O adapter em Supabase fica em infrastructure/persistence e entra sempre embrulhado no AccountService
 // (prazo e revalidação). Como nos critérios, o dono vem do `sub` verificado, e o token só trafega: é o mesmo já
 // verificado nesta requisição, levado ao PostgREST para a RLS e o `auth.uid()` valerem.
-import type { AccountDeleteResult, AccountSettings, AnalysisHistoryResult, ExportedAnalysis, ExportedFeedback } from "@trampo/contracts/account";
+import type { AccountAnalysisItem, AccountDeleteResult, AccountSettings, AnalysisHistoryResult, ExportedAnalysis, ExportedFeedback } from "@trampo/contracts/account";
 
 export interface AccountSubject {
   readonly userId: string;
@@ -41,6 +41,25 @@ export type AnalysisHistoryChange =
   | { readonly done: true; readonly result: AnalysisHistoryResult }
   | { readonly done: false; readonly unavailable: true };
 
+/**
+ * A posição no histórico (ADR-031 §7.9 D9.2): o `created_at` CRU do Postgres (microssegundos, com fuso) e o id da linha.
+ * Nunca a data convertida do contrato, que pularia as linhas do mesmo milissegundo.
+ */
+export interface AnalysesCursor {
+  readonly key: string;
+  readonly id: string;
+}
+
+/** Uma linha do histórico: o registro mínimo, a avaliação já dada e a posição crua dela. */
+export interface AnalysisHistoryRow {
+  readonly analysis: ExportedAnalysis;
+  readonly feedback: AccountAnalysisItem["feedback"];
+  readonly cursor: AnalysesCursor;
+}
+
+/** Uma página do histórico, da mais nova para a mais velha. `found: false` é sempre `unavailable`. */
+export type AnalysesPageRead = { readonly found: true; readonly rows: readonly AnalysisHistoryRow[] } | { readonly found: false; readonly unavailable: true };
+
 export interface AccountStore {
   /** Apaga a conta do dono do token. Nunca rejeita: qualquer falha é `unavailable`. */
   deleteOwn(subject: AccountSubject, signal?: AbortSignal): Promise<AccountDeletion>;
@@ -50,4 +69,9 @@ export interface AccountStore {
   settings(subject: AccountSubject, signal?: AbortSignal): Promise<AccountSettingsLookup>;
   /** Liga (`true`) ou desliga e apaga (`false`) o histórico do dono. Nunca rejeita. */
   setAnalysisHistory(subject: AccountSubject, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryChange>;
+  /**
+   * Até `limit` análises do dono depois do cursor (ou desde a mais nova), com as avaliações delas (ADR-031 §7.9 D9.3).
+   * Nunca rejeita: qualquer falha é `unavailable`, nunca uma página parcial.
+   */
+  analysesPage(subject: AccountSubject, cursor: AnalysesCursor | null, limit: number, signal?: AbortSignal): Promise<AnalysesPageRead>;
 }

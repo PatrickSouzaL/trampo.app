@@ -150,14 +150,19 @@ export { CRITERIA_GUARD_POLICY, CriteriaGuard } from "./criteria/criteria-guard.
 export {
   ACCOUNT_SERVICE_POLICY,
   AccountService,
+  type AccountAnalysesOutcome,
   type AccountDeleteOutcome,
   type AccountExportOutcome,
   type AccountSettingsOutcome,
   type AnalysisHistoryOutcome,
   type AccountServiceDeps,
 } from "./account/account-service.js";
+export { decodeAnalysesCursor, encodeAnalysesCursor, RAW_TIMESTAMP } from "./account/analyses-cursor.js";
 export type {
   AccountDeletion,
+  AnalysesCursor,
+  AnalysesPageRead,
+  AnalysisHistoryRow,
   AccountRecords,
   AccountSettingsLookup,
   AccountStore,
