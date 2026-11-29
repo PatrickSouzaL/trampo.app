@@ -1,7 +1,7 @@
 // Acesso do test:db à pilha local do Supabase (ADR-018 D7; ADR-019 D8). Tudo passa pelo LocalStack já conferido
 // pelo parseLocalStackEnv: o gateway em 127.0.0.1 com a publishable e o Postgres local pelo psql. Nenhuma chave
 // secret nem service_role: a exclusão de conta do cascade sai por SQL como `postgres` no banco local.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
@@ -79,6 +79,14 @@ export async function rest(
 }
 
 /**
+ * Liga o histórico do usuário pela função do próprio usuário (ADR-031 §7.2 D6.2), com o JWT dele: sem a opção, o
+ * gatilho recusa toda análise (D6.3). Os arquivos que gravam análises chamam isto antes, e conferem o `ligado`.
+ */
+export function enableAnalysisHistory(stack: LocalStack, user: StackUser): Promise<RestResponse> {
+  return rest(stack, "POST", "rpc/enable_analysis_history", user, {});
+}
+
+/**
  * O upsert do adapter (ADR-021 D5) montado à mão: `POST /rest/v1/<path>` com
  * `Prefer: resolution=merge-duplicates,return=minimal`. O `path` traz o `on_conflict` e o `columns=` como o teste
  * quiser escrevê-los (vírgula crua ou `%2C`). Serve para ver o status e o erro que o cliente da API nunca lê.
@@ -126,6 +134,27 @@ export function stackAs(stack: LocalStack, role: string): LocalStack {
   return Object.freeze({ ...stack, dbUrl: stack.dbUrl.replace(/\/\/\w+:/, `//${role}:`) });
 }
 
+const psqlArgs = (stack: LocalStack, vars: Readonly<Record<string, string>>): string[] => [
+  "--no-psqlrc",
+  "--quiet",
+  "--tuples-only",
+  "--no-align",
+  "--set=ON_ERROR_STOP=1",
+  ...Object.entries(vars).map(([name, value]) => `--set=${name}=${value}`),
+  `--dbname=${stack.dbUrl}`,
+  "--file=-",
+];
+
+/**
+ * Roda um script num psql em segundo plano (uma sessão própria, para segurar um lock enquanto o teste chama o
+ * PostgREST) e resolve com o código de saída quando ele termina. Mesmo ambiente limpo do `psqlJson`.
+ */
+export function psqlInBackground(stack: LocalStack, script: string, vars: Readonly<Record<string, string>> = {}): Promise<number | null> {
+  const child = spawn("psql", psqlArgs(stack, vars), { env: { PATH: process.env["PATH"], PGCONNECT_TIMEOUT: "5" }, stdio: ["pipe", "ignore", "ignore"] });
+  child.stdin.end(script);
+  return new Promise((resolve) => child.on("close", resolve));
+}
+
 /**
  * Roda um script no Postgres local pelo psql e devolve o JSON da única linha impressa. O ambiente do processo é
  * limpo (só o PATH): nenhuma PGHOST, PGHOSTADDR ou PGSERVICE do runner redireciona a conexão para outro banco.
@@ -134,16 +163,7 @@ export function stackAs(stack: LocalStack, role: string): LocalStack {
 export function psqlJson(stack: LocalStack, script: string, vars: Readonly<Record<string, string>> = {}): unknown {
   const output = execFileSync(
     "psql",
-    [
-      "--no-psqlrc",
-      "--quiet",
-      "--tuples-only",
-      "--no-align",
-      "--set=ON_ERROR_STOP=1",
-      ...Object.entries(vars).map(([name, value]) => `--set=${name}=${value}`),
-      `--dbname=${stack.dbUrl}`,
-      "--file=-",
-    ],
+    psqlArgs(stack, vars),
     {
       input: script,
       encoding: "utf8",

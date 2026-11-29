@@ -24,7 +24,7 @@ import {
   ROWS_OF_USER_SQL,
 } from "./support/catalog-sql.js";
 import { parseLocalStackEnv, type LocalStack } from "./support/local-stack-env.js";
-import { PostgrestErrorSchema, psqlJson, rest, signUp, type RestResponse, type StackUser } from "./support/local-stack.js";
+import { PostgrestErrorSchema, enableAnalysisHistory, psqlJson, rest, signUp, type RestResponse, type StackUser } from "./support/local-stack.js";
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 // Chave gerada no teste: nenhum anel real entra no runner.
@@ -69,6 +69,8 @@ let b: StackUser;
 beforeAll(async () => {
   a = await signUp(stack);
   b = await signUp(stack);
+  // Sem a opção ligada, o gatilho recusa toda análise (ADR-031 §7.2 D6.3).
+  for (const user of [a, b]) expect(await enableAnalysisHistory(stack, user)).toEqual({ status: 200, body: "ligado" });
 });
 
 describe("user_criteria: A e B isolados", () => {
@@ -197,8 +199,12 @@ describe("analyses e analysis_feedback: o mesmo dono", () => {
     expect(ofA).toEqual({ status: 200, body: [{ id: analysisOfA }] });
   });
 
-  test("A não grava análise em nome de B", async () => {
-    expectPgError(await rest(stack, "POST", "analyses", a, analysisRow(b)), 403, "42501");
+  // O gatilho BEFORE roda antes do WITH CHECK da RLS, e a conferência da opção (invoker) não enxerga a linha de B:
+  // a recusa é o 412 do consentimento, igual com ou sem a opção de B (nenhum oráculo dela), e nada é gravado.
+  test("A não grava análise em nome de B: 412 PT412, sem linha nova", async () => {
+    const row = analysisRow(b);
+    expectPgError(await rest(stack, "POST", "analyses", a, row), 412, "PT412");
+    expect(await rest(stack, "GET", `analyses?select=id&id=eq.${String(row["id"])}`, b)).toEqual({ status: 200, body: [] });
   });
 
   test("checks da análise: veredito, caminho e nota fora da lista fechada", async () => {
@@ -286,17 +292,18 @@ describe("catálogo (D3)", () => {
 });
 
 describe("exclusão da conta leva as linhas junto (cascade)", () => {
-  test("critérios, análise e feedback somem com o usuário do Auth", async () => {
+  test("critérios, opção do histórico, análise e feedback somem com o usuário do Auth", async () => {
     const c = await signUp(stack);
+    expect(await enableAnalysisHistory(stack, c)).toEqual({ status: 200, body: "ligado" });
     const analysisId = randomUUID();
     expect((await rest(stack, "POST", "user_criteria", c, criteriaRow(c))).status).toBe(201);
     expect((await rest(stack, "POST", "analyses", c, analysisRow(c, analysisId))).status).toBe(201);
     const feedback = { analysis_id: analysisId, user_id: c.userId, agreement: "concordo", reason: null };
     expect((await rest(stack, "POST", "analysis_feedback", c, feedback)).status).toBe(201);
     const vars = { uid: c.userId };
-    expect(psqlJson(stack, ROWS_OF_USER_SQL, vars)).toEqual([{ user_criteria: 1, analyses: 1, analysis_feedback: 1 }]);
+    expect(psqlJson(stack, ROWS_OF_USER_SQL, vars)).toEqual([{ user_criteria: 1, user_settings: 1, analyses: 1, analysis_feedback: 1 }]);
     expect(psqlJson(stack, DELETE_AUTH_USER_SQL + ROWS_OF_USER_SQL, vars)).toEqual([
-      { user_criteria: 0, analyses: 0, analysis_feedback: 0 },
+      { user_criteria: 0, user_settings: 0, analyses: 0, analysis_feedback: 0 },
     ]);
   });
 });

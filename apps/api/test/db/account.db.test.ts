@@ -30,7 +30,7 @@ import {
   sqlStateAsRoleSql,
 } from "./support/catalog-sql.js";
 import { parseLocalStackEnv, type LocalStack } from "./support/local-stack-env.js";
-import { PostgrestErrorSchema, psqlJson, rest, upsert, type RestResponse } from "./support/local-stack.js";
+import { PostgrestErrorSchema, enableAnalysisHistory, psqlJson, rest, upsert, type RestResponse } from "./support/local-stack.js";
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 const RPC = `rpc/${ACCOUNT_FUNCTION}`;
@@ -55,10 +55,14 @@ function criteriaRow(owner: PasswordSession): Record<string, unknown> {
   };
 }
 
-/** Planta uma linha do usuário em cada lugar: critérios, análise, avaliação e um fluxo PKCE (o signup já deixou a auditoria). */
+/**
+ * Planta uma linha do usuário em cada lugar: critérios, a opção do histórico ligada (sem ela o gatilho recusa a
+ * análise, ADR-031 §7.2), análise, avaliação e um fluxo PKCE (o signup já deixou a auditoria).
+ */
 async function plant(owner: PasswordSession): Promise<void> {
   const analysisId = randomUUID();
   expect((await rest(stack, "POST", "user_criteria", owner, criteriaRow(owner))).status).toBe(201);
+  expect(await enableAnalysisHistory(stack, owner)).toEqual({ status: 200, body: "ligado" });
   const analysis = { id: analysisId, user_id: owner.userId, decision_path: "extracao_llm", verdict: "neutro", score: 50 };
   expect((await rest(stack, "POST", "analyses", owner, analysis)).status).toBe(201);
   const feedback = { analysis_id: analysisId, user_id: owner.userId, agreement: "concordo", reason: null };
@@ -193,10 +197,13 @@ describe("pelo PostgREST: só a própria conta, sem resíduo (condições 1, 3, 
     expect(rowsOf(a)).toEqual(NO_ACCOUNT_ROWS);
   });
 
-  test("o usuário apagado não regrava os critérios: a FK recusa (409 com 23503), e a linha não existe", async () => {
+  // A opção do histórico foi junto pelo cascade (condição 22 do ADR-031 §7.2): a análise para no gatilho do
+  // consentimento (412) antes da FK; ligar de novo esbarra na FK (409 com 23503).
+  test("o usuário apagado não regrava os critérios nem a opção (409 com 23503), nem análise (412), e nada existe", async () => {
     const path = "user_criteria?on_conflict=user_id&columns=user_id,schema_version,criteria,salary_ciphertext,updated_at";
     expectPgError(await upsert(stack, path, a, criteriaRow(a)), 409, "23503");
-    expectPgError(await rest(stack, "POST", "analyses", a, { id: randomUUID(), user_id: a.userId, decision_path: "extracao_llm", verdict: "neutro", score: 1 }), 409, "23503");
+    expectPgError(await enableAnalysisHistory(stack, a), 409, "23503");
+    expectPgError(await rest(stack, "POST", "analyses", a, { id: randomUUID(), user_id: a.userId, decision_path: "extracao_llm", verdict: "neutro", score: 1 }), 412, "PT412");
     expect(rowsOf(a)).toEqual(NO_ACCOUNT_ROWS);
   });
 

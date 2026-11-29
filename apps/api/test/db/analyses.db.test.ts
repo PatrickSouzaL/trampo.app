@@ -29,7 +29,16 @@ import {
 } from "./support/analyses-sql.js";
 import { sqlStateAsRoleSql } from "./support/catalog-sql.js";
 import { parseLocalStackEnv, type LocalStack } from "./support/local-stack-env.js";
-import { PostgrestErrorSchema, psqlJson, rest, signUp, upsert, type RestResponse, type StackUser } from "./support/local-stack.js";
+import {
+  PostgrestErrorSchema,
+  enableAnalysisHistory,
+  psqlJson,
+  rest,
+  signUp,
+  upsert,
+  type RestResponse,
+  type StackUser,
+} from "./support/local-stack.js";
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 const FEEDBACK_UPSERT = "analysis_feedback?on_conflict=analysis_id";
@@ -49,6 +58,13 @@ const ageAnalysis = (id: string, idade: string): void => {
   expect(psqlJson(stack, AGE_ANALYSIS_SQL, { id, idade })).toEqual({ linhas: 1 });
 };
 const survivors = (ids: readonly string[]): unknown => psqlJson(stack, SURVIVORS_SQL, { ids: ids.join(",") });
+
+/** Usuário novo com o histórico ligado (ADR-031 §7.2 D6.3): sem a opção, o gatilho recusa toda análise com PT412. */
+async function signUpWithHistory(): Promise<StackUser> {
+  const user = await signUp(stack);
+  expect(await enableAnalysisHistory(stack, user)).toEqual({ status: 200, body: "ligado" });
+  return user;
+}
 
 function expectPgError(response: RestResponse, status: number, code: string): void {
   expect(response.status).toBe(status);
@@ -99,7 +115,7 @@ describe("o relógio é do banco (condição 4)", () => {
   let owner: StackUser;
 
   beforeAll(async () => {
-    owner = await signUp(stack);
+    owner = await signUpWithHistory();
   });
 
   test("um created_at futuro mandado direto no PostgREST vira o now() do banco", async () => {
@@ -126,8 +142,8 @@ describe("o teto por usuário em 24 horas (condição 5)", () => {
   let other: StackUser;
 
   beforeAll(async () => {
-    owner = await signUp(stack);
-    other = await signUp(stack);
+    owner = await signUpWithHistory();
+    other = await signUpWithHistory();
     expect(plant(owner, ANALYSES_DAILY_ROW_CAP - 1)).toEqual({ linhas: ANALYSES_DAILY_ROW_CAP - 1 });
   });
 
@@ -153,7 +169,7 @@ describe("o teto por usuário em 24 horas (condição 5)", () => {
   });
 
   test("sob concorrência, o teto é exato: com 90 na janela, 20 pedidos juntos gravam 10", async () => {
-    const racer = await signUp(stack);
+    const racer = await signUpWithHistory();
     expect(plant(racer, ANALYSES_DAILY_ROW_CAP - 10)).toEqual({ linhas: ANALYSES_DAILY_ROW_CAP - 10 });
     const statuses = (await Promise.all(Array.from({ length: 20 }, () => insertAnalysis(racer)))).map((r) => r.status);
     expect(statuses.filter((s) => s === 201)).toHaveLength(10);
@@ -171,7 +187,7 @@ describe("a retenção de 90 dias (condição 6)", () => {
   beforeAll(async () => {
     // A retenção é global: o que uma rodada anterior deixou vencer sai antes, para a contagem ser só destas linhas.
     psqlJson(stack, PURGE_SQL, { limite: "50000" });
-    owner = await signUp(stack);
+    owner = await signUpWithHistory();
     for (let i = 0; i < 3; i += 1) {
       const row = analysisRow(owner);
       expect((await insertAnalysis(owner, row)).status).toBe(201);
@@ -226,8 +242,8 @@ describe("o feedback só na própria análise (condições 2 e 9; T38)", () => {
   let withoutFeedback = "";
 
   beforeAll(async () => {
-    owner = await signUp(stack);
-    intruder = await signUp(stack);
+    owner = await signUpWithHistory();
+    intruder = await signUpWithHistory();
     const a = analysisRow(owner);
     const b = analysisRow(owner);
     expect((await insertAnalysis(owner, a)).status).toBe(201);

@@ -24,7 +24,7 @@ import {
   PLANT_FEEDBACK_FOR_ALL_SQL,
 } from "./support/analyses-sql.js";
 import { parseLocalStackEnv, type LocalStack } from "./support/local-stack-env.js";
-import { psqlJson, signUp, type StackUser } from "./support/local-stack.js";
+import { enableAnalysisHistory, psqlJson, signUp, type StackUser } from "./support/local-stack.js";
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 const TOTAL = 2_500;
@@ -36,6 +36,8 @@ let expected: { readonly analyses: readonly string[]; readonly feedback: readonl
 
 beforeAll(async () => {
   user = await signUp(stack);
+  // Sem a opção ligada, o gatilho recusa o plantio também como `postgres` (ADR-031 §7.2 D6.3).
+  expect(await enableAnalysisHistory(stack, user)).toEqual({ status: 200, body: "ligado" });
   for (const [index, size] of BATCHES.entries()) {
     expect(psqlJson(stack, PLANT_ANALYSES_SQL, { uid: user.userId, n: String(size) })).toMatchObject({ linhas: expect.any(Number) });
     // Envelhece o lote recém-plantado: ele sai da janela de 24 h do teto, e o lote k fica k + 1 dias no passado.
