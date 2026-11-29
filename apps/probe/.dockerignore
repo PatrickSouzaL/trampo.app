@@ -1,0 +1,4 @@
+# Contexto da imagem da sonda: lista positiva, só os dois arquivos que o Dockerfile copia.
+*
+!src/probe-server.ts
+!src/main.ts
