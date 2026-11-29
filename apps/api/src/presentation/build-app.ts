@@ -23,6 +23,7 @@ import { mediaTypeHook } from "./edge/media-type.js";
 import { createRateLimitHook } from "./edge/rate-limit.js";
 import { EDGE_TIMEOUTS, type EdgeTimeouts } from "./edge/timeouts.js";
 import { createLoggerOptions, type LoggerConfig } from "./logging/log-policy.js";
+import { createTelemetrySummaryHook, type TelemetrySummaryOptions } from "./logging/telemetry-summary.js";
 import { type AccountRouteOptions, accountRoutes } from "./routes/account.js";
 import { type AnalysisRouteOptions, analyzeRoutes } from "./routes/analyze.js";
 import { type AuthRouteOptions, authRoutes } from "./routes/auth.js";
@@ -62,6 +63,11 @@ export interface BuildAppOptions {
    * `ultimo-xff` (a última entrada do X-Forwarded-For, o Cloud Run). O composeApp passa o modo validado no boot.
    */
   readonly clientIpSource?: ClientIpSource;
+  /**
+   * O resumo de telemetria no fim do pedido (F1-OBS-03; ADR-030 §8.2 D6): uma linha `telemetria_resumo` a cada 15
+   * minutos, no `onResponse`, sem timer. Sem a opção, nenhuma linha. O composeApp passa a telemetria do processo.
+   */
+  readonly telemetrySummary?: TelemetrySummaryOptions;
   /** Só para os testes encurtarem os prazos. Produção usa EDGE_TIMEOUTS. */
   readonly timeouts?: Partial<EdgeTimeouts>;
   /**
@@ -165,6 +171,12 @@ export function buildApp(options: BuildAppOptions) {
   // Rate limit só depois de um JWT válido: sem token, nenhum comando do Redis é gasto (ADR-014 D4).
   app.addHook("onRequest", createRateLimitHook(options.limits.rateLimit));
   app.decorate("dailyQuotaPreHandler", createDailyQuotaPreHandler(options.limits.dailyQuota));
+  if (options.telemetrySummary !== undefined) {
+    const summaryHook = createTelemetrySummaryHook(options.telemetrySummary);
+    app.addHook("onResponse", async (request) => {
+      summaryHook(request);
+    });
+  }
 
   // Validação de entrada E de saída com Zod: a resposta também é conferida contra o schema.
   app.setValidatorCompiler(validatorCompiler);

@@ -28,6 +28,7 @@ import { ExchangeSession } from "../application/auth/exchange-session.js";
 import { createGotrueEgress } from "../application/auth/gotrue-egress.js";
 import { RefreshSession } from "../application/auth/refresh-session.js";
 import type { AccessTokenVerifier } from "../application/ports/access-token-verifier.js";
+import type { Clock } from "../application/ports/clock.js";
 import {
   AnalyzeJob,
   AccountService,
@@ -115,8 +116,13 @@ export interface ComposeOptions {
   readonly llm?: LlmComposition;
   /** Só para os testes capturarem ou calarem o log. */
   readonly logger?: BuildAppOptions["logger"];
-  /** Só para os testes lerem os contadores. Sem a opção, a telemetria em memória do processo (ADR-010 D6). */
-  readonly telemetry?: Telemetry;
+  /**
+   * Só para os testes lerem os contadores. Sem a opção, a telemetria em memória do processo (ADR-010 D6), que também
+   * alimenta o resumo do fim do pedido (F1-OBS-03).
+   */
+  readonly telemetry?: InMemoryTelemetry;
+  /** Só para os testes do resumo de telemetria andarem 15 minutos. Sem a opção, o relógio do sistema. */
+  readonly summaryClock?: Clock;
 }
 
 export type Environment = Readonly<Record<string, string | undefined>>;
@@ -255,6 +261,8 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
       }),
     },
     auth: authRoutes,
+    // O resumo de telemetria no fim do pedido (F1-OBS-03; ADR-030 §8.2 D6): a cada 15 minutos, sem timer.
+    telemetrySummary: { source: telemetry, clock: options.summaryClock ?? systemClock },
     ...(options.logger === undefined ? {} : { logger: options.logger }),
   });
   return { app, host: server.HOST, port: server.PORT, streams };

@@ -264,6 +264,21 @@ describe("fluxo completo com as peças reais", () => {
     for (const leak of [token, PUBLISHABLE, OWNER, UPSTASH_TOKEN, SALARY_KEY, PEPPER, "9000"]) expect(lines.join("")).not.toContain(leak);
   });
 
+  test("F1-OBS-03: o resumo de telemetria sai no fim do pedido que cruza os 15 minutos, com a telemetria do boot", async () => {
+    const token = await storeOwnerCriteria();
+    const telemetry = new InMemoryTelemetry();
+    let now = 0;
+    const lines: string[] = [];
+    const instance = boot({}, { telemetry, summaryClock: { nowMs: () => now, sleep: () => Promise.resolve() }, logger: { level: "info", stream: { write: (line: string) => lines.push(line) } } });
+    expect((await analyze(instance, { authorization: `Bearer ${token}` })).statusCode).toBe(200);
+    now = 15 * 60_000;
+    expect((await instance.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    const summaries = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((record) => record["msg"] === "telemetria_resumo");
+    expect(summaries).toHaveLength(1);
+    expect(Object.keys(summaries[0]?.["resumo"] as object).some((key) => key.startsWith("analysis_total{"))).toBe(true);
+    for (const leak of [token, OWNER]) expect(lines.join("")).not.toContain(leak);
+  });
+
   test("07i: a análise conta na telemetria dada ao boot, a mesma instância que o BFF de autenticação recebe", async () => {
     const token = await storeOwnerCriteria();
     const telemetry = new InMemoryTelemetry();

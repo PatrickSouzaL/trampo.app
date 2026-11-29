@@ -6,6 +6,8 @@
 // serializers só ESCOLHEM campos dos objetos do Fastify (D3); a mensagem sai de um catálogo (D2).
 import type { FastifyServerOptions } from "fastify";
 
+import { METRIC_CATALOG, type MetricName } from "../../application/index.js";
+
 export type LogLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
 
 /** Destino das linhas de log (stdout em produção; um coletor nos testes). */
@@ -59,6 +61,8 @@ export const LOG_MESSAGES = [
   "auth_renovacao_perdida",
   "auth_limite_local",
   "encerrando",
+  // O resumo de telemetria no fim do pedido (F1-OBS-03, ADR-030 §8.2 D6): só o campo `resumo`, conferido abaixo.
+  "telemetria_resumo",
   "mensagem_fora_do_catalogo",
   "linha_de_log_descartada",
 ] as const;
@@ -93,7 +97,7 @@ export const UNKNOWN_ROUTE = "rota_desconhecida";
 
 /** Chaves que uma linha pode ter, nos níveis 1 e 2 (a tabela do ADR-010 D1). */
 export const LOG_ALLOWLIST = {
-  top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas"],
+  top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas", "resumo"],
   req: ["id", "method", "route"],
   res: ["statusCode"],
   err: ["type", "code", "statusCode"],
@@ -200,7 +204,46 @@ export function enforceLogAllowlist(line: string, knownRoutes: ReadonlySet<strin
   // Contador das linhas amostradas do BFF de autenticação (ADR-004 D8 item 7): só um inteiro seguro ≥ 0.
   const suppressed = parsed["suprimidas"];
   if (Number.isSafeInteger(suppressed) && (suppressed as number) >= 0) out["suprimidas"] = suppressed;
+  const summary = projectSummary(parsed["resumo"]);
+  if (summary !== undefined) out["resumo"] = summary;
   return `${JSON.stringify(out)}\n`;
+}
+
+/** No máximo tantas séries numa linha de resumo. */
+const SUMMARY_MAX_SERIES = 256;
+const SUMMARY_SERIES = /^([a-z_]{1,64})\{([^{}]{0,512})\}$/;
+const SUMMARY_LABEL = /^([a-z_]{1,32})=([A-Za-z0-9_]{1,40})$/;
+
+/**
+ * A série `nome{rótulo=valor,...}` de um contador do catálogo (F1-OBS-03; ADR-010 D6): a métrica é um contador, os
+ * rótulos são exatamente os do catálogo, em ordem, e cada valor é uma palavra curta (um UUID, um IP ou um texto não
+ * cabem). É a segunda trava: os valores já vêm dos enums do schema do evento.
+ */
+function isSummarySeries(key: string): boolean {
+  const match = SUMMARY_SERIES.exec(key);
+  if (match === null) return false;
+  const name = match[1] as string;
+  if (!Object.hasOwn(METRIC_CATALOG, name)) return false;
+  const definition = METRIC_CATALOG[name as MetricName];
+  if (definition.type !== "counter") return false;
+  const body = match[2] as string;
+  const labels = body === "" ? [] : body.split(",").map((pair) => SUMMARY_LABEL.exec(pair)?.[1]);
+  const expected = [...definition.labels].sort();
+  return labels.length === expected.length && labels.every((label, index) => label === expected.at(index));
+}
+
+/** O campo `resumo` da linha `telemetria_resumo`: só as séries conformes, com contagem inteira segura ≥ 0. */
+function projectSummary(value: unknown): Fields | undefined {
+  if (!isFields(value)) return undefined;
+  const out: Fields = {};
+  let kept = 0;
+  for (const [key, count] of Object.entries(value)) {
+    if (kept >= SUMMARY_MAX_SERIES) break;
+    if (!isSummarySeries(key) || !Number.isSafeInteger(count) || (count as number) < 0) continue;
+    out[key] = count;
+    kept += 1;
+  }
+  return kept === 0 ? undefined : out;
 }
 
 /**
