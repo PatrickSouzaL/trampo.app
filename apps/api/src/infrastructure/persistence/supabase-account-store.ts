@@ -9,15 +9,30 @@
 // valor CRU que o Postgres devolveu (em microssegundos), nunca a data convertida do contrato (em milissegundos), que
 // pularia linhas do mesmo milissegundo. Até 10 páginas por lista; depois, uma sonda de 1 linha só liga a marca de
 // corte. Qualquer página que falha, ou sai da forma, derruba a lista inteira: nunca um arquivo pela metade.
-import { AccountDeleteResultSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
+//
+// A opção do histórico (ADR-031 §7.2 D6.2 e D6.5): a leitura é um `select` só da coluna `analysis_history` da
+// `user_settings` com o filtro pelo dono (sem linha = desligada); ligar e desligar chamam as duas funções do banco por
+// RPC, e a palavra que volta tem de ser a do pedido. Só o booleano exato escolhe a função: desligar apaga.
+import { AccountDeleteResultSchema, AnalysisHistoryResultSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { DecisionPathSchema, VerdictSchema } from "@trampo/contracts/analysis-report";
 import { ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
-import type { AccountDeletion, AccountRecords, AccountStore, AccountSubject } from "../../application/ports/account-store.js";
+import type {
+  AccountDeletion,
+  AccountRecords,
+  AccountSettingsLookup,
+  AccountStore,
+  AccountSubject,
+  AnalysisHistoryChange,
+} from "../../application/ports/account-store.js";
 import type { PostgrestUserClient } from "../supabase/postgrest-user-client.js";
 
 export const ACCOUNT_DELETE_FUNCTION = "delete_own_account";
+/** As duas funções da opção do histórico (ADR-031 §7.2 D6.2). */
+export const ANALYSIS_HISTORY_FUNCTIONS = Object.freeze({ ligar: "enable_analysis_history", desligar: "disable_analysis_history" } as const);
+/** A coluna da opção, e só ela. */
+export const SETTINGS_SELECT = "analysis_history";
 /** As colunas de cada lista, e só elas: nada do `user_id`. */
 export const ANALYSES_SELECT = "id,created_at,decision_path,verdict,score";
 export const FEEDBACK_SELECT = "analysis_id,agreement,reason,updated_at";
@@ -91,7 +106,12 @@ const FEEDBACK_LIST: ListSpec<z.infer<typeof FeedbackRowsSchema>[number], Export
   toOut: (row) => ({ analysisId: row.analysis_id, agreement: row.agreement, reason: row.reason, updatedAt: utc(row.updated_at) }),
 };
 
+/** No máximo uma linha (a chave primária é o dono), só a coluna pedida. */
+const SettingsRowsSchema = z.array(z.strictObject({ analysis_history: z.boolean() })).max(1);
+
 const DELETE_UNAVAILABLE: AccountDeletion = { done: false, unavailable: true };
+const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
+const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
 
 function utc(timestamp: string): string {
@@ -145,6 +165,22 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
       if (!called.ok) return DELETE_UNAVAILABLE;
       const result = AccountDeleteResultSchema.safeParse(called.value);
       return result.success ? { done: true, result: result.data } : DELETE_UNAVAILABLE;
+    },
+
+    async settings(subject, signal) {
+      const read = await client.select("user_settings", { select: SETTINGS_SELECT, user_id: `eq.${subject.userId}` }, subject.accessToken, signal);
+      if (!read.ok) return SETTINGS_UNAVAILABLE;
+      const rows = SettingsRowsSchema.safeParse(read.value);
+      return rows.success ? { found: true, settings: { analysisHistory: rows.data[0]?.analysis_history === true } } : SETTINGS_UNAVAILABLE;
+    },
+
+    async setAnalysisHistory(subject, enabled, signal) {
+      if (typeof enabled !== "boolean") return CHANGE_UNAVAILABLE;
+      const called = await client.rpc(enabled ? ANALYSIS_HISTORY_FUNCTIONS.ligar : ANALYSIS_HISTORY_FUNCTIONS.desligar, subject.accessToken, signal);
+      if (!called.ok) return CHANGE_UNAVAILABLE;
+      const result = AnalysisHistoryResultSchema.safeParse(called.value);
+      // A palavra tem de ser a do pedido: `ligado` para ligar, `desligado` para desligar.
+      return result.success && result.data === (enabled ? "ligado" : "desligado") ? { done: true, result: result.data } : CHANGE_UNAVAILABLE;
     },
 
     async records(subject, signal) {

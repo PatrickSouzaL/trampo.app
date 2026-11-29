@@ -217,8 +217,14 @@ describe("fluxo completo com as peças reais", () => {
     expect(res.headers["content-type"]).toMatch(/^text\/event-stream/);
     const terminal = events(res.body).filter((event) => event.type !== "stage");
     expect(terminal.map((event) => event.type)).toEqual(["result"]);
-    // O token do usuário foi ao PostgREST com a publishable; os limites passaram pelo Upstash.
-    expect(postgrest.requests).toEqual([expect.objectContaining({ apikey: PUBLISHABLE, authorization: `Bearer ${token}` })]);
+    // O token do usuário foi ao PostgREST com a publishable (os critérios e, depois do result, a opção do histórico);
+    // os limites passaram pelo Upstash.
+    await vi.waitFor(() => expect(postgrest.requests).toHaveLength(2));
+    expect(postgrest.requests).toEqual([
+      expect.objectContaining({ method: "GET", apikey: PUBLISHABLE, authorization: `Bearer ${token}` }),
+      expect.objectContaining({ method: "GET", apikey: PUBLISHABLE, authorization: `Bearer ${token}` }),
+    ]);
+    expect(new URL(postgrest.requests[1]?.url ?? "", "http://x").pathname).toBe("/rest/v1/user_settings");
     expect(upstash.requests.length).toBeGreaterThan(0);
     // SR-12 e critério 4: nada do token, da chave, do dono ou da pretensão no log.
     for (const leak of [token, PUBLISHABLE, OWNER, UPSTASH_TOKEN, SALARY_KEY, PEPPER, "9000"]) expect(lines.join("")).not.toContain(leak);
@@ -233,15 +239,29 @@ describe("fluxo completo com as peças reais", () => {
     expect(telemetry.seriesKeys().some((key) => key.startsWith("auth_"))).toBe(false);
   });
 
-  test("F1-API-06: o composeApp NÃO liga o gravador até o consentimento (ADR-031 D6 e §7.2): nada vai a `analyses`", async () => {
+  test("F1-API-06 fatia 6b: com o gravador ligado e sem o consentimento (o padrão), nada vai a `analyses` (ADR-031 §7.2 D6.4)", async () => {
     const token = await storeOwnerCriteria();
     const telemetry = new InMemoryTelemetry();
     const instance = boot({}, { telemetry });
     expect((await analyze(instance, { authorization: `Bearer ${token}` })).statusCode).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","sem_consentimento"]]'));
+    // A opção foi lida com o mesmo Bearer, e nenhum insert saiu.
+    const settingsRead = postgrest.requests.find((sent) => sent.url.startsWith("/rest/v1/user_settings"));
+    expect(settingsRead).toEqual(expect.objectContaining({ method: "GET", authorization: `Bearer ${token}` }));
     expect(postgrest.requests.some((sent) => sent.url.startsWith("/rest/v1/analyses"))).toBe(false);
     expect(postgrest.analyses).toHaveLength(0);
-    expect(telemetry.seriesKeys().some((series) => series.startsWith("analysis_record_total"))).toBe(false);
+  });
+
+  test("F1-API-06 fatia 6b: com o consentimento ligado, a linha mínima chega a `analyses` com o dono do token", async () => {
+    const token = await storeOwnerCriteria();
+    postgrest.settings.set(OWNER, true);
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const res = await analyze(instance, { authorization: `Bearer ${token}` });
+    const result = events(res.body).find((event) => event.type === "result") as { readonly report?: { readonly analysisId?: string } } | undefined;
+    await vi.waitFor(() => expect(postgrest.analyses).toHaveLength(1));
+    expect(postgrest.analyses[0]).toEqual(expect.objectContaining({ id: result?.report?.analysisId, user_id: OWNER }));
+    expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","gravada"]]');
   });
 
   test("sem linha de critérios: 409 CRITERIOS_NAO_CONFIGURADOS", async () => {
@@ -504,6 +524,37 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     // Depois: a exportação do mesmo token sai vazia (o access ainda vale), nunca a de outro dono.
     const after = AccountExportSchema.parse((await exportData(instance, { authorization: `Bearer ${token}` })).json());
     expect([after.criteria, after.analyses, after.feedback]).toEqual([null, [], []]);
+  });
+
+  test("F1-API-06 fatia 6b, a opção do histórico pelas peças reais: ligar, analisar (grava), desligar (apaga), ler", async () => {
+    const token = await storeOwnerCriteria();
+    postgrest.analyses.push(analysisRow(OTHER_OWNER));
+    const lines: string[] = [];
+    const instance = boot({}, capture(lines));
+    const auth = { authorization: `Bearer ${token}` };
+    const read = async () => instance.app.inject({ method: "GET", url: "/v1/account/settings", headers: auth });
+    const put = async (enabled: boolean) =>
+      instance.app.inject({ method: "PUT", url: "/v1/account/analysis-history", headers: { ...auth, "content-type": "application/json" }, payload: JSON.stringify({ enabled }) });
+    // Três chamadas da classe `conta` (3 por minuto, a mais estrita): ler, ligar e desligar.
+    expect((await read()).json()).toEqual({ analysisHistory: false });
+    const on = await put(true);
+    expect([on.statusCode, on.headers["cache-control"]]).toEqual([204, "no-store"]);
+    expect(postgrest.settings.get(OWNER)).toBe(true);
+    expect((await analyze(instance, auth)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(postgrest.analyses.filter((row) => row.user_id === OWNER)).toHaveLength(1));
+    expect((await put(false)).statusCode).toBe(204);
+    // Desligar apagou só as do dono; a do outro fica.
+    expect(postgrest.analyses.map((row) => row.user_id)).toEqual([OTHER_OWNER]);
+    expect(postgrest.settings.get(OWNER)).toBe(false);
+    // A 4ª chamada da conta no mesmo minuto: 429, como as outras rotas da classe.
+    expect((await read()).statusCode).toBe(429);
+    expect(postgrest.consentCalls).toEqual([
+      { owner: OWNER, name: "enable_analysis_history" },
+      { owner: OWNER, name: "disable_analysis_history" },
+    ]);
+    // A classe `conta` no Redis, e nada do dono nem do token no log.
+    expect(JSON.stringify(upstash.requests.map((request) => request.commands))).toContain("rl:conta:");
+    for (const leak of [token, OWNER]) expect(lines.join("")).not.toContain(leak);
   });
 
   test("login antigo no banco: 403 PROIBIDO, e nada some", async () => {

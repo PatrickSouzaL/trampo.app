@@ -127,7 +127,18 @@ describe("avisos (ADR-027 D7)", () => {
 
 describe("avisos e textos da conta (ADR-029 D9)", () => {
   it("catálogo fechado próprio; valor fora dele (inclusive o de outro catálogo) é ignorado", () => {
-    expect(Object.keys(ACCOUNT_NOTICES).sort()).toEqual(["exclusao_frase_errada", "exclusao_indisponivel", "exclusao_nao_confirmada", "exclusao_pede_login", "exportacao_indisponivel"]);
+    expect(Object.keys(ACCOUNT_NOTICES).sort()).toEqual([
+      "exclusao_frase_errada",
+      "exclusao_indisponivel",
+      "exclusao_nao_confirmada",
+      "exclusao_pede_login",
+      "exportacao_indisponivel",
+      "historico_apagado",
+      "historico_formulario_recusado",
+      "historico_indisponivel",
+      "historico_ligado",
+      "historico_nao_confirmado",
+    ]);
     expect(parseAccountNotice("exclusao_pede_login")).toBe("exclusao_pede_login");
     for (const value of ["conta_excluida", "saiu", "criterios_salvos", "toString", "<script>", undefined, ["exclusao_indisponivel"]]) expect(parseAccountNotice(value)).toBeNull();
   });
@@ -151,6 +162,7 @@ describe("avisos e textos da conta (ADR-029 D9)", () => {
   it("textos das páginas: a frase a digitar, sem volta, o prazo das outras sessões e o que fica fora do arquivo", () => {
     expect(Object.keys(ACCOUNT_PAGE_TEXTS)).toEqual([
       "titulo", "exportar", "exportarFora", "baixar", "excluirLink", "excluirTitulo", "excluirEfeito", "excluirSemVolta", "excluirPrazo", "excluirInstrucao", "excluirBotao", "loginAntigo", "voltarDados", "voltarConta",
+      "historicoTitulo", "historicoGuarda", "historicoLigado", "historicoDesligado", "historicoNaoLido", "historicoLigar", "historicoAvisoDesligar", "historicoDesligar",
     ]);
     expect(ACCOUNT_PAGE_TEXTS.excluirInstrucao).toBe("Para confirmar, digite a frase: excluir minha conta");
     expect(ACCOUNT_PAGE_TEXTS.excluirSemVolta).toBe("Não há como desfazer. Se você entrar de novo depois, será uma conta nova e vazia.");
@@ -198,5 +210,24 @@ describe("estado da página (ADR-027 D6 e D7)", () => {
     expect(noticeFor(undefined, null)).toBeNull();
     expect(homeFor("expirada")).toBe("/?aviso=sessao_expirada");
     expect(homeFor("ausente")).toBe("/");
+  });
+});
+
+describe("avisos e textos da opção do histórico (ADR-031 §7.2 D6.5; condição 21)", () => {
+  it("o desligar avisa ANTES do clique que o histórico será apagado, e o botão diz o mesmo", () => {
+    expect(ACCOUNT_PAGE_TEXTS.historicoAvisoDesligar).toBe("Ao desligar, todo o histórico já guardado (as análises e as suas avaliações) é apagado na hora. Não há como desfazer.");
+    expect(ACCOUNT_PAGE_TEXTS.historicoDesligar).toBe("Desligar e apagar o histórico");
+    expect(ACCOUNT_PAGE_TEXTS.historicoGuarda).toMatch(/90 dias/);
+    expect(ACCOUNT_PAGE_TEXTS.historicoGuarda).toMatch(/nunca o texto da vaga/);
+  });
+
+  it("`historico_apagado` é a única promessa de apagar; o não confirmado não promete nem nega; o indisponível diz que nada mudou", () => {
+    expect(ACCOUNT_NOTICES.historico_apagado).toBe("Histórico desligado e apagado. As próximas análises não serão guardadas.");
+    const others = [ACCOUNT_NOTICES.historico_nao_confirmado, ACCOUNT_NOTICES.historico_indisponivel, ACCOUNT_NOTICES.historico_formulario_recusado, ACCOUNT_NOTICES.historico_ligado];
+    for (const text of others) expect(text).not.toMatch(/apagad|foi apag|exclu/i);
+    expect(ACCOUNT_NOTICES.historico_nao_confirmado).toBe("Não conseguimos confirmar a mudança. Recarregue esta página para ver o estado da opção e, se precisar, tente de novo.");
+    expect(ACCOUNT_NOTICES.historico_nao_confirmado).not.toMatch(/nada mudou/i);
+    for (const text of [ACCOUNT_NOTICES.historico_indisponivel, ACCOUNT_NOTICES.historico_formulario_recusado]) expect(text).toContain("Nada mudou.");
+    expect(ACCOUNT_NOTICES.historico_ligado).toMatch(/90 dias/);
   });
 });

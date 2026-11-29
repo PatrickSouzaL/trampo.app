@@ -10,14 +10,17 @@
 //   de `analyses` e `feedback`; `POST /v1/account/delete` exige `application/json`, até 256 bytes e o corpo exato do
 //   contrato (senão 415, 413 ou 400), responde 403 `PROIBIDO` com `deleteResult` em `login_antigo` e, no 204, apaga a
 //   linha do dono e registra o dono em `deletions`;
+// - a opção do histórico (ADR-031 §7.2 D6.5): `GET /v1/account/settings` devolve `{ analysisHistory }` do dono (sem
+//   valor = desligada); `PUT /v1/account/analysis-history` exige `application/json`, até 64 bytes e o
+//   `AnalysisHistoryRequestSchema` (senão 415, 413 ou 400) e responde 204; desligar apaga as listas da exportação;
 // - os modos `responde`, `trava`, `lento`, `corta` e `redireciona` agem depois da borda, como os do GoTrue simulado;
 // - cada pedido fica registrado com os cabeçalhos (a lista fechada do portal, condição 2).
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { AccountDeleteRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
-import { ACCOUNT_DELETE_BODY_MAX_BYTES, CRITERIA_BODY_MAX_BYTES } from "@trampo/contracts/limits";
+import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
+import { ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES, ACCOUNT_DELETE_BODY_MAX_BYTES, CRITERIA_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import { UserCriteriaSchema } from "@trampo/contracts/user-criteria";
 
 export type FakeApiMode =
@@ -63,6 +66,8 @@ export interface FakeApi {
   deleteResult: "excluida" | "login_antigo";
   /** O dono de cada exclusão aceita (204). */
   readonly deletions: string[];
+  /** A opção do histórico, por dono (sem valor = desligada). */
+  readonly history: Map<string, boolean>;
   close(): Promise<void>;
 }
 
@@ -96,6 +101,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const analyses: ExportedAnalysis[] = [];
   const feedback: ExportedFeedback[] = [];
   const deletions: string[] = [];
+  const history = new Map<string, boolean>();
   const state = { mode: { kind: "normal" } as FakeApiMode, deleteResult: "excluida" as "excluida" | "login_antigo" };
 
   const error = (status: number, code: string, extra: Readonly<Record<string, string>> = {}): Reply => ({ status, body: apiErrorBody(code), headers: extra });
@@ -103,10 +109,32 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const handle = (method: string, path: string, headers: IncomingHttpHeaders, body: Buffer): Reply => {
     const exporting = method === "GET" && path === "/v1/account/export";
     const deleting = method === "POST" && path === "/v1/account/delete";
-    if (!exporting && !deleting && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
+    const reading = method === "GET" && path === "/v1/account/settings";
+    const switching = method === "PUT" && path === "/v1/account/analysis-history";
+    if (!exporting && !deleting && !reading && !switching && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
     const token = BEARER.exec(headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : options.owner(token);
     if (owner === null) return error(401, "NAO_AUTENTICADO", { "www-authenticate": "Bearer" });
+    if (reading) return { status: 200, body: JSON.stringify({ analysisHistory: history.get(owner) ?? false }) };
+    if (switching) {
+      if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") return error(415, "PAYLOAD_INVALIDO");
+      if (body.length > ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES) return error(413, "PAYLOAD_GRANDE_DEMAIS");
+      let sent: unknown;
+      try {
+        sent = JSON.parse(body.toString("utf8"));
+      } catch {
+        return error(400, "PAYLOAD_INVALIDO");
+      }
+      const parsed = AnalysisHistoryRequestSchema.safeParse(sent);
+      if (!parsed.success) return error(400, "PAYLOAD_INVALIDO");
+      history.set(owner, parsed.data.enabled);
+      // Desligar apaga o histórico (as listas da exportação: o simulado tem um usuário só).
+      if (!parsed.data.enabled) {
+        analyses.length = 0;
+        feedback.length = 0;
+      }
+      return { status: 204, body: "", contentType: null };
+    }
     if (exporting) {
       const document = {
         schemaVersion: 1,
@@ -221,6 +249,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     analyses,
     feedback,
     deletions,
+    history,
     get deleteResult() {
       return state.deleteResult;
     },

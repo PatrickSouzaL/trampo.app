@@ -2,6 +2,9 @@
 // o GoTrue e a API simulados, em socket real, com a sessão de verdade do portal. Prova a tabela de CSRF, a frase de
 // confirmação, o login recente sem rede, o mapa de erros inteiro (só o 204 apaga o cookie; o "não confirmada" nunca
 // promete), um pedido por clique e que os dados exportados só saem revalidados pelo contrato.
+// A opção do histórico (ADR-031 §7.2 D6.5; condições 17 e 21): a página lê a opção pela API (a falha é "não lida",
+// nunca "desligada"); a rota confere o Origin e o Sec-Fetch-Site, aceita um campo só, e "histórico apagado" só sai
+// com o 204; o que não confirma diz "não confirmado".
 import { randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -69,6 +72,7 @@ beforeEach(() => {
   api.analyses.length = 0;
   api.feedback.length = 0;
   api.deletions.length = 0;
+  api.history.clear();
   api.requests.length = 0;
   fake.requests.length = 0;
   clock = { ms: Date.now() };
@@ -301,14 +305,31 @@ describe("page e confirmPage (ADR-029 D9)", () => {
     expect(api.requests).toHaveLength(0);
   });
 
-  it("com sessão: o aviso só do catálogo da conta; a página não chama a API nem renova", async () => {
+  it("com sessão: o aviso só do catálogo da conta; a página lê a opção do histórico (uma leitura) e não renova", async () => {
     const session = await login();
     clock.ms += 850_000;
-    expect(await dal.page({ sessionCookie: session, aviso: "exportacao_indisponivel" })).toEqual({ kind: "pagina", notice: "exportacao_indisponivel" });
+    expect(await dal.page({ sessionCookie: session, aviso: "exportacao_indisponivel" })).toEqual({ kind: "pagina", notice: "exportacao_indisponivel", history: false });
     for (const aviso of ["saiu", "criterios_salvos", "conta_excluida", "<script>", "toString", ["exclusao_indisponivel"], undefined]) {
-      expect(await dal.page({ sessionCookie: session, aviso })).toEqual({ kind: "pagina", notice: null });
+      expect(await dal.page({ sessionCookie: session, aviso })).toEqual({ kind: "pagina", notice: null, history: false });
     }
-    expect(api.requests).toHaveLength(0);
+    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(Array.from({ length: 8 }, () => "GET /v1/account/settings"));
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("a opção ligada aparece como ligada; a leitura que falha é `null` (não lida), nunca desligada", async () => {
+    const session = await login();
+    api.history.set(GOTRUE_CANARIES.userId, true);
+    expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: true });
+    for (const mode of [
+      { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" },
+      { kind: "responde", status: 429, code: "LIMITE_DE_TAXA" },
+      { kind: "responde", status: 401, code: "NAO_AUTENTICADO" },
+      { kind: "responde", status: 200, body: JSON.stringify({ analysisHistory: "true" }) },
+      { kind: "trava" },
+    ] as const) {
+      api.mode = mode;
+      expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: null });
+    }
     expect(fake.requests).toHaveLength(0);
   });
 
@@ -513,7 +534,13 @@ describe("deleteAccount (POST /conta/dados/excluir/confirmar)", () => {
     // No teto exato, os espaços das pontas saem no trim e a frase vale.
     const exact = await dal.deleteAccount({ ...allowed, contentType: URLENCODED, body: padded(ACCOUNT_POLICY.confirmationBodyMaxBytes), sessionCookie: session });
     expect(asRedirect(exact).location).toBe(`${PORTAL}/?aviso=conta_excluida`);
-    expect(ACCOUNT_POLICY).toEqual({ confirmationBodyMaxBytes: 1_024, confirmationField: "confirmacao", exportFilename: "trampo-meus-dados.json" });
+    expect(ACCOUNT_POLICY).toEqual({
+      confirmationBodyMaxBytes: 1_024,
+      confirmationField: "confirmacao",
+      historyBodyMaxBytes: 256,
+      historyField: "historico",
+      exportFilename: "trampo-meus-dados.json",
+    });
   });
 
   it("sem sessão, ou com a sessão vencida: a página inicial, sem rede na API", async () => {
@@ -621,5 +648,187 @@ describe("deleteAccount (POST /conta/dados/excluir/confirmar)", () => {
     for (const typed of [PHRASE, "errada"]) seen.push(asRedirect(await remove(session, typed)).location);
     for (const location of seen) expect(location.startsWith(`${PORTAL}/`)).toBe(true);
     expect(seen).toEqual([`${PORTAL}/?aviso=conta_excluida`, `${DADOS}/excluir?aviso=exclusao_frase_errada`]);
+  });
+});
+
+describe("cliente: readSettings (GET /v1/account/settings)", () => {
+  it("200: a opção do contrato, com cabeçalhos em lista fechada, destino fixo e sem corpo", async () => {
+    const session = await login();
+    api.history.set(GOTRUE_CANARIES.userId, true);
+    expect(await client.readSettings(accessOf(session))).toEqual({ ok: true, settings: { analysisHistory: true } });
+    expect(api.requests).toHaveLength(1);
+    const [request] = api.requests;
+    expect([request?.method, request?.url, request?.body]).toEqual(["GET", "/v1/account/settings", ""]);
+    expect(request?.headers["authorization"]).toBe(`Bearer ${accessOf(session)}`);
+    for (const name of ["cookie", "origin", "referer", "x-forwarded-for", "apikey", "content-type"]) expect(request?.headers[name], name).toBeUndefined();
+  });
+
+  it.each<[string, FakeApiMode, string]>([
+    ["401 NAO_AUTENTICADO", { kind: "responde", status: 401, code: "NAO_AUTENTICADO" }, "recusado"],
+    ["401 sem o corpo da API", { kind: "responde", status: 401, body: "" }, "nao_recebido"],
+    ["503", { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" }, "nao_recebido"],
+    ["429", { kind: "responde", status: 429, code: "LIMITE_DE_TAXA" }, "nao_recebido"],
+    ["texto no lugar do booleano", { kind: "responde", status: 200, body: JSON.stringify({ analysisHistory: "true" }) }, "nao_recebido"],
+    ["chave a mais", { kind: "responde", status: 200, body: JSON.stringify({ analysisHistory: true, userId: "x" }) }, "nao_recebido"],
+    ["JSON quebrado", { kind: "responde", status: 200, body: "{" }, "nao_recebido"],
+    ["prazo", { kind: "trava" }, "nao_recebido"],
+    ["resposta cortada", { kind: "corta" }, "nao_recebido"],
+    ["redirecionamento", { kind: "redireciona", location: "http://127.0.0.1:1/" }, "nao_recebido"],
+  ])("%s: %s", async (_caso, mode, reason) => {
+    const session = await login();
+    api.mode = mode;
+    expect(await client.readSettings(accessOf(session))).toEqual({ ok: false, reason });
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("token fora da forma e sinal abortado: nao_recebido, sem rede", async () => {
+    expect(await client.readSettings("a.b.c\r\nx: y")).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(await client.readSettings("a.b.c", AbortSignal.abort())).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(api.requests).toHaveLength(0);
+  });
+});
+
+describe("cliente: setAnalysisHistory (PUT /v1/account/analysis-history)", () => {
+  it.each([true, false])("204 com enabled %s: ok, com o corpo exato do contrato e os cabeçalhos em lista fechada", async (enabled) => {
+    const session = await login();
+    api.analyses.push(analysis);
+    expect(await client.setAnalysisHistory(accessOf(session), enabled)).toEqual({ ok: true });
+    expect(api.requests).toHaveLength(1);
+    const [request] = api.requests;
+    expect([request?.method, request?.url, request?.body]).toEqual(["PUT", "/v1/account/analysis-history", JSON.stringify({ enabled })]);
+    expect(request?.headers["content-type"]).toBe("application/json");
+    expect(request?.headers["authorization"]).toBe(`Bearer ${accessOf(session)}`);
+    for (const name of ["cookie", "origin", "referer", "x-forwarded-for", "apikey"]) expect(request?.headers[name], name).toBeUndefined();
+    expect(api.history.get(GOTRUE_CANARIES.userId)).toBe(enabled);
+    expect(api.analyses).toHaveLength(enabled ? 1 : 0);
+  });
+
+  it.each<[string, FakeApiMode, string]>([
+    ["401 NAO_AUTENTICADO", { kind: "responde", status: 401, code: "NAO_AUTENTICADO" }, "recusado"],
+    ["401 sem o corpo da API", { kind: "responde", status: 401, body: "<html/>", contentType: "text/html" }, "nao_confirmado"],
+    ["400 PAYLOAD_INVALIDO", { kind: "responde", status: 400, code: "PAYLOAD_INVALIDO" }, "nao_recebido"],
+    ["415 PAYLOAD_INVALIDO", { kind: "responde", status: 415, code: "PAYLOAD_INVALIDO" }, "nao_recebido"],
+    ["413 PAYLOAD_GRANDE_DEMAIS", { kind: "responde", status: 413, code: "PAYLOAD_GRANDE_DEMAIS" }, "nao_recebido"],
+    ["429 LIMITE_DE_TAXA", { kind: "responde", status: 429, code: "LIMITE_DE_TAXA", retryAfter: 9 }, "nao_recebido"],
+    ["429 sem o corpo da API", { kind: "responde", status: 429, body: "" }, "nao_confirmado"],
+    ["500", { kind: "responde", status: 500, code: "ERRO_INTERNO" }, "nao_confirmado"],
+    ["503", { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" }, "nao_confirmado"],
+    ["200 no lugar do 204", { kind: "responde", status: 200, body: "{}" }, "nao_confirmado"],
+    ["404", { kind: "responde", status: 404, code: "PROIBIDO" }, "nao_confirmado"],
+    ["prazo", { kind: "trava" }, "nao_confirmado"],
+    ["resposta cortada", { kind: "corta" }, "nao_confirmado"],
+    ["redirecionamento", { kind: "redireciona", location: "http://127.0.0.1:1/" }, "nao_recebido"],
+  ])("%s: %s, uma chamada só", async (_caso, mode, reason) => {
+    const session = await login();
+    api.mode = mode;
+    expect(await client.setAnalysisHistory(accessOf(session), false)).toEqual({ ok: false, reason });
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("valor que não é booleano, token fora da forma, sinal abortado e conexão recusada: nao_recebido, sem rede", async () => {
+    for (const value of ["false", 0, null, undefined]) expect(await client.setAnalysisHistory("a.b.c", value as unknown as boolean)).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(await client.setAnalysisHistory("a.b.c\r\nx: y", false)).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(await client.setAnalysisHistory("a.b.c", false, AbortSignal.abort())).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(api.requests).toHaveLength(0);
+    expect(await createApiClient({ apiOrigin: await closedOrigin(), timeoutMs: 400 }).setAnalysisHistory("a.b.c", false)).toEqual({ ok: false, reason: "nao_recebido" });
+  });
+});
+
+describe("setHistory (POST /conta/dados/historico; ADR-031 §7.2 D6.5)", () => {
+  const toggle = (sessionCookie: string | undefined, pairs: ReadonlyArray<readonly [string, string]> = [["historico", "desligar"]], over: Partial<typeof allowed & { contentType: string | null }> = {}) =>
+    dal.setHistory({ ...allowed, contentType: URLENCODED, ...over, body: form(pairs), sessionCookie });
+
+  it.each(CSRF)("%s: 403, sem cookie e sem rede", async (_caso, input) => {
+    const session = await login();
+    expect(await dal.setHistory({ ...input, contentType: URLENCODED, body: form([["historico", "desligar"]]), sessionCookie: session })).toEqual({ kind: "forbidden" });
+    expect(api.requests).toHaveLength(0);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it.each<[string, ReadonlyArray<readonly [string, string]>]>([
+    ["vazio", []],
+    ["valor fora da lista", [["historico", "apagar"]]],
+    ["maiúsculas", [["historico", "DESLIGAR"]]],
+    ["campo repetido", [["historico", "ligar"], ["historico", "desligar"]]],
+    ["campo a mais", [["historico", "ligar"], ["x", "1"]]],
+    ["outro campo", [["confirmacao", "excluir minha conta"]]],
+  ])("formulário fora da forma (%s): o aviso do formulário, sem rede", async (_caso, pairs) => {
+    const session = await login();
+    expect(await toggle(session, pairs)).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_formulario_recusado`, cookies: [] });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("tipo de mídia errado e corpo acima do teto: o aviso do formulário, sem rede", async () => {
+    const session = await login();
+    expect(await toggle(session, [["historico", "desligar"]], { contentType: "text/plain" })).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_formulario_recusado`, cookies: [] });
+    expect(await toggle(session, [["historico", "ligar".padEnd(2_000, " ")]])).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_formulario_recusado`, cookies: [] });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("ligar: o 204 vira `historico_ligado`, um PUT só com enabled true", async () => {
+    const session = await login();
+    expect(await toggle(session, [["historico", "ligar"]])).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_ligado`, cookies: [] });
+    expect(api.requests.map((request) => `${request.method} ${request.url} ${request.body}`)).toEqual(['PUT /v1/account/analysis-history {"enabled":true}']);
+  });
+
+  it("desligar: só o 204 vira `historico_apagado`, e as listas somem na API (condições 17 e 21)", async () => {
+    const session = await login();
+    api.history.set(GOTRUE_CANARIES.userId, true);
+    api.analyses.push(analysis);
+    api.feedback.push(feedback);
+    expect(await toggle(session)).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_apagado`, cookies: [] });
+    expect([api.analyses.length, api.feedback.length]).toEqual([0, 0]);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("access perto do fim: renova antes, e o destino leva o cookie novo", async () => {
+    const session = await login();
+    clock.ms += 850_000;
+    const result = asRedirect(await toggle(session));
+    expect(result.location).toBe(`${DADOS}?aviso=historico_apagado`);
+    expect(result.cookies.map((cookie) => cookie.name)).toEqual([COOKIE_NAMES.sessao]);
+    expect(api.requests[0]?.headers["authorization"]).toBe(`Bearer ${accessOf(result.cookies[0]?.value as string)}`);
+  });
+
+  it("sem sessão: a página inicial, sem rede na API; GoTrue fora na renovação: indisponível, nada mudou", async () => {
+    expect(await toggle(undefined)).toEqual({ kind: "redirect", location: `${PORTAL}/`, cookies: [] });
+    const session = await login();
+    clock.ms += 850_000;
+    fake.mode = { kind: "responde", status: 503, body: "" };
+    expect(await toggle(session)).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_indisponivel`, cookies: [] });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it.each<[string, FakeApiMode, string]>([
+    ["429 (nada mudou)", { kind: "responde", status: 429, code: "LIMITE_DE_TAXA" }, "historico_indisponivel"],
+    ["redirecionamento (não chegou)", { kind: "redireciona", location: "http://127.0.0.1:1/" }, "historico_indisponivel"],
+    ["503 (pode ter apagado)", { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" }, "historico_nao_confirmado"],
+    ["prazo", { kind: "trava" }, "historico_nao_confirmado"],
+    ["resposta cortada (a API já apagou)", { kind: "corta" }, "historico_nao_confirmado"],
+  ])("a API não confirma (%s): %s, a sessão fica, e um pedido só", async (_caso, mode, notice) => {
+    const session = await login();
+    api.mode = mode;
+    expect(await toggle(session)).toEqual({ kind: "redirect", location: `${DADOS}?aviso=${notice}`, cookies: [] });
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("401 da API: renovação forçada; o GoTrue aceita: indisponível com o cookie novo, sem repetir o pedido", async () => {
+    const session = await login();
+    api.mode = { kind: "responde", status: 401, code: "NAO_AUTENTICADO" };
+    const result = asRedirect(await toggle(session));
+    expect(result.location).toBe(`${DADOS}?aviso=historico_indisponivel`);
+    expect(result.cookies.map((cookie) => cookie.name)).toEqual([COOKIE_NAMES.sessao]);
+    expect(api.requests).toHaveLength(1);
+    expect(tokenCalls()).toHaveLength(1);
+  });
+
+  it("401 da API e o GoTrue recusa a renovação: a página inicial, com a sessão apagada", async () => {
+    const session = await login();
+    api.mode = { kind: "responde", status: 401, code: "NAO_AUTENTICADO" };
+    fake.mode = { kind: "responde", status: 400, body: JSON.stringify({ code: 400, error_code: "refresh_token_not_found", msg: "x" }) };
+    const result = asRedirect(await toggle(session));
+    expect(result.location.startsWith(`${PORTAL}/`)).toBe(true);
+    expect(result.location).not.toContain("/conta/dados");
+    expect(result.cookies).toContainEqual({ name: COOKIE_NAMES.sessao, value: "", maxAge: 0 });
   });
 });

@@ -1,6 +1,8 @@
 // F1-API-06 fatia 3 (ADR-031 D1): o SupabaseAnalysisLog grava a linha mínima pelo `insert` do cliente de usuário,
 // contra o PostgREST simulado em socket real. O dono vem só do sujeito, o id é o da análise, e as colunas são as 5
 // da lista fechada; o resultado do cliente volta sem mudança.
+// Fatia 6b (ADR-031 §7.2 D6.4): a leitura da opção do dono (`user_settings`, só a coluna `analysis_history`, o filtro
+// pelo dono do sujeito e o Bearer dele): sem linha ou `false` é `desligado`; qualquer desvio é `indisponivel`.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import type { AnalysisLogEntry } from "../../src/application/index.js";
@@ -24,6 +26,7 @@ let postgrest: FakePostgrest;
 beforeEach(async () => {
   postgrest = await startFakePostgrest(PUBLISHABLE);
   postgrest.sessions.set(TOKEN, USER);
+  postgrest.settings.set(USER, true);
 });
 afterEach(async () => {
   await postgrest.close();
@@ -80,6 +83,58 @@ describe("SupabaseAnalysisLog (ADR-031 D1)", () => {
     postgrest.mode = { kind: "trava" };
     const controller = new AbortController();
     const pending = log().append(SUBJECT, ENTRY, controller.signal);
+    setTimeout(() => controller.abort(), 20);
+    await expect(pending).resolves.toBe("indisponivel");
+  });
+});
+
+describe("a leitura da opção do histórico (ADR-031 §7.2 D6.4)", () => {
+  test("ligada: `ligado`, por um GET só da coluna, filtrado pelo dono do sujeito, com o Bearer dele", async () => {
+    await expect(log().consent(SUBJECT)).resolves.toBe("ligado");
+    expect(postgrest.requests).toHaveLength(1);
+    const [sent] = postgrest.requests;
+    const url = new URL(sent?.url ?? "", "http://x");
+    expect(sent?.method).toBe("GET");
+    expect(url.pathname).toBe("/rest/v1/user_settings");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ select: "analysis_history", user_id: `eq.${USER}` });
+    expect(sent?.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  test("sem linha (quem nunca ligou) e com `false`: `desligado`", async () => {
+    postgrest.settings.delete(USER);
+    await expect(log().consent(SUBJECT)).resolves.toBe("desligado");
+    postgrest.settings.set(USER, false);
+    await expect(log().consent(SUBJECT)).resolves.toBe("desligado");
+  });
+
+  test.each([
+    ["texto no lugar do booleano", '[{"analysis_history":"true"}]'],
+    ["número no lugar do booleano", '[{"analysis_history":1}]'],
+    ["nulo", '[{"analysis_history":null}]'],
+    ["linha sem a coluna", "[{}]"],
+    ["coluna a mais", '[{"analysis_history":true,"user_id":"x"}]'],
+    ["duas linhas", '[{"analysis_history":true},{"analysis_history":true}]'],
+    ["objeto no lugar da lista", '{"analysis_history":true}'],
+    ["JSON inválido", "[{"],
+  ])("resposta fora da forma (%s): `indisponivel`", async (_name, body) => {
+    postgrest.mode = { kind: "corpo", body };
+    await expect(log().consent(SUBJECT)).resolves.toBe("indisponivel");
+  });
+
+  test.each([[401], [404], [500], [503]])("status %i: `indisponivel` (a tabela inexistente num projeto sem a migration é o 404)", async (status) => {
+    postgrest.mode = { kind: "status", status };
+    await expect(log().consent(SUBJECT)).resolves.toBe("indisponivel");
+  });
+
+  test("token fora da forma: `indisponivel`, sem requisição", async () => {
+    await expect(log().consent({ ...SUBJECT, accessToken: "nao-e-jwt" })).resolves.toBe("indisponivel");
+    expect(postgrest.requests).toHaveLength(0);
+  });
+
+  test("o signal do chamador chega ao cliente", async () => {
+    postgrest.mode = { kind: "trava" };
+    const controller = new AbortController();
+    const pending = log().consent(SUBJECT, controller.signal);
     setTimeout(() => controller.abort(), 20);
     await expect(pending).resolves.toBe("indisponivel");
   });

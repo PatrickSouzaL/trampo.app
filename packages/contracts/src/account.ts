@@ -14,7 +14,29 @@ export const ACCOUNT_SCHEMA_VERSION = 1 as const;
 export const ACCOUNT_ROUTES = Object.freeze({
   export: '/v1/account/export',
   delete: '/v1/account/delete',
+  /** GET: o estado das opções da conta (ADR-031 §7.2 D6.5). */
+  settings: '/v1/account/settings',
+  /** PUT: liga ou desliga o histórico das análises; desligar apaga o histórico (D6.2). */
+  analysisHistory: '/v1/account/analysis-history',
 } as const);
+
+/**
+ * GET /v1/account/settings (ADR-031 §7.2 D6.5), validado na saída. `analysisHistory` é o consentimento do histórico
+ * das análises: falso até o usuário ligar (sem linha no banco = desligado).
+ */
+export const AccountSettingsSchema = z.strictObject({ analysisHistory: z.boolean() });
+export type AccountSettings = z.infer<typeof AccountSettingsSchema>;
+
+/** PUT /v1/account/analysis-history. Sem alvo no corpo: a opção é sempre a do JWT. */
+export const AnalysisHistoryRequestSchema = z.strictObject({ enabled: z.boolean() });
+export type AnalysisHistoryRequest = z.infer<typeof AnalysisHistoryRequestSchema>;
+
+/**
+ * O que as funções `public.enable_analysis_history()` e `public.disable_analysis_history()` do banco devolvem, e só
+ * isto (ADR-031 §7.2 D6.2). `desligado` só sai depois de o histórico ter sido apagado, na mesma transação.
+ */
+export const AnalysisHistoryResultSchema = z.enum(['ligado', 'desligado']);
+export type AnalysisHistoryResult = z.infer<typeof AnalysisHistoryResultSchema>;
 
 /** A frase que o usuário digita no portal e que a API exige no corpo: um POST vazio ou de outra rota não apaga nada. */
 export const ACCOUNT_DELETE_CONFIRMATION = 'excluir minha conta' as const;

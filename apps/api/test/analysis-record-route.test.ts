@@ -228,10 +228,11 @@ describe("a falha da gravação não muda o stream e vai ao log sem campo (condi
     for (const leak of [TEST_PRINCIPAL.userId, TEST_TOKEN, report.analysisId, report.verdict, "CANARIO"]) expect(logged).not.toContain(leak);
   });
 
-  test("gravada: nenhuma linha de log a mais", async () => {
+  test.each(["gravada", "sem_consentimento"] as const)("%s: nenhuma linha de log a mais (a opção desligada é o caso normal)", async (outcome) => {
     const lines: string[] = [];
-    const { recorder } = fakeRecorder();
+    const { recorder, calls } = fakeRecorder(async () => outcome);
     await post(recordApp({ recorder, lines }));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     await settle();
     expect(messages(lines)).toEqual(["requisicao_recebida", "requisicao_concluida"]);
   });
@@ -243,6 +244,8 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
   async function realApp(lines?: string[]) {
     postgrest = await startFakePostgrest(PUBLISHABLE);
     postgrest.sessions.set(TEST_TOKEN, TEST_PRINCIPAL.userId);
+    // A opção do histórico ligada (ADR-031 §7.2); o caso desligado tem teste próprio.
+    postgrest.settings.set(TEST_PRINCIPAL.userId, true);
     const telemetry = new InMemoryTelemetry();
     const recorder = new AnalysisRecorder({
       log: createSupabaseAnalysisLog({ client: createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS }) }),
@@ -269,6 +272,19 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
     expect(report.analysisId).not.toBe(CANARY.requestId);
     for (const canary of Object.values(CANARY)) expect(insert?.body).not.toContain(canary);
     await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","gravada"]]'));
+  });
+
+  test("sem a opção ligada (ADR-031 §7.2 D6.4; condição 16): nada vai a analyses, a telemetria conta `sem_consentimento` e nada vai ao log", async () => {
+    const lines: string[] = [];
+    const { instance, telemetry } = await realApp(lines);
+    postgrest?.settings.delete(TEST_PRINCIPAL.userId);
+    const res = await post(instance);
+    expect(eventsOf(res.body).at(-1)?.type).toBe("result");
+    await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","sem_consentimento"]]'));
+    expect(postgrest?.requests.filter((sent) => sent.method === "POST")).toHaveLength(0);
+    expect(postgrest?.analyses).toHaveLength(0);
+    await settle();
+    expect(messages(lines)).toEqual(["requisicao_recebida", "requisicao_concluida"]);
   });
 
   test("PostgREST fora do ar: o stream sai igual, a telemetria conta `indisponivel` e o log só tem o aviso", async () => {

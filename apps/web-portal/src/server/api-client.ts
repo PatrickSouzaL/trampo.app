@@ -12,7 +12,18 @@
 //   tentativa. Nunca rejeita, e nada do token, do corpo ou da resposta sai daqui.
 // - Conta: a exportação só sai revalidada pelo `AccountExportSchema`. Na exclusão, só o 204 é sucesso; o 403 `PROIBIDO`
 //   é o login antigo (nada foi apagado), e o que não prova que nada foi apagado é `pode_ter_excluido`.
-import { ACCOUNT_DELETE_CONFIRMATION, ACCOUNT_ROUTES, ACCOUNT_SCHEMA_VERSION, AccountExportSchema, type AccountExport } from "@trampo/contracts/account";
+// - A opção do histórico (ADR-031 §7.2 D6.5): a leitura só sai revalidada pelo `AccountSettingsSchema` (a falha nunca
+//   vira "desligada"); no `PUT`, só o 204 é sucesso, só o booleano exato sai, e o que não prova que nada mudou (prazo,
+//   5xx, resposta cortada ou fora da tabela) é `nao_confirmado`: desligar pode ter apagado.
+import {
+  ACCOUNT_DELETE_CONFIRMATION,
+  ACCOUNT_ROUTES,
+  ACCOUNT_SCHEMA_VERSION,
+  AccountExportSchema,
+  AccountSettingsSchema,
+  type AccountExport,
+  type AccountSettings,
+} from "@trampo/contracts/account";
 import { ApiErrorSchema } from "@trampo/contracts/api";
 import { ACCESS_TOKEN_MAX_CHARS, CRITERIA_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import { UserCriteriaSchema, type UserCriteria } from "@trampo/contracts/user-criteria";
@@ -40,6 +51,18 @@ export type AccountExportResult =
 export type AccountDeleteFailure = "recusado" | "login_antigo" | "nao_recebido" | "pode_ter_excluido";
 export type AccountDeleteResult = { readonly ok: true } | { readonly ok: false; readonly reason: AccountDeleteFailure };
 
+export type AccountSettingsResult =
+  | { readonly ok: true; readonly settings: AccountSettings }
+  | { readonly ok: false; readonly reason: "recusado" | "nao_recebido" };
+
+/**
+ * - `recusado`: 401 da API (a sessão decide pela renovação forçada; nada mudou);
+ * - `nao_recebido`: a API não chegou a tentar (conexão recusada, redirecionamento, 429, corpo recusado);
+ * - `nao_confirmado`: prazo, 5xx, resposta cortada ou fora da tabela. Não prova nada.
+ */
+export type AnalysisHistoryFailure = "recusado" | "nao_recebido" | "nao_confirmado";
+export type AnalysisHistoryResult = { readonly ok: true } | { readonly ok: false; readonly reason: AnalysisHistoryFailure };
+
 export interface ApiClient {
   /** `criteria: null` quando o usuário nunca salvou (409 `CRITERIOS_NAO_CONFIGURADOS`). */
   readCriteria(accessToken: string, signal?: AbortSignal): Promise<CriteriaReadResult>;
@@ -49,6 +72,10 @@ export interface ApiClient {
   exportAccount(accessToken: string, signal?: AbortSignal): Promise<AccountExportResult>;
   /** Apaga a conta do dono do token. Uma chamada só, com o corpo fixo do contrato. */
   deleteAccount(accessToken: string, signal?: AbortSignal): Promise<AccountDeleteResult>;
+  /** A opção do histórico do dono do token, revalidada pelo contrato. Uma chamada só. */
+  readSettings(accessToken: string, signal?: AbortSignal): Promise<AccountSettingsResult>;
+  /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Uma chamada só, só com o booleano exato. */
+  setAnalysisHistory(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
 }
 
 export const API_CLIENT_POLICY = Object.freeze({
@@ -77,6 +104,8 @@ const NOT_CONFIGURED = Object.freeze({ ok: true, criteria: null } as const);
 const WRITTEN = Object.freeze({ ok: true } as const);
 const writeFailure = (reason: CriteriaWriteFailure): CriteriaWriteResult => ({ ok: false, reason });
 const DELETED = Object.freeze({ ok: true } as const);
+const SWITCHED = Object.freeze({ ok: true } as const);
+const historyFailure = (reason: AnalysisHistoryFailure): AnalysisHistoryResult => ({ ok: false, reason });
 const deleteFailure = (reason: AccountDeleteFailure): AccountDeleteResult => ({ ok: false, reason });
 /** O corpo fixo da exclusão: quem conferiu a frase digitada foi a DAL; nada do pedido do navegador entra aqui. */
 const DELETE_BODY = JSON.stringify({ schemaVersion: ACCOUNT_SCHEMA_VERSION, confirmation: ACCOUNT_DELETE_CONFIRMATION });
@@ -88,6 +117,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const endpoint = new URL(CRITERIA_PATH, config.apiOrigin);
   const exportEndpoint = new URL(ACCOUNT_ROUTES.export, config.apiOrigin);
   const deleteEndpoint = new URL(ACCOUNT_ROUTES.delete, config.apiOrigin);
+  const settingsEndpoint = new URL(ACCOUNT_ROUTES.settings, config.apiOrigin);
+  const historyEndpoint = new URL(ACCOUNT_ROUTES.analysisHistory, config.apiOrigin);
   const timeoutMs = config.timeoutMs ?? API_CLIENT_POLICY.timeoutMs;
   const exportTimeoutMs = config.exportTimeoutMs ?? API_CLIENT_POLICY.exportTimeoutMs;
 
@@ -199,6 +230,40 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return deleteFailure("nao_recebido");
       if (response.status === 429 && code === "LIMITE_DE_TAXA") return deleteFailure("nao_recebido");
       return deleteFailure("pode_ter_excluido");
+    },
+
+    async readSettings(accessToken, signal) {
+      if (!validToken(accessToken)) return READ_NOT_RECEIVED;
+      const response = await call("GET", { authorization: `Bearer ${accessToken}`, accept: "application/json" }, null, signal, settingsEndpoint);
+      // A leitura não tem efeito: prazo, aborto e socket cortado são só "não recebido".
+      if (!(response instanceof Response)) return READ_NOT_RECEIVED;
+      if (response.status === 200) {
+        try {
+          const parsed = AccountSettingsSchema.safeParse(await readJson(response, API_CLIENT_POLICY.maxResponseBytes));
+          return parsed.success ? { ok: true, settings: parsed.data } : READ_NOT_RECEIVED;
+        } catch {
+          return READ_NOT_RECEIVED;
+        }
+      }
+      return response.status === 401 && (await apiErrorCode(response)) === "NAO_AUTENTICADO" ? READ_REFUSED : READ_NOT_RECEIVED;
+    },
+
+    async setAnalysisHistory(accessToken, enabled, signal) {
+      if (typeof enabled !== "boolean" || !validToken(accessToken)) return historyFailure("nao_recebido");
+      const headers = { authorization: `Bearer ${accessToken}`, accept: "application/json", "content-type": "application/json" } as const;
+      const response = await call("PUT", headers, JSON.stringify({ enabled }), signal, historyEndpoint);
+      if (!(response instanceof Response)) return historyFailure(response === "nao_conectou" ? "nao_recebido" : "nao_confirmado");
+      if (response.status === 204) {
+        await discard(response);
+        return SWITCHED;
+      }
+      const code = await apiErrorCode(response);
+      // A borda da API responde estes antes de chegar ao banco: nada mudou.
+      if (response.status === 401 && code === "NAO_AUTENTICADO") return historyFailure("recusado");
+      if ((response.status === 400 || response.status === 415) && code === "PAYLOAD_INVALIDO") return historyFailure("nao_recebido");
+      if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return historyFailure("nao_recebido");
+      if (response.status === 429 && code === "LIMITE_DE_TAXA") return historyFailure("nao_recebido");
+      return historyFailure("nao_confirmado");
     },
   };
 }

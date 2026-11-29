@@ -4,13 +4,16 @@
 // fechada, as duas listas com colunas explícitas, o filtro pelo dono e a ordem, as datas convertidas para UTC, e
 // nenhuma linha fora da forma. Paginação (ADR-031 D5): páginas de 1.000 por cursor de chave composta, com o valor CRU
 // do Postgres (microssegundos), até 10 páginas por lista e uma sonda de 1 linha para a marca de corte; qualquer página
-// que falha derruba a lista inteira.
+// que falha derruba a lista inteira. A opção do histórico (ADR-031 §7.2 D6.2 e D6.5): a leitura da `user_settings`
+// (sem linha = desligada) e o ligar/desligar pelas duas funções do banco, com a palavra conferida contra o pedido.
 import { ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import type { AccountStore } from "../../src/application/index.js";
 import {
   ACCOUNT_DELETE_FUNCTION,
+  ANALYSIS_HISTORY_FUNCTIONS,
+  SETTINGS_SELECT,
   ACCOUNT_EXPORT_PAGE_ROWS,
   ANALYSES_SELECT,
   FEEDBACK_SELECT,
@@ -95,7 +98,7 @@ describe("rpc: protocolo (ADR-029 D3)", () => {
   });
 
   test("a lista de funções é fechada e congelada; a política fixa o teto de 64 bytes", () => {
-    expect(POSTGREST_FUNCTIONS).toEqual(["delete_own_account"]);
+    expect(POSTGREST_FUNCTIONS).toEqual(["delete_own_account", "enable_analysis_history", "disable_analysis_history"]);
     expect(Object.isFrozen(POSTGREST_FUNCTIONS)).toBe(true);
     expect(ACCOUNT_DELETE_FUNCTION).toBe("delete_own_account");
     expect(POSTGREST_CLIENT_POLICY.rpcMaxResponseBytes).toBe(64);
@@ -468,6 +471,104 @@ describe("records (ADR-029 D4)", () => {
     postgrest.mode = { kind: "normal" };
     postgrest.requests.length = 0;
     await expect(store.records(SUBJECT, AbortSignal.abort())).resolves.toEqual(RECORDS_UNAVAILABLE);
+    expect(postgrest.requests).toHaveLength(0);
+  });
+});
+
+describe("settings: a opção do histórico (ADR-031 §7.2 D6.5)", () => {
+  const SETTINGS_UNAVAILABLE = { found: false, unavailable: true };
+
+  test("um GET só da coluna, filtrado pelo dono, com o Bearer dele", async () => {
+    postgrest.settings.set(USER, true);
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: true } });
+    expect(SETTINGS_SELECT).toBe("analysis_history");
+    const [sent] = postgrest.requests;
+    const url = new URL(sent?.url ?? "", "http://x");
+    expect(url.pathname).toBe("/rest/v1/user_settings");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ select: "analysis_history", user_id: `eq.${USER}` });
+    expect(sent?.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  test("sem linha (nunca ligou) e com false: desligada", async () => {
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    postgrest.settings.set(USER, false);
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+  });
+
+  test("a opção de outro dono não aparece (a RLS): desligada para este", async () => {
+    postgrest.settings.set(OTHER, true);
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+  });
+
+  test.each([
+    ["texto", '[{"analysis_history":"true"}]'],
+    ["coluna a mais", '[{"analysis_history":true,"user_id":"x"}]'],
+    ["duas linhas", '[{"analysis_history":true},{"analysis_history":false}]'],
+    ["objeto", '{"analysis_history":true}'],
+  ])("resposta fora da forma (%s): indisponível", async (_caso, body) => {
+    postgrest.mode = { kind: "corpo", body };
+    await expect(store.settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
+  });
+
+  test("banco fora do ar e prazo: indisponível, nunca desligada", async () => {
+    postgrest.mode = { kind: "status", status: 503 };
+    await expect(store.settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
+    postgrest.mode = { kind: "trava" };
+    await expect(createSupabaseAccountStore({ client: short }).settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
+  });
+});
+
+describe("setAnalysisHistory: as duas funções do banco (ADR-031 §7.2 D6.2)", () => {
+  const CHANGE_UNAVAILABLE = { done: false, unavailable: true };
+
+  test("as funções, congeladas, na lista fechada do cliente", () => {
+    expect(ANALYSIS_HISTORY_FUNCTIONS).toEqual({ ligar: "enable_analysis_history", desligar: "disable_analysis_history" });
+    expect(Object.isFrozen(ANALYSIS_HISTORY_FUNCTIONS)).toBe(true);
+    for (const name of Object.values(ANALYSIS_HISTORY_FUNCTIONS)) expect(POSTGREST_FUNCTIONS).toContain(name);
+  });
+
+  test("ligar: o RPC da enable com o corpo {}, e a palavra `ligado`", async () => {
+    await expect(store.setAnalysisHistory(SUBJECT, true)).resolves.toEqual({ done: true, result: "ligado" });
+    expect(postgrest.requests.map((request) => [request.method, request.url, request.body])).toEqual([["POST", "/rest/v1/rpc/enable_analysis_history", "{}"]]);
+    expect(postgrest.settings.get(USER)).toBe(true);
+  });
+
+  test("desligar: o RPC da disable, a palavra `desligado`, e o histórico do dono some (o do outro fica)", async () => {
+    postgrest.settings.set(USER, true);
+    postgrest.analyses.push(analysisRow(1), analysisRow(2, OTHER));
+    postgrest.feedback.push(feedbackRow(1));
+    await expect(store.setAnalysisHistory(SUBJECT, false)).resolves.toEqual({ done: true, result: "desligado" });
+    expect(postgrest.requests.map((request) => request.url)).toEqual(["/rest/v1/rpc/disable_analysis_history"]);
+    expect(postgrest.analyses).toEqual([analysisRow(2, OTHER)]);
+    expect(postgrest.feedback).toEqual([]);
+    expect(postgrest.consentCalls).toEqual([{ owner: USER, name: "disable_analysis_history" }]);
+  });
+
+  test.each([
+    ["ligar com a palavra trocada", true, '"desligado"'],
+    ["desligar com a palavra trocada", false, '"ligado"'],
+    ["palavra fora da lista", false, '"apagado"'],
+    ["objeto", true, '{"ligado":true}'],
+    ["booleano", true, "true"],
+  ])("resposta fora do pedido (%s): indisponível, nunca a confirmação", async (_caso, enabled, body) => {
+    postgrest.mode = { kind: "corpo", body };
+    await expect(store.setAnalysisHistory(SUBJECT, enabled)).resolves.toEqual(CHANGE_UNAVAILABLE);
+  });
+
+  test("banco fora do ar, prazo e token fora da forma: indisponível", async () => {
+    postgrest.mode = { kind: "status", status: 503 };
+    await expect(store.setAnalysisHistory(SUBJECT, false)).resolves.toEqual(CHANGE_UNAVAILABLE);
+    postgrest.mode = { kind: "trava" };
+    await expect(createSupabaseAccountStore({ client: short }).setAnalysisHistory(SUBJECT, false)).resolves.toEqual(CHANGE_UNAVAILABLE);
+    postgrest.mode = { kind: "normal" };
+    const before = postgrest.requests.length;
+    await expect(store.setAnalysisHistory({ ...SUBJECT, accessToken: "nao-e-jwt" }, true)).resolves.toEqual(CHANGE_UNAVAILABLE);
+    expect(postgrest.requests).toHaveLength(before);
+  });
+
+  // Desligar apaga o histórico: só o booleano exato escolhe a função, e o resto não manda nada (nem liga, nem apaga).
+  test.each([["texto"], [1], [null], [undefined]])("valor que não é booleano (%j): indisponível, sem requisição", async (value) => {
+    await expect(store.setAnalysisHistory(SUBJECT, value as unknown as boolean)).resolves.toEqual(CHANGE_UNAVAILABLE);
     expect(postgrest.requests).toHaveLength(0);
   });
 });

@@ -14,8 +14,9 @@
 //
 // Insert (ADR-031 D1): `POST /rest/v1/<tabela>?columns=<lista>` com `Prefer: return=minimal`, sem `on_conflict`
 // (um id repetido é recusado, nunca sobrescrito), as colunas de uma lista fechada e o mesmo teto de 32 KiB. O
-// resultado se classifica só pelo status, sem ler o corpo: 201 gravada; 429 o teto do banco; 400, 403 e 409 recusa;
-// o resto (5xx, prazo, rede, redirecionamento) indisponível. Nada enviado (token ou corpo fora da forma) é recusa.
+// resultado se classifica só pelo status, sem ler o corpo: 201 gravada; 412 sem o consentimento do dono (o gatilho,
+// ADR-031 §7.4); 429 o teto do banco; 400, 403 e 409 recusa; o resto (5xx, prazo, rede, redirecionamento)
+// indisponível. Nada enviado (token ou corpo fora da forma) é recusa.
 //
 // Upsert classificado (ADR-031 D4): o mesmo protocolo do `upsert`, com o resultado só pelo status, sem ler o corpo:
 // 201 e 200 gravada; 403 (a RLS no ramo do update) e 409 (a FK composta) negada, as duas iguais; o resto
@@ -45,17 +46,27 @@ export const POSTGREST_CLIENT_POLICY = {
    */
   insertRefusedStatuses: Object.freeze([400, 403, 409] as const),
   /**
+   * O status do insert sem o consentimento do dono (ADR-031 §7.2 D6.3 e §7.4, M7, medido na pilha local): o gatilho
+   * levanta `PT412`, que o PostgREST traduz em 412. Também é o que a linha de outro dono recebe (M8).
+   */
+  insertNoConsentStatus: 412,
+  /**
    * Os status do upsert classificado que são "não é sua" (ADR-031 §1.1, M4, medidos na pilha local): 403 `42501` na
    * análise de outro dono que já tem avaliação, 409 `23503` na de outro dono sem avaliação ou no id que não existe.
    */
   upsertDeniedStatuses: Object.freeze([403, 409] as const),
 } as const;
 
-/** Tabelas que o cliente de usuário pode ler. Só `user_criteria` é gravável (PostgrestWritableColumns). */
-export type PostgrestTable = "user_criteria" | "analyses" | "analysis_feedback";
+/**
+ * Tabelas que o cliente de usuário pode ler. Só `user_criteria` é gravável (PostgrestWritableColumns); a
+ * `user_settings` só muda pelas funções do banco (ADR-031 §7.2 D6.1).
+ */
+export type PostgrestTable = "user_criteria" | "analyses" | "analysis_feedback" | "user_settings";
 
-/** Funções que o cliente de usuário pode chamar por RPC (ADR-029 D3): lista fechada, sem argumento. */
-export const POSTGREST_FUNCTIONS = Object.freeze(["delete_own_account"] as const);
+/**
+ * Funções que o cliente de usuário pode chamar por RPC (ADR-029 D3; ADR-031 §7.2 D6.2): lista fechada, sem argumento.
+ */
+export const POSTGREST_FUNCTIONS = Object.freeze(["delete_own_account", "enable_analysis_history", "disable_analysis_history"] as const);
 export type PostgrestFunction = (typeof POSTGREST_FUNCTIONS)[number];
 
 /** Colunas que o cliente pode gravar em cada tabela (ADR-021 D4): a lista vai na URL (`columns=`) e no corpo. */
@@ -83,8 +94,8 @@ export interface PostgrestInsert<T extends PostgrestInsertTable> {
   readonly row: Readonly<Record<PostgrestInsertColumns[T], unknown>>;
 }
 
-/** O resultado do insert, só pelo status (ADR-031 D1). */
-export type PostgrestInsertOutcome = "gravada" | "recusada" | "limite" | "indisponivel";
+/** O resultado do insert, só pelo status (ADR-031 D1 e §7.4). */
+export type PostgrestInsertOutcome = "gravada" | "recusada" | "limite" | "sem_consentimento" | "indisponivel";
 
 /** O resultado do upsert classificado, só pelo status (ADR-031 D4). */
 export type PostgrestUpsertOutcome = "gravada" | "negada" | "indisponivel";
@@ -180,6 +191,7 @@ function isAccessToken(accessToken: string): boolean {
 /** Só o status decide (ADR-031 D1): o corpo da resposta nunca é lido. */
 function insertOutcome(status: number): PostgrestInsertOutcome {
   if (status === 201) return "gravada";
+  if (status === POSTGREST_CLIENT_POLICY.insertNoConsentStatus) return "sem_consentimento";
   if (status === 429) return "limite";
   return INSERT_REFUSED.has(status) ? "recusada" : "indisponivel";
 }

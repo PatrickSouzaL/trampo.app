@@ -1,15 +1,19 @@
 // F1-API-06 fatia 3 (ADR-031 D1 e D7; condições 1 a 3 e 14 do [APPSEC]): o AnalysisRecorder grava a linha mínima da
 // análise que já saiu, com o id do servidor, num prazo próprio de 2.000 ms, nunca rejeita e conta o resultado na
 // telemetria só pelo `outcome`. A porta que lança, rejeita, trava ou devolve lixo vira `indisponivel`.
+// Fatia 6b (ADR-031 §7.2 D6.4; condições 16 e 20): antes do insert, a leitura da opção do dono no mesmo prazo; só com
+// `ligado` grava. Desligada é `sem_consentimento`; a leitura que falha, trava ou devolve lixo não grava (falha fechada).
 import type { AnalysisReport } from "@trampo/contracts";
 import { ANALYSES_DAILY_ROW_CAP } from "@trampo/contracts/limits";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import {
+  ANALYSIS_CONSENT_STATES,
   ANALYSIS_LOG_OUTCOMES,
   ANALYSIS_RECORDER_POLICY,
   AnalysisRecorder,
   DAILY_QUOTA_POLICY,
+  type AnalysisConsent,
   type AnalysisLog,
   type AnalysisLogEntry,
   type AnalysisLogOutcome,
@@ -37,18 +41,31 @@ interface Appended {
   readonly signal: AbortSignal | undefined;
 }
 
-function harness(append: AnalysisLog["append"] = async () => "gravada", telemetry?: Telemetry) {
+interface ConsentRead {
+  readonly subject: AnalysisLogSubject;
+  readonly signal: AbortSignal | undefined;
+}
+
+function harness(append: AnalysisLog["append"] = async () => "gravada", telemetry?: Telemetry, consent: AnalysisLog["consent"] = async () => "ligado") {
   const calls: Appended[] = [];
+  const reads: ConsentRead[] = [];
+  const order: string[] = [];
   const events: TelemetryEvent[] = [];
   const clock = new FakeClock();
   const log: AnalysisLog = {
+    consent(subject, signal) {
+      reads.push({ subject, signal });
+      order.push("consent");
+      return consent(subject, signal);
+    },
     append(subject, entry, signal) {
       calls.push({ subject, entry, signal });
+      order.push("append");
       return append(subject, entry, signal);
     },
   };
   const recorder = new AnalysisRecorder({ log, clock, telemetry: telemetry ?? { record: (event) => events.push(event) } });
-  return { recorder, calls, events, clock };
+  return { recorder, calls, reads, order, events, clock };
 }
 
 describe("política (ADR-031 D1 e D2)", () => {
@@ -57,9 +74,11 @@ describe("política (ADR-031 D1 e D2)", () => {
     expect(Object.isFrozen(ANALYSIS_RECORDER_POLICY)).toBe(true);
   });
 
-  test("os quatro resultados da gravação, congelados", () => {
-    expect(ANALYSIS_LOG_OUTCOMES).toEqual(["gravada", "recusada", "limite", "indisponivel"]);
+  test("os cinco resultados da gravação e os três estados da opção, congelados", () => {
+    expect(ANALYSIS_LOG_OUTCOMES).toEqual(["gravada", "recusada", "limite", "sem_consentimento", "indisponivel"]);
     expect(Object.isFrozen(ANALYSIS_LOG_OUTCOMES)).toBe(true);
+    expect(ANALYSIS_CONSENT_STATES).toEqual(["ligado", "desligado", "indisponivel"]);
+    expect(Object.isFrozen(ANALYSIS_CONSENT_STATES)).toBe(true);
   });
 
   test("o teto do banco fica em pelo menos o dobro da cota diária (o dia de Brasília permite 2 × 50 em 24 h)", () => {
@@ -94,7 +113,7 @@ describe("a linha mínima (condições 1 e 2)", () => {
 });
 
 describe("o resultado vai à telemetria só pelo `outcome` (D7; condição 14)", () => {
-  test.each(["gravada", "recusada", "limite", "indisponivel"] as const)("%s", async (outcome) => {
+  test.each(["gravada", "recusada", "limite", "sem_consentimento", "indisponivel"] as const)("%s", async (outcome) => {
     const { recorder, events, clock } = harness(async () => outcome);
     await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe(outcome);
     expect(events).toStrictEqual([{ kind: "analysis_record", outcome }]);
@@ -154,5 +173,68 @@ describe("nunca rejeita, e a falha vira `indisponivel` (condição 3)", () => {
     await expect(clock.run(recorder.record(SUBJECT, hostile))).resolves.toBe("indisponivel");
     expect(calls).toHaveLength(0);
     expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "indisponivel" }]);
+  });
+});
+
+describe("a opção do dono antes do insert (ADR-031 §7.2 D6.4; condições 16 e 20)", () => {
+  test("ligada: lê primeiro, com o mesmo sujeito e o mesmo signal, e depois grava", async () => {
+    const { recorder, reads, calls, order, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("gravada");
+    expect(order).toEqual(["consent", "append"]);
+    expect(reads[0]?.subject).toEqual(SUBJECT);
+    expect(reads[0]?.signal).toBe(calls[0]?.signal);
+  });
+
+  test("desligada (o padrão de quem nunca ligou): `sem_consentimento`, sem tentar o insert", async () => {
+    const { recorder, calls, events, clock } = harness(undefined, undefined, async () => "desligado");
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("sem_consentimento");
+    expect(calls).toHaveLength(0);
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "sem_consentimento" }]);
+  });
+
+  test("o insert que volta com o 412 do gatilho (a opção desligada no meio): `sem_consentimento`", async () => {
+    const { recorder, events, clock } = harness(async () => "sem_consentimento");
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("sem_consentimento");
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "sem_consentimento" }]);
+  });
+
+  test.each<[string, AnalysisLog["consent"]]>([
+    ["leitura indisponível", async () => "indisponivel"],
+    ["leitura que lança de forma síncrona", () => {
+      throw new Error("x");
+    }],
+    ["leitura que rejeita", () => Promise.reject(new Error("x"))],
+    ["leitura que devolve lixo", async () => "sim" as unknown as AnalysisConsent],
+    ["leitura que devolve true", async () => true as unknown as AnalysisConsent],
+    ["leitura que devolve undefined", async () => undefined as unknown as AnalysisConsent],
+  ])("falha fechada (%s): `indisponivel`, sem tentar o insert", async (_name, consent) => {
+    const { recorder, calls, events, clock } = harness(undefined, undefined, consent);
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("indisponivel");
+    expect(calls).toHaveLength(0);
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "indisponivel" }]);
+  });
+
+  test("leitura que trava: `indisponivel` aos 2.000 ms, sem tentar o insert, com o signal abortado", async () => {
+    const { recorder, calls, reads, clock } = harness(undefined, undefined, () => new Promise<AnalysisConsent>(() => undefined));
+    const start = clock.nowMs();
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("indisponivel");
+    expect(clock.nowMs() - start).toBe(ANALYSIS_RECORDER_POLICY.timeoutMs);
+    expect(calls).toHaveLength(0);
+    expect(reads[0]?.signal?.aborted).toBe(true);
+    expect(clock.pendingTimers).toBe(0);
+  });
+
+  test("a leitura e o insert dividem o mesmo prazo de 2.000 ms", async () => {
+    const consent: AnalysisLog["consent"] = (_subject, signal) =>
+      new Promise((resolve) => {
+        void clockRef.clock?.sleep(1_500, signal).then(() => resolve("ligado"));
+      });
+    const clockRef: { clock?: FakeClock } = {};
+    const { recorder, calls, clock } = harness(() => new Promise<AnalysisLogOutcome>(() => undefined), undefined, consent);
+    clockRef.clock = clock;
+    const start = clock.nowMs();
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("indisponivel");
+    expect(clock.nowMs() - start).toBe(ANALYSIS_RECORDER_POLICY.timeoutMs);
+    expect(calls).toHaveLength(1);
   });
 });

@@ -177,3 +177,8 @@ Em `apps/api/test/log-policy.test.ts`, `apps/api/test/log-sr12.test.ts`, `apps/a
 - **Métricas novas no `METRIC_CATALOG`:** `analysis_record_total{outcome}` e `analysis_feedback_total{agreement}`, com o `telemetryMetricSamples` exaustivo pelo `switch`.
 - **Mensagens novas no `LOG_MESSAGES`:** `analise_gravacao_falhou` (warn, sem campo; a gravação que não deu `gravada`) e `feedback_gravacao_indisponivel` (warn, sem campo; o 503 da avaliação).
 - Commits `d7d030d` e `bdf11da`. **Mutante equivalente registrado (R-10 do `mut_account_api.py`, rodado de novo na sessão 34):** pôr o `sub` no objeto da linha `conta_excluida` não muda a linha escrita, porque a lista fechada do `streamWrite` (D1) tira a chave; o `log-sr12.test.ts` prova a barreira.
+
+### Emenda da sessão 35 (2026-11-28): o consentimento do histórico ([ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) §7.2 D6.4 e §7.5)
+- O evento `analysis_record` ganhou o `outcome` **`sem_consentimento`** (a opção do histórico desligada: a leitura antes do insert, ou o 412 do gatilho). A métrica `analysis_record_total{outcome}` passa a ter 5 rótulos (`gravada`, `recusada`, `limite`, `sem_consentimento`, `indisponivel`), da mesma lista congelada `ANALYSIS_LOG_OUTCOMES`. Nenhum id, nota, veredito ou dono.
+- **Sem linha de log** no `sem_consentimento`: é o caso normal de quem não ligou a opção (o `analise_gravacao_falhou` continua só para recusa, teto e indisponível).
+- Duas mensagens novas no catálogo fechado, `warn` e sem campo: `conta_opcoes_indisponivel` (a leitura da opção não confirmou) e `historico_opcao_indisponivel` (ligar ou desligar não confirmou). Nenhum sucesso da opção vai ao log.

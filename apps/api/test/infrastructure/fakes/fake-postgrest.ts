@@ -18,6 +18,12 @@
 // inserção e 200 na atualização; na análise de outro dono que já tem avaliação, 403 `42501` (o ramo do update bate na
 // RLS); na de outro dono sem avaliação, ou num id que não existe, 409 `23503` (a FK composta).
 //
+// Consentimento (ADR-031 §7.2 e §7.4, medido na pilha local): `settings` é a `user_settings` (sem linha = desligado).
+// O insert em `analyses` sem a opção do dono ligada dá 412 `PT412` ANTES da RLS (o gatilho roda antes do `WITH CHECK`
+// e só enxerga a opção de quem grava: a linha de outro dono também dá 412). `GET /rest/v1/user_settings` com a RLS e
+// o filtro; `POST /rest/v1/rpc/enable_analysis_history` liga (`"ligado"`) e `/rpc/disable_analysis_history` desliga e
+// apaga as análises e o feedback do dono (`"desligado"`), as duas só com o corpo `{}`.
+//
 // Exportação paginada (ADR-031 D5): o `GET` das duas listas respeita o `order` (chaves em ordem decrescente), o filtro
 // `or` do cursor de chave composta (`(k.lt."v",and(k.eq."v",i.lt.id))`) e o `max_rows` de 1.000 do PostgREST real.
 //
@@ -79,6 +85,10 @@ export interface FakePostgrest {
   maxRows: number;
   /** O dono de cada chamada aceita do RPC. */
   readonly deletions: string[];
+  /** A `user_settings`: dono → `analysis_history` (sem entrada = desligado, como sem linha no banco). */
+  readonly settings: Map<string, boolean>;
+  /** O dono e a função de cada chamada aceita das funções do histórico. */
+  readonly consentCalls: { readonly owner: string; readonly name: string }[];
   /** Token → dono (o `auth.uid()` da RLS). */
   readonly sessions: Map<string, string>;
   mode: PostgrestMode;
@@ -115,9 +125,15 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
   const feedback: OwnedRow[] = [];
   const deletions: string[] = [];
   const sessions = new Map<string, string>();
+  const settings = new Map<string, boolean>();
+  const consentCalls: { owner: string; name: string }[] = [];
   const fake = { mode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
   const lists: Readonly<Record<string, OwnedRow[]>> = { "/rest/v1/analyses": analyses, "/rest/v1/analysis_feedback": feedback };
   const RPC_PATH = "/rest/v1/rpc/delete_own_account";
+  const CONSENT_RPC: Readonly<Record<string, boolean>> = {
+    "/rest/v1/rpc/enable_analysis_history": true,
+    "/rest/v1/rpc/disable_analysis_history": false,
+  };
   /** Tira do array, no lugar, as linhas do dono. */
   const dropOwned = (list: Array<{ readonly user_id: string }>, owner: string): void => {
     for (let index = list.length - 1; index >= 0; index -= 1) if (list[index]?.user_id === owner) list.splice(index, 1);
@@ -163,9 +179,11 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
       const method = request.method ?? "";
       const list = method === "GET" ? lists[url.pathname] : undefined;
       const rpc = method === "POST" && url.pathname === RPC_PATH;
+      const consentRpc = method === "POST" && url.pathname in CONSENT_RPC;
+      const settingsRead = method === "GET" && url.pathname === "/rest/v1/user_settings";
       const analysisInsert = method === "POST" && url.pathname === "/rest/v1/analyses";
       const feedbackUpsert = method === "POST" && url.pathname === "/rest/v1/analysis_feedback";
-      if (list === undefined && !rpc && !analysisInsert && !feedbackUpsert && (!["GET", "POST"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
+      if (list === undefined && !rpc && !consentRpc && !settingsRead && !analysisInsert && !feedbackUpsert && (!["GET", "POST"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
         return send(response, 404, '{"message":"not found"}');
       }
       if (header("apikey") !== publishableKey) return send(response, 401, '{"message":"Invalid API key"}');
@@ -178,12 +196,30 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
         if (fake.deleteResult === "excluida") for (const owned of [rows, analyses, feedback]) dropOwned(owned, owner);
         return send(response, 200, JSON.stringify(fake.deleteResult));
       }
+      if (consentRpc) {
+        // Sem parâmetro, como a delete_own_account: qualquer argumento é outra função, que não existe.
+        if (body !== "{}") return send(response, 404, '{"code":"PGRST202","message":"Could not find the function"}');
+        const enabled = CONSENT_RPC[url.pathname] === true;
+        consentCalls.push({ owner, name: url.pathname.slice("/rest/v1/rpc/".length) });
+        settings.set(owner, enabled);
+        if (!enabled) for (const owned of [analyses, feedback]) dropOwned(owned, owner);
+        return send(response, 200, JSON.stringify(enabled ? "ligado" : "desligado"));
+      }
+      if (settingsRead) {
+        // A RLS (só a linha do dono) e o filtro; sem linha, a lista vazia.
+        const filter = url.searchParams.get("user_id");
+        const value = settings.get(owner);
+        const visible = value !== undefined && filter === `eq.${owner}` ? [{ user_id: owner, analysis_history: value }] : [];
+        const listed = (url.searchParams.get("select") ?? "").split(",");
+        return send(response, 200, JSON.stringify(visible.map((row) => Object.fromEntries(listed.filter((column) => column in row).map((column) => [column, row[column as keyof typeof row]])))));
+      }
       if (analysisInsert) {
-        // Só as chaves de `columns=`, como o PostgREST; depois a RLS, a chave primária e o gatilho do teto.
+        // Só as chaves de `columns=`, como o PostgREST; depois o gatilho do consentimento (antes da RLS, e só com a
+        // opção de quem grava), a chave primária e o teto.
         const listed = (url.searchParams.get("columns") ?? "").split(",");
         const sent = JSON.parse(body) as Record<string, unknown>;
         const row = Object.fromEntries(listed.filter((column) => column in sent).map((column) => [column, sent[column]])) as OwnedRow;
-        if (row.user_id !== owner) return send(response, 403, '{"code":"42501","message":"new row violates row-level security policy"}');
+        if (row.user_id !== owner || settings.get(owner) !== true) return send(response, 412, '{"code":"PT412","message":"analises_sem_consentimento"}');
         if (analyses.some((existing) => existing["id"] === row["id"])) return send(response, 409, '{"code":"23505","message":"duplicate key value violates unique constraint"}');
         if (analyses.filter((existing) => existing.user_id === owner).length >= fake.analysesCap) {
           return send(response, 429, '{"code":"PT429","message":"analises_limite_diario"}');
@@ -277,6 +313,8 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
     feedback,
     deletions,
     sessions,
+    settings,
+    consentCalls,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

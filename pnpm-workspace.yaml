@@ -6,10 +6,12 @@ packages:
 
 # Versões EXATAS das dependências compartilhadas (sem ^/~). Atualizar só com changelog lido (T40).
 catalog:
-  next: 16.4.2
+  # 16.4.5 (2026-11-03): só as correções dos 7 avisos moderados de 2026-11-19 (F1-SEC-03, triagem no threat-model §9).
+  # O 16.4.6 fica de fora: comprime as respostas dos Route Handlers sozinho (mudança de comportamento, revisão própria).
+  next: 16.4.5
   react: 19.3.0
   react-dom: 19.3.0
-  eslint-config-next: 16.4.2
+  eslint-config-next: 16.4.5
   eslint: 9.39.5
   typescript: 5.9.3
   tailwindcss: 4.3.3
@@ -49,6 +51,13 @@ catalog:
   # Política do workflow (F1-OPS-01, ADR-019 D7). Já estava no lockfile como transitiva do ESLint:
   # nenhum pacote novo. Tipos por declaração local, sem @types/js-yaml.
   js-yaml: 4.3.2
+
+# F1-SEC-03: o fast-uri da cadeia do Fastify (ajv, ajv-compiler e fast-json-stringify) nas versões corrigidas de
+# 2026-10-19 (4 avisos de 2026-10-23). Os intervalos dos pais já aceitam as duas; o override só as fixa, exatas.
+# Nenhum dado do pedido chega ao fast-uri (só os URIs dos schemas do próprio código; o validador é o Zod).
+overrides:
+  'fast-uri@3': 3.1.9
+  'fast-uri@4': 4.2.3
 
 # Peers usados SÓ nos .d.ts do type-provider-zod (o runtime nunca importa swagger nem openapi-types).
 # Marcados como opcionais para o autoInstallPeers não instalar a árvore do Swagger. Revisão [APPSEC]:

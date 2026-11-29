@@ -3,7 +3,7 @@
 // Ficam aqui, separadas da suíte, para a simulação local da migration rodar exatamente o mesmo SQL.
 
 /** As tabelas do D2. Toda tabela do `public`, inclusive uma futura, precisa de RLS ligada e forçada. */
-export const PUBLIC_TABLES = Object.freeze(["analyses", "analysis_feedback", "user_criteria"]);
+export const PUBLIC_TABLES = Object.freeze(["analyses", "analysis_feedback", "user_criteria", "user_settings"]);
 
 /** RLS de toda relação comum ou particionada do `public`. */
 export const RLS_CATALOG_SQL = `
@@ -46,6 +46,8 @@ export const EXPECTED_PRIVILEGES = Object.freeze([
   { role: "authenticated", table: "user_criteria", privilege: "INSERT" },
   { role: "authenticated", table: "user_criteria", privilege: "SELECT" },
   { role: "authenticated", table: "user_criteria", privilege: "UPDATE" },
+  // ADR-031 §7.2 D6.1: a opção do histórico só se lê; só muda pelas duas funções do próprio usuário.
+  { role: "authenticated", table: "user_settings", privilege: "SELECT" },
 ]);
 
 /** Toda policy do `public`, com o texto do `using` e do `with check` como o Postgres o guarda. */
@@ -70,12 +72,14 @@ export const EXPECTED_POLICIES = Object.freeze([
   { table: "user_criteria", name: "user_criteria_insert", cmd: "INSERT", roles: ["authenticated"], permissive: "PERMISSIVE", using: null, check: `(${OWNER})` },
   { table: "user_criteria", name: "user_criteria_select", cmd: "SELECT", roles: ["authenticated"], permissive: "PERMISSIVE", using: `(${OWNER})`, check: null },
   { table: "user_criteria", name: "user_criteria_update", cmd: "UPDATE", roles: ["authenticated"], permissive: "PERMISSIVE", using: `(${OWNER})`, check: `(${OWNER})` },
+  { table: "user_settings", name: "user_settings_select", cmd: "SELECT", roles: ["authenticated"], permissive: "PERMISSIVE", using: `(${OWNER})`, check: null },
 ]);
 
 /** Quantas linhas do usuário `:'uid'` sobram em cada tabela (a prova do cascade). */
 export const ROWS_OF_USER_SQL = `
 select json_build_array(json_build_object(
   'user_criteria', (select count(*) from public.user_criteria where user_id = :'uid'),
+  'user_settings', (select count(*) from public.user_settings where user_id = :'uid'),
   'analyses', (select count(*) from public.analyses where user_id = :'uid'),
   'analysis_feedback', (select count(*) from public.analysis_feedback where user_id = :'uid')
 ));
@@ -337,6 +341,7 @@ select json_build_object(
   'flow_state', (select count(*) from auth.flow_state where user_id = :'uid'::uuid),
   'audit_log_entries', (select count(*) from auth.audit_log_entries where payload ->> 'actor_id' = :'uid'),
   'user_criteria', (select count(*) from public.user_criteria where user_id = :'uid'::uuid),
+  'user_settings', (select count(*) from public.user_settings where user_id = :'uid'::uuid),
   'analyses', (select count(*) from public.analyses where user_id = :'uid'::uuid),
   'analysis_feedback', (select count(*) from public.analysis_feedback where user_id = :'uid'::uuid)
 );
@@ -344,7 +349,7 @@ select json_build_object(
 
 /** Nenhum resíduo em lugar nenhum. */
 export const NO_ACCOUNT_ROWS = Object.freeze({
-  users: 0, identities: 0, sessions: 0, refresh_tokens: 0, flow_state: 0, audit_log_entries: 0, user_criteria: 0, analyses: 0, analysis_feedback: 0,
+  users: 0, identities: 0, sessions: 0, refresh_tokens: 0, flow_state: 0, audit_log_entries: 0, user_criteria: 0, user_settings: 0, analyses: 0, analysis_feedback: 0,
 });
 
 /**

@@ -11,7 +11,15 @@ import { ACCOUNT_DELETE_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import Fastify from "fastify";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { AccountService, CriteriaGuard, type AccountDeletion, type AccountRecords, type AccountStore } from "../src/application/index.js";
+import {
+  AccountService,
+  CriteriaGuard,
+  type AccountDeletion,
+  type AccountRecords,
+  type AccountSettingsLookup,
+  type AccountStore,
+  type AnalysisHistoryChange,
+} from "../src/application/index.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
 import { LOG_ALLOWLIST, LOG_MESSAGES } from "../src/presentation/logging/log-policy.js";
@@ -48,6 +56,15 @@ class FakeAccountStore implements AccountStore {
   records(subject: { readonly userId: string; readonly accessToken: string }): Promise<AccountRecords> {
     this.reads.push(subject);
     return Promise.resolve(this.records_);
+  }
+
+  // A opção do histórico tem teste próprio (account-settings-route.test.ts).
+  settings(): Promise<AccountSettingsLookup> {
+    return Promise.resolve({ found: false, unavailable: true });
+  }
+
+  setAnalysisHistory(): Promise<AnalysisHistoryChange> {
+    return Promise.resolve({ done: false, unavailable: true });
   }
 }
 
@@ -129,7 +146,12 @@ describe("registro (ADR-029 D3 e D5)", () => {
   });
 
   test("as constantes das rotas são os literais do contrato", () => {
-    expect(ACCOUNT_ROUTES).toEqual({ export: EXPORT_PATH, delete: DELETE_PATH });
+    expect(ACCOUNT_ROUTES).toEqual({
+      export: EXPORT_PATH,
+      delete: DELETE_PATH,
+      settings: "/v1/account/settings",
+      analysisHistory: "/v1/account/analysis-history",
+    });
   });
 
   test("as duas na classe `conta`, e nenhuma gasta cota diária", async () => {
@@ -271,7 +293,9 @@ describe("POST /v1/account/delete", () => {
       { delete: () => Promise.reject(new Error("x")), export: () => Promise.reject(new Error("x")) },
       { delete: () => Promise.resolve("ok" as never), export: () => Promise.resolve({ ok: false } as const) },
     ]) {
-      const { app } = accountApp({ service });
+      const { app } = accountApp({
+        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel") },
+      });
       expectApiError(await remove(app), 503, "SERVICO_INDISPONIVEL");
       await app.close();
     }
@@ -329,11 +353,12 @@ describe("GET /v1/account/export", () => {
   });
 
   test("o serviço que rejeita: 503; documento fora do contrato não sai (o serializador barra)", async () => {
-    const rejecting = accountApp({ service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.reject(new Error("x")) } });
+    const unused = { settings: () => Promise.resolve({ ok: false } as const), setAnalysisHistory: () => Promise.resolve("indisponivel" as const) };
+    const rejecting = accountApp({ service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.reject(new Error("x")), ...unused } });
     expectApiError(await exportData(rejecting.app), 503, "SERVICO_INDISPONIVEL");
     await rejecting.app.close();
     const leaking = accountApp({
-      service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.resolve({ ok: true, document: { schemaVersion: 1, userId: TEST_PRINCIPAL.userId } as never }) },
+      service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.resolve({ ok: true, document: { schemaVersion: 1, userId: TEST_PRINCIPAL.userId } as never }), ...unused },
     });
     const res = await exportData(leaking.app);
     expect(res.statusCode).toBe(500);
@@ -377,6 +402,8 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
         touched += 1;
         return Promise.resolve({ ok: false });
       },
+      settings: () => Promise.resolve({ ok: false }),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"),
     };
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });
     bare.decorateRequest("principal", null);

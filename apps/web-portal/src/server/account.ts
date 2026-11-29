@@ -10,6 +10,10 @@
 // - "Conta excluída" só com o 204 da API. O que não confirma tem aviso próprio e nunca promete (T30). O 401 da API só
 //   apaga a sessão depois de o GoTrue recusar a renovação forçada, e o pedido não se repete.
 // - Os dados exportados nunca passam por URL, cookie, aviso ou log.
+// - A opção do histórico (ADR-031 §7.2 D6.5): a página lê a opção pela API (a falha é `null`, "não lida", nunca
+//   "desligada"); a rota confere o `Origin` e o `Sec-Fetch-Site` antes de qualquer coisa, aceita exatamente um campo
+//   (`historico` = `ligar` ou `desligar`) e chama a API uma vez. "Histórico apagado" só com o 204 do desligar; o 429
+//   e o que não chegou dizem que nada mudou; o resto diz "não confirmado" (T30).
 import { ACCOUNT_DELETE_CONFIRMATION } from "@trampo/contracts/account";
 import { ACCOUNT_RECENT_LOGIN_SECONDS } from "@trampo/contracts/limits";
 
@@ -24,6 +28,9 @@ export const ACCOUNT_POLICY = Object.freeze({
   /** O corpo do formulário de confirmação é um campo só. */
   confirmationBodyMaxBytes: 1_024,
   confirmationField: "confirmacao",
+  /** O formulário da opção do histórico: um campo só, com uma de duas palavras. */
+  historyBodyMaxBytes: 256,
+  historyField: "historico",
   exportFilename: "trampo-meus-dados.json",
 });
 
@@ -35,7 +42,10 @@ export interface Download {
   readonly cookies: readonly CookieWrite[];
 }
 
-export type AccountPageView = { readonly kind: "sem_sessao" } | { readonly kind: "pagina"; readonly notice: AccountNotice | null };
+/** `history: null` é a opção que não deu para ler (nunca "desligada"). */
+export type AccountPageView =
+  | { readonly kind: "sem_sessao" }
+  | { readonly kind: "pagina"; readonly notice: AccountNotice | null; readonly history: boolean | null };
 
 export type AccountConfirmView =
   | { readonly kind: "sem_sessao" }
@@ -64,7 +74,12 @@ export interface AccountDal {
   confirmPage(input: AccountPageInput): Promise<AccountConfirmView>;
   exportData(input: AccountExportInput): Promise<Download | Redirect | Forbidden>;
   deleteAccount(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
+  /** O formulário da opção do histórico (o mesmo corpo de formulário da exclusão). */
+  setHistory(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
 }
+
+/** As duas palavras do formulário e o booleano de cada uma. */
+const HISTORY_CHOICES: Readonly<Record<string, boolean>> = Object.freeze({ ligar: true, desligar: false });
 
 export interface AccountDalDeps {
   readonly config: PortalConfig;
@@ -105,7 +120,10 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
   return {
     async page({ sessionCookie, aviso }) {
       const access = await auth.apiAccess(sessionCookie, "leitura");
-      return access.ok ? { kind: "pagina", notice: parseAccountNotice(aviso) } : { kind: "sem_sessao" };
+      if (!access.ok) return { kind: "sem_sessao" };
+      // O 401 da leitura também é "não lida": a página não grava cookie, e a sessão morta é o proxy que pega.
+      const read = await api.readSettings(access.accessToken);
+      return { kind: "pagina", notice: parseAccountNotice(aviso), history: read.ok ? read.settings.analysisHistory : null };
     },
 
     async confirmPage({ sessionCookie, aviso }) {
@@ -150,6 +168,24 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
       if (deleted.reason === "nao_recebido") return redirect(dataPage("exclusao_indisponivel"), [access.cookie]);
       // Prazo, 5xx ou resposta cortada: a conta pode ter sido excluída. A sessão fica; se a conta sumiu, ela cai sozinha.
       return redirect(dataPage("exclusao_nao_confirmada"), [access.cookie]);
+    },
+
+    async setHistory({ origin, secFetchSite, contentType, body, sessionCookie }) {
+      if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };
+      const pairs = await readFormBody(contentType, body, ACCOUNT_POLICY.historyBodyMaxBytes);
+      // Exatamente o campo da opção, uma vez, com uma das duas palavras.
+      const word = pairs?.length === 1 && pairs[0]?.[0] === ACCOUNT_POLICY.historyField ? pairs[0][1] : null;
+      const enabled = word !== null && Object.hasOwn(HISTORY_CHOICES, word) ? HISTORY_CHOICES[word] : undefined;
+      if (enabled === undefined) return redirect(dataPage("historico_formulario_recusado"), []);
+
+      const access = await auth.apiAccess(sessionCookie, "gravacao");
+      if (!access.ok) return access.state === "indisponivel" ? redirect(dataPage("historico_indisponivel"), [access.cookie]) : home(access);
+      const switched = await api.setAnalysisHistory(access.accessToken, enabled);
+      if (switched.ok) return redirect(dataPage(enabled ? "historico_ligado" : "historico_apagado"), [access.cookie]);
+      if (switched.reason === "recusado") return afterRefusal(access, sessionCookie, "historico_indisponivel");
+      if (switched.reason === "nao_recebido") return redirect(dataPage("historico_indisponivel"), [access.cookie]);
+      // Prazo, 5xx ou resposta cortada: desligar pode ter apagado. A página relida mostra o estado.
+      return redirect(dataPage("historico_nao_confirmado"), [access.cookie]);
     },
   };
 }

@@ -365,9 +365,20 @@ data: {"type":"stage","stage":"normalizando","elapsedMs":12}
 - **Sem `id:`, sem `retry:` e sem heartbeat**, de propósito: o cliente não reconecta, porque reconectar repetiria a análise e gastaria a cota (`sse-stream.ts:3-4`).
 - **No navegador:** o Service Worker lê o stream (`src/api/sse-reader.ts`), valida cada evento com o `AnalysisStreamEventSchema` e repassa ao painel, que **revalida** com o `WorkerToPanelSchema` e mostra só texto, pelo React (`App.tsx:1`).
 
+### E.5 O histórico, só com o seu consentimento (F1-API-06)
+
+Depois de o `result` sair no stream, a rota entrega o relatório ao `AnalysisRecorder` (`application/analysis/analysis-recorder.ts`) **sem esperar**: nada do que você vê muda por causa dele. Em até 2 segundos, ele:
+
+1. **lê a sua opção do histórico** (a tabela `user_settings`, com o seu próprio token; `infrastructure/persistence/supabase-analysis-log.ts`). Sem linha, ou desligada, para aqui: o resultado é `sem_consentimento`, e **nada é gravado** (é o padrão de quem nunca ligou a opção). A leitura que falha também não grava;
+2. **só com a opção ligada**, grava a **linha mínima**: o id da análise (do servidor), a nota, o veredito e o caminho da decisão. Nunca o texto da vaga, o título, a empresa nem o `requestId`.
+
+O banco confere de novo (`supabase/migrations/20261128150000_analysis_history_consent.sql`): o gatilho recusa com **412** a gravação de quem não ligou a opção, inclusive uma feita direto no banco com o próprio token, e força a data e o teto de 100 por dia. Desligar a opção (na página **Seus dados**) apaga todo o histórico na mesma transação, e a resposta só sai depois disso.
+
 ## Fora da análise: levar e apagar os seus dados
 
-A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, quando a F1-API-06 chegar, o registro mínimo de cada análise (nota, veredito e caminho, sem o texto da vaga). O portal tem a página **Seus dados** para os dois direitos que isso gera:
+A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, **só se você ligar a opção do histórico**, o registro mínimo de cada análise (nota, veredito e caminho, sem o texto da vaga), guardado por 90 dias. O portal tem a página **Seus dados** para os direitos que isso gera:
+
+- **Guardar o meu histórico (ou não):** a página mostra a opção (desligada até você ligar) e um botão. Ligar grava o seu consentimento (a data é do banco); desligar avisa **antes do clique** que apaga tudo, e o aviso "histórico apagado" só aparece quando a API confirma. Se a API não confirmar, a página diz "não confirmado" e pede para recarregar.
 
 - **Baixar meus dados:** o servidor do portal pede à API o `GET /v1/account/export` com o token da sua sessão. A API lê os critérios (decifrando a pretensão) e as duas listas com a RLS valendo, monta um documento, confere contra o contrato (`AccountExportSchema`) e só então responde. Se uma das leituras falhar, não sai arquivo nenhum: nunca um arquivo pela metade parecendo completo. No navegador, ele chega como download (`trampo-meus-dados.json`), sem passar por URL nem cache.
 - **Excluir minha conta:** página de confirmação, frase digitada, e um `POST /v1/account/delete`. A API chama a função `delete_own_account` do banco com o seu próprio token. Em uma transação, a conta, as sessões e todos os seus dados somem. A extensão e os outros navegadores saem sozinhos em até 15 minutos, quando o token deles vencer.

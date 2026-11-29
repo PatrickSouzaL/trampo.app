@@ -39,6 +39,7 @@ export default defineConfig({
         "test/db/support/heaviest-criteria.ts",
         "test/db/support/auth-stack.ts",
         "test/db/support/analyses-sql.ts",
+        "test/db/support/consent-sql.ts",
       ],
       reportsDirectory: "coverage/db",
       reporter: ["text"],
