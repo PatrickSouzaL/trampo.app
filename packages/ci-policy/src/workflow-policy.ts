@@ -20,7 +20,8 @@ export type WorkflowRule =
   | "execucao_remota"
   | "download_sem_hash"
   | "versao_nao_fixa"
-  | "supabase_remoto";
+  | "supabase_remoto"
+  | "implantacao";
 
 export interface WorkflowViolation {
   readonly rule: WorkflowRule;
@@ -52,6 +53,11 @@ const OTHER_INSTALL = /\b(?:npm|yarn)\s+(?:install|i|add|ci)\b|\bpnpm\s+add\b/;
 const REMOTE_EXECUTION = /\bnpx\b|\bpnpx\b|\bpnpm\s+dlx\b|\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z)?sh\b/;
 const DOWNLOAD = /\b(?:curl|wget)\b/;
 const HASH_CHECK = /\bsha256sum\s+(?:--check|-c)\b/;
+/**
+ * O CI constrói e varre a imagem da API, mas nunca a publica nem faz deploy (ADR-030 §8.2 D7: o deploy da Fase 1 é
+ * do humano, da estação). Publicar exigiria credencial no workflow, que continua sem segredo.
+ */
+const DEPLOYMENT = /\bdocker\s+(?:push|login)\b|\bgcloud\b|\s--push\b/;
 /** A versão da CLI que o `supabase/setup-cli` instala: exata, nunca `latest`, `beta` nem intervalo. */
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 const SUPABASE_COMMAND = /\bsupabase\s+(\S+)/g;
@@ -151,6 +157,7 @@ function auditRun(run: string, where: string, out: WorkflowViolation[]): void {
   if (unfrozen) out.push({ rule: "instalacao_sem_lockfile", where });
   if (REMOTE_EXECUTION.test(run)) out.push({ rule: "execucao_remota", where });
   if (DOWNLOAD.test(run) && !HASH_CHECK.test(run)) out.push({ rule: "download_sem_hash", where });
+  if (DEPLOYMENT.test(run)) out.push({ rule: "implantacao", where });
   const commands = [...run.matchAll(SUPABASE_COMMAND)].map((match) => match[1] as string);
   if (commands.some((command) => !WORKFLOW_POLICY.allowedSupabaseCommands.includes(command))) {
     out.push({ rule: "supabase_remoto", where });
