@@ -86,11 +86,14 @@ export function consoleText({ method, params }: ConsoleEvent): string {
 
 /**
  * §4.5 item 10, no total do que os falsos receberam: cada pedido que fere a regra, descrito sem valor. A troca e a
- * renovação vão sem `Authorization` e sem `Cookie`; o logout e a análise (os POST) levam o Bearer, e só eles (cenário 12
+ * renovação vão sem `Authorization` e sem `Cookie`; o logout, a análise e a avaliação (os POST) levam o Bearer, e só eles (cenário 12
  * do §4.4, 04b-3); o BFF só ouve a origem exata da
  * extensão; o Supabase falso só vê a navegação do `authorize`, sem `Authorization` e sem `Origin` de extensão; o chromiumapp
  * só o GET do retorno, sem nada (§4.4, "Emenda do 05c-1").
  */
+/** O caminho da avaliação no registro do falso (F1-EXT-10; ADR-031 D4). */
+const FEEDBACK_RECORDED_PATH = /^\/v1\/analyses\/[0-9a-f-]{36}\/feedback$/;
+
 export function requestViolations(state: FakeState, extensionOrigin: string, chromiumappPaths: readonly string[] = ["/auth"]): string[] {
   const out: string[] = [];
   const flag = (r: RequestRecord, rule: string) => out.push(`${r.server} ${r.method} ${r.path}: ${rule}`);
@@ -100,9 +103,12 @@ export function requestViolations(state: FakeState, extensionOrigin: string, chr
       if (r.cookie) flag(r, "Cookie");
       const isLogout = r.method === "POST" && r.path === "/v1/auth/logout";
       const isAnalyze = r.method === "POST" && r.path === "/v1/analyze";
+      // A avaliação (F1-EXT-10): o caminho registrado é o `pathname`, na forma exata do contrato.
+      const isFeedback = r.method === "POST" && FEEDBACK_RECORDED_PATH.test(r.path);
       if (isLogout && !r.authorization) flag(r, "logout sem Bearer");
       if (isAnalyze && !r.authorization) flag(r, "análise sem Bearer");
-      if (!isLogout && !isAnalyze && r.authorization) flag(r, "Authorization fora do logout e da análise");
+      if (isFeedback && !r.authorization) flag(r, "avaliação sem Bearer");
+      if (!isLogout && !isAnalyze && !isFeedback && r.authorization) flag(r, "Authorization fora do logout, da análise e da avaliação");
     } else if (r.server === "supabase") {
       if (r.method !== "GET" || r.path !== "/auth/v1/authorize") flag(r, "fora do authorize");
       if (r.authorization) flag(r, "Authorization");

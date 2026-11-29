@@ -180,6 +180,7 @@ describe("os cenários que geram canário, em sequência, no mesmo navegador (AD
       refresh: { ok: 0, recusado: 0 },
       logout: { ok: 1, recusado: 2 },
       analyze: { ok: 0, recusado: 0 },
+      feedback: { ok: 0, recusado: 0 },
     });
     expect(state.auth.roteiro).toEqual(["logout:503", "logout:503", "authorize:cancelar", "authorize:outro_caminho", "authorize:fragmento", "authorize:outro_challenge"]);
   });
@@ -253,6 +254,7 @@ describe("os cenários que geram canário, em sequência, no mesmo navegador (AD
       refresh: { ok: 4, recusado: 2 },
       logout: { ok: 1, recusado: 2 },
       analyze: { ok: 6, recusado: 2 },
+      feedback: { ok: 0, recusado: 0 },
     });
     expect(state.auth.roteiro.slice(6)).toEqual(["analyze:401", "refresh:segurar", "refresh:503", "analyze:fora_do_contrato", "revogar"]);
   });

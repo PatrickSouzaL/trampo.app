@@ -5,10 +5,29 @@
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { browser } from "wxt/browser";
 
-import { CONSENT_VERSION, PANEL_PORT_NAME, PASTE_MAX_UTF16, PROTOCOL_VERSION, type AnalysisMode, type AuthProvider, type PanelToWorker } from "../../messaging/protocol";
-import { ENTRANDO_TIQUE_MS, INITIAL_PANEL_STATE, analysisControl, canReconnect, parseWorkerMessage, reducePanel, type PanelState } from "../../panel/panel-state";
+import {
+  CONSENT_VERSION,
+  PANEL_PORT_NAME,
+  PASTE_MAX_UTF16,
+  PROTOCOL_VERSION,
+  type AnalysisMode,
+  type AuthProvider,
+  type FeedbackAgreement,
+  type FeedbackReason,
+  type PanelToWorker,
+} from "../../messaging/protocol";
+import {
+  ENTRANDO_TIQUE_MS,
+  INITIAL_PANEL_STATE,
+  analysisControl,
+  canReconnect,
+  feedbackView,
+  parseWorkerMessage,
+  reducePanel,
+  type PanelState,
+} from "../../panel/panel-state";
 import { ANALYZE_LABELS, SESSION_ACTION_LABELS, describeCapture, describeConnection } from "../../panel/texts";
-import { AnalyzeButton, Consent, ErrorNotice, Progress, Report, Sending } from "./Analysis";
+import { AnalyzeButton, Consent, ErrorNotice, Feedback, Progress, Report, Sending } from "./Analysis";
 import { Session } from "./Session";
 
 type Port = ReturnType<typeof browser.runtime.connect>;
@@ -36,9 +55,20 @@ function PasteForm({ post }: { post: Post }) {
  * A área da análise (ADR-025 §6.4 D19 e D20). O controle (nada, o aviso ou o botão) sai do `analysisControl`, a mesma
  * função com que o redutor aceita o clique: o botão que a lógica não oferece não existe na tela.
  */
-function AnalysisArea({ state, post, onAnalisar }: { state: PanelState; post: Post; onAnalisar: (mode: AnalysisMode) => void }) {
+function AnalysisArea({
+  state,
+  post,
+  onAnalisar,
+  onAvaliar,
+}: {
+  state: PanelState;
+  post: Post;
+  onAnalisar: (mode: AnalysisMode) => void;
+  onAvaliar: (agreement: FeedbackAgreement, reason: FeedbackReason) => void;
+}) {
   const { analise } = state;
   const oferta = analysisControl(state);
+  const avaliacao = feedbackView(state);
   const controle =
     oferta === null ? null : oferta === "aviso" ? (
       <Consent onAccept={() => post({ kind: "consentir", versao: CONSENT_VERSION })} />
@@ -59,6 +89,8 @@ function AnalysisArea({ state, post, onAnalisar }: { state: PanelState; post: Po
       return (
         <>
           <Report report={analise.report} />
+          {/* A chave remonta a avaliação a cada relatório: o motivo escolhido não passa para o seguinte. */}
+          {avaliacao !== null && <Feedback key={avaliacao.analysisId} view={avaliacao} onRate={onAvaliar} />}
           {controle}
         </>
       );
@@ -109,7 +141,7 @@ export function App() {
 
   // O relógio do "entrando" (ADR-004 D12) e do "enviando" (ADR-025 §6.4 D20): um intervalo só, armado enquanto um dos
   // dois estiver ligado. O tique não sai do painel.
-  const relogio = state.entrandoDesde !== null || state.enviandoDesde !== null;
+  const relogio = state.entrandoDesde !== null || state.enviandoDesde !== null || state.avaliacao.estado === "enviando";
   useEffect(() => {
     if (!relogio) return;
     const timer = setInterval(() => dispatch({ type: "tique", agora: Date.now() }), ENTRANDO_TIQUE_MS);
@@ -131,6 +163,14 @@ export function App() {
     dispatch({ type: "analisar", mode, agora: Date.now() });
     post({ kind: "analisar", mode });
   };
+  // A avaliação (ADR-025 §6.7 D32): o id vai do relatório na tela, nunca de um campo. Os botões só existem com a oferta
+  // do feedbackView (o mesmo critério do redutor), e o clique aceito os tira da tela: o segundo clique não acha botão.
+  const avaliar = (agreement: FeedbackAgreement, reason: FeedbackReason): void => {
+    const view = feedbackView(state);
+    if (view === null) return;
+    dispatch({ type: "avaliar", agreement, reason, agora: Date.now() });
+    post({ kind: "avaliar", analysisId: view.analysisId, agreement, reason });
+  };
   const online = state.conexao === "pronto";
   const status = describeCapture(state.captura);
   return (
@@ -147,7 +187,7 @@ export function App() {
       <Session state={state} onEntrar={entrar} onSair={sair} />
       {status !== null && <p data-captura={state.captura.estado}>{status}</p>}
       {online && state.captura.estado === "falhou" && <PasteForm post={post} />}
-      {online && <AnalysisArea state={state} post={post} onAnalisar={analisar} />}
+      {online && <AnalysisArea state={state} post={post} onAnalisar={analisar} onAvaliar={avaliar} />}
       {online && state.consentimento === true && (
         <p className="rodape">
           <button type="button" className="secundario" onClick={() => post({ kind: "revogar" })}>

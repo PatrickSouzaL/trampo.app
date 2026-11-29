@@ -1,7 +1,14 @@
 // O único `fetch` da extensão (ADR-004 D10 B9; o lint B2 barra `fetch` no resto de src/). Fala só com a
-// origem da API, em caminhos de lista fechada, e o Bearer vai só nas 2 rotas que o exigem: o token nunca
+// origem da API, em caminhos de lista fechada, e o Bearer vai só nas 3 rotas que o exigem: o token nunca
 // sai para uma rota pública nem para outra origem. Nada daqui vai a log: status e corpo voltam a quem chamou.
-import { type AnalyzeJobRequestInput, AnalyzeJobRequestSchema } from "@trampo/contracts/api";
+import {
+  ANALYSIS_FEEDBACK_ROUTE,
+  type AnalysisFeedbackRequest,
+  AnalysisFeedbackRequestSchema,
+  type AnalyzeJobRequestInput,
+  AnalyzeJobRequestSchema,
+  analysisFeedbackPath,
+} from "@trampo/contracts/api";
 import {
   AUTH_ROUTES,
   AccessTokenSchema,
@@ -44,25 +51,43 @@ export const API_CLIENT_POLICY = Object.freeze({
   } satisfies RequestInit),
 });
 
+/** A avaliação responde 204 vazio ou um `ApiError` (F1-EXT-10; ADR-025 §6.7 D30). */
+const FEEDBACK_RESPONSE_MAX_BYTES = 16_384;
+
 interface RoutePolicy {
   readonly bearer: boolean;
   readonly body: z.ZodType;
   readonly responseMaxBytes: number;
+  /**
+   * Só na rota com parâmetro: monta o caminho concreto a partir do `analysisId` da chamada, pela função do contrato,
+   * que lança fora do UUID. O padrão da chave nunca é enviado como caminho.
+   */
+  readonly concretePath?: (analysisId: string) => string;
 }
 
-/** A lista fechada. O Bearer vai só em `/v1/analyze` e `/v1/auth/logout`; as rotas públicas nunca o recebem. */
+/** A lista fechada. O Bearer vai só em `/v1/analyze`, `/v1/auth/logout` e na avaliação; as rotas públicas nunca o recebem. */
 const ROUTES: ReadonlyMap<string, RoutePolicy> = new Map<string, RoutePolicy>([
   [AUTH_ROUTES.exchange, { bearer: false, body: AuthExchangeRequestSchema, responseMaxBytes: AUTH_RESPONSE_MAX_BYTES }],
   [AUTH_ROUTES.refresh, { bearer: false, body: AuthRefreshRequestSchema, responseMaxBytes: AUTH_RESPONSE_MAX_BYTES }],
   [AUTH_ROUTES.logout, { bearer: true, body: AuthLogoutRequestSchema, responseMaxBytes: AUTH_RESPONSE_MAX_BYTES }],
   [ANALYZE_PATH, { bearer: true, body: AnalyzeJobRequestSchema, responseMaxBytes: ANALYZE_RESPONSE_MAX_BYTES }],
+  [
+    ANALYSIS_FEEDBACK_ROUTE,
+    { bearer: true, body: AnalysisFeedbackRequestSchema, responseMaxBytes: FEEDBACK_RESPONSE_MAX_BYTES, concretePath: analysisFeedbackPath },
+  ],
 ]);
 
 export type ApiCall =
   | { readonly path: typeof AUTH_ROUTES.exchange; readonly body: AuthExchangeRequest }
   | { readonly path: typeof AUTH_ROUTES.refresh; readonly body: AuthRefreshRequest }
   | { readonly path: typeof AUTH_ROUTES.logout; readonly body: AuthLogoutRequest; readonly accessToken: string }
-  | { readonly path: typeof ANALYZE_PATH; readonly body: AnalyzeJobRequestInput; readonly accessToken: string };
+  | { readonly path: typeof ANALYZE_PATH; readonly body: AnalyzeJobRequestInput; readonly accessToken: string }
+  | {
+      readonly path: typeof ANALYSIS_FEEDBACK_ROUTE;
+      readonly analysisId: string;
+      readonly body: AnalysisFeedbackRequest;
+      readonly accessToken: string;
+    };
 
 /**
  * - `ok`: houve resposta HTTP, de qualquer status, com o corpo inteiro em UTF-8 válido (vazio no 204);
@@ -133,9 +158,23 @@ interface Prepared {
  */
 function prepare(call: ApiCall): Prepared | undefined {
   try {
-    const { path, body, accessToken } = call as { readonly path: string; readonly body: unknown; readonly accessToken?: unknown };
+    const { path, body, accessToken, analysisId } = call as {
+      readonly path: string;
+      readonly body: unknown;
+      readonly accessToken?: unknown;
+      readonly analysisId?: unknown;
+    };
     const route = ROUTES.get(path);
     if (route === undefined) return undefined;
+    // O id só existe na rota com parâmetro, e o caminho concreto só sai da função do contrato (que lança fora do UUID).
+    let target: string;
+    if (route.concretePath === undefined) {
+      if (analysisId !== undefined) return undefined;
+      target = path;
+    } else {
+      if (typeof analysisId !== "string") return undefined;
+      target = route.concretePath(analysisId);
+    }
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (route.bearer) {
       const token = AccessTokenSchema.safeParse(accessToken);
@@ -146,7 +185,7 @@ function prepare(call: ApiCall): Prepared | undefined {
     }
     const json = JSON.stringify(body);
     if (!route.body.safeParse(JSON.parse(json)).success) return undefined;
-    return { path, headers, body: json, responseMaxBytes: route.responseMaxBytes };
+    return { path: target, headers, body: json, responseMaxBytes: route.responseMaxBytes };
   } catch {
     // Chamada que nem é objeto, *getter* que lança, ciclo, BigInt ou corpo `undefined`.
     return undefined;

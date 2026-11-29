@@ -59,6 +59,11 @@ export interface AnalysisService {
    * ao painel, e uma nova já pode começar.
    */
   cancel(): void;
+  /**
+   * O `analysisId` do último relatório (`result`) entregue a esta porta, ou nada (F1-EXT-10; ADR-025 §6.7 D29): a
+   * avaliação só sai para ele. Uma porta que entrou depois do resultado, ou que caiu, não tem relatório.
+   */
+  deliveredReport(port: PanelPort): string | undefined;
 }
 
 function localError(code: LocalCode, requestId: string | null): TerminalEvent {
@@ -114,11 +119,14 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
   let running = false;
   // O controlador da análise aceita mais recente: um por análise, o mesmo no envio e no reenvio do 401.
   let inFlight: AbortController | undefined;
+  // O relatório que cada porta recebeu por último (D29); a porta que some leva a entrada junto.
+  const delivered = new WeakMap<PanelPort, string>();
 
   // Só sai o que a geração vigente produziu: o leitor recebe pedaço só com ela (o `onText` responde `parar` depois do
   // cancelamento), e o terminal só sai depois de conferi-la.
   const emit = (event: AnalysisStreamEvent): void => {
-    hub.broadcast({ kind: "stream", event });
+    const report = event.type === "result" ? event.report.analysisId : undefined;
+    hub.broadcast({ kind: "stream", event }, report === undefined ? undefined : (port) => delivered.set(port, report));
   };
   const fail = (motivo: AnalysisLogReason, code: LocalCode, requestId: string | null): Sent => ({
     kind: "terminal",
@@ -224,6 +232,9 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
       running = false;
       // Na hora, sem esperar o próximo pedaço: o `fetch` em voo cai e solta a vaga da análise na API (§6.3 D16).
       inFlight?.abort();
+    },
+    deliveredReport(port) {
+      return hub.has(port) ? delivered.get(port) : undefined;
     },
   };
 }

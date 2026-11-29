@@ -3,11 +3,21 @@
 // pelo WorkerToPanelSchema antes de virar estado (ADR-001 §5.0 passo 6). F1-EXT-05b, 05b-2 (ADR-004 D12):
 // o estado local da sessão ("entrando" e o último "Sair"), o "Reconectar" e o portão do "Analisar". 05b-3: a geração
 // da porta, que o App segue para abrir uma porta nova. F1-EXT-04 parte 2, 04b-2 (ADR-025 §6.4): o `ready.envio` como
-// fonte do portão da API, o que a área da análise oferece, o clique em "Analisar" e o "enviando" com teto.
+// fonte do portão da API, o que a área da análise oferece, o clique em "Analisar" e o "enviando" com teto. F1-EXT-10
+// (ADR-025 §6.7 D32): a avaliação "concordo/discordo" do relatório na tela, com o envio em curso e o teto.
 import type { AnalysisReport } from "@trampo/contracts/analysis-report";
 import type { ApiError, AnalysisStreamEvent } from "@trampo/contracts/api";
 
-import { WorkerToPanelSchema, type AnalysisMode, type CaptureView, type SessaoView, type WorkerToPanel } from "../messaging/protocol";
+import {
+  WorkerToPanelSchema,
+  type AnalysisMode,
+  type CaptureView,
+  type FeedbackAgreement,
+  type FeedbackReason,
+  type FeedbackResult,
+  type SessaoView,
+  type WorkerToPanel,
+} from "../messaging/protocol";
 
 export type Conexao = "conectando" | "pronto" | "desconectado";
 
@@ -48,6 +58,30 @@ export const SENDING_TIMEOUT_ERROR: ApiError = Object.freeze({
   retryAfterSeconds: null,
 });
 
+/**
+ * Teto da avaliação em curso (ADR-025 §6.7 D32): 3 × o prazo do `post` no SW (10 s, `API_CLIENT_POLICY.timeoutMs`: o
+ * envio, a renovação do 401 e o reenvio) e mais 10 s de folga. O SW sempre responde a avaliação aceita; o teto cobre só
+ * a resposta que se perde. O painel nunca importa src/api: um teste prende os dois valores. O tique é o mesmo.
+ */
+export const AVALIANDO_TETO_MS = 40_000;
+
+/** A avaliação do relatório que está na tela (D32). Só em memória; zera quando a análise da tela muda. */
+export type AvaliacaoView =
+  | { readonly estado: "livre" }
+  | { readonly estado: "enviando"; readonly desde: number }
+  | { readonly estado: "resposta"; readonly resultado: FeedbackResult; readonly requestId: string | null };
+
+/** `registrada` e `nao_guardada` encerram a avaliação; as outras deixam tentar de novo. */
+const FINAL_RESULTS: ReadonlySet<FeedbackResult> = new Set<FeedbackResult>(["registrada", "nao_guardada"]);
+
+/** O que a avaliação mostra (D32): o id do relatório na tela, o envio em curso, a última resposta e a oferta dos botões. */
+export interface FeedbackViewState {
+  readonly analysisId: string;
+  readonly enviando: boolean;
+  readonly resposta: { readonly resultado: FeedbackResult; readonly requestId: string | null } | null;
+  readonly oferta: boolean;
+}
+
 export interface PanelState {
   /**
    * Geração da porta (F1-EXT-05b, 05b-3): o App abre uma porta nova quando ela muda. Só o "Reconectar" aceito pelo
@@ -76,7 +110,11 @@ export interface PanelState {
    */
   readonly enviandoDesde: number | null;
   readonly analise: AnaliseView;
+  /** A avaliação do relatório na tela (ADR-025 §6.7 D32). Estado local: só o clique aceito vira mensagem ao SW. */
+  readonly avaliacao: AvaliacaoView;
 }
+
+const AVALIACAO_LIVRE: AvaliacaoView = { estado: "livre" };
 
 export const INITIAL_PANEL_STATE: PanelState = {
   geracao: 0,
@@ -90,6 +128,7 @@ export const INITIAL_PANEL_STATE: PanelState = {
   pediuSair: false,
   enviandoDesde: null,
   analise: { estado: "nenhuma" },
+  avaliacao: AVALIACAO_LIVRE,
 };
 
 export type PanelAction =
@@ -103,7 +142,9 @@ export type PanelAction =
   | { readonly type: "sair" }
   /** Clique em "Analisar vaga" (auto) ou em "Reanalisar com IA" (aprofundada). `agora` vem do relógio do App. */
   | { readonly type: "analisar"; readonly mode: AnalysisMode; readonly agora: number }
-  /** Relógio do App: desliga o "entrando" e o "enviando" no teto de cada um. */
+  /** Clique em "Concordo" ou "Discordo" (o motivo só com "Discordo"). `agora` vem do relógio do App. */
+  | { readonly type: "avaliar"; readonly agreement: FeedbackAgreement; readonly reason: FeedbackReason; readonly agora: number }
+  /** Relógio do App: desliga o "entrando", o "enviando" e a avaliação em curso no teto de cada um. */
   | { readonly type: "tique"; readonly agora: number }
   /** Clique em "Reconectar": o App abre uma porta nova, e o handshake recomeça do zero. */
   | { readonly type: "reconectar" };
@@ -169,6 +210,24 @@ export function analysisControl(state: PanelState): ControleAnalise {
   return { mode: state.analise.estado === "concluida" ? "aprofundada" : "auto", bloqueio: analyzeBlock(state.api, state) };
 }
 
+/**
+ * A avaliação do relatório na tela (D32): nada sem conexão pronta ou sem relatório. A oferta dos botões exige a API, a
+ * sessão autenticada, nenhum envio em curso e nenhuma resposta final. O consentimento de envio não é portão (D29).
+ */
+export function feedbackView(state: PanelState): FeedbackViewState | null {
+  if (state.conexao !== "pronto" || state.analise.estado !== "concluida") return null;
+  const { avaliacao } = state;
+  const enviando = avaliacao.estado === "enviando";
+  const resposta = avaliacao.estado === "resposta" ? { resultado: avaliacao.resultado, requestId: avaliacao.requestId } : null;
+  const aberta = !enviando && (resposta === null || !FINAL_RESULTS.has(resposta.resultado));
+  return { analysisId: state.analise.report.analysisId, enviando, resposta, oferta: aberta && state.api && state.sessao?.autenticado === true };
+}
+
+/** O redutor e o App aceitam o clique pelo mesmo critério: a oferta na tela e o motivo só com "discordo". */
+export function acceptsFeedback(state: PanelState, agreement: FeedbackAgreement, reason: FeedbackReason): boolean {
+  return feedbackView(state)?.oferta === true && (reason === null || agreement === "discordo");
+}
+
 /** O teto venceu, ou o relógio voltou: o estado local desliga e os botões voltam (o SW ignora o clique com fluxo pendente). */
 function expired(desde: number, agora: number, teto: number): boolean {
   const decorrido = agora - desde;
@@ -214,10 +273,23 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
     case "stream":
       // Só o terminal encerra o envio; o stage troca o "enviando" pelo progresso.
       return { ...state, analise: reduceStream(message.event), enviandoDesde: message.event.type === "stage" ? state.enviandoDesde : null };
+    case "avaliacao":
+      // Só vale para a avaliação em curso do relatório na tela; a resposta atrasada de outro relatório é ignorada.
+      if (state.avaliacao.estado !== "enviando" || state.analise.estado !== "concluida" || state.analise.report.analysisId !== message.analysisId) return state;
+      return { ...state, avaliacao: { estado: "resposta", resultado: message.resultado, requestId: message.requestId } };
   }
 }
 
+/**
+ * A avaliação é do relatório na tela (D32): quando a análise da tela muda (outro relatório, um stage, um erro, a
+ * captura, o clique em "Analisar", a queda ou o teto do envio), ela volta a livre.
+ */
 export function reducePanel(state: PanelState, action: PanelAction): PanelState {
+  const next = reduceAction(state, action);
+  return next.analise === state.analise || next.avaliacao === AVALIACAO_LIVRE ? next : { ...next, avaliacao: AVALIACAO_LIVRE };
+}
+
+function reduceAction(state: PanelState, action: PanelAction): PanelState {
   // Depois da queda, nada mais muda a tela: o usuário reabre o painel, ou, só com a porta fechada, clica em
   // "Reconectar", que recomeça do estado inicial com a porta da geração seguinte. Nenhuma mensagem nem tique
   // reconecta (sem laço).
@@ -242,13 +314,18 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
       const aceito = controle !== null && controle !== "aviso" && controle.bloqueio === null && controle.mode === action.mode;
       return aceito ? { ...state, enviandoDesde: action.agora, analise: NENHUMA } : state;
     }
+    case "avaliar":
+      return acceptsFeedback(state, action.agreement, action.reason) ? { ...state, avaliacao: { estado: "enviando", desde: action.agora } } : state;
     case "tique": {
       const entrou = state.entrandoDesde !== null && expired(state.entrandoDesde, action.agora, ENTRANDO_TETO_MS);
       const enviou = state.enviandoDesde !== null && expired(state.enviandoDesde, action.agora, ENVIANDO_TETO_MS);
-      if (!entrou && !enviou) return state;
+      const avaliou = state.avaliacao.estado === "enviando" && expired(state.avaliacao.desde, action.agora, AVALIANDO_TETO_MS);
+      if (!entrou && !enviou && !avaliou) return state;
       const semEntrando = entrou ? { ...state, entrandoDesde: null } : state;
+      // No teto da avaliação, os botões voltam com "não confirmada", sem pedido: a resposta que ainda chegar é ignorada (D32).
+      const semAvaliando: PanelState = avaliou ? { ...semEntrando, avaliacao: { estado: "resposta", resultado: "nao_confirmada", requestId: null } } : semEntrando;
       // No teto do envio, o botão volta com o erro do catálogo; o terminal que ainda chegar vale (D20).
-      return enviou ? { ...semEntrando, enviandoDesde: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } } : semEntrando;
+      return enviou ? { ...semAvaliando, enviandoDesde: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } } : semAvaliando;
     }
     case "reconectar":
       return state;

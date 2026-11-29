@@ -3,6 +3,7 @@
 // Canal único com o painel: a porta PANEL_PORT_NAME. Nenhum onMessage, onMessageExternal nem
 // onConnectExternal é registrado (SR-10).
 import { createAnalysisService } from "../api/analysis-service";
+import { createFeedbackService } from "../api/feedback-service";
 import { createWorkerAuth } from "../auth/worker-auth";
 import { extractorRunner, platformForUrl } from "../capture/capture";
 import { CAPTURE_STORAGE_KEY, CaptureStateSchema, createCaptureService, readyJob } from "../capture/capture-service";
@@ -49,6 +50,16 @@ export default defineBackground(() => {
     log: (motivo) => console.warn("[trampo] análise:", motivo),
   });
   const analysisFailure = (): void => console.warn("[trampo] falha interna na análise");
+
+  // A avaliação "concordo/discordo" (F1-EXT-10; ADR-025 §6.7): só o relatório que a análise entregou àquela porta, pelo
+  // mesmo api-client e pela mesma sessão. A resposta volta só à porta que pediu; o log, só o motivo da lista fechada.
+  const feedback = createFeedbackService({
+    api: auth.api,
+    auth,
+    deliveredReport: (port) => analysis.deliveredReport(port),
+    log: (motivo) => console.warn("[trampo] avaliação:", motivo),
+  });
+  const feedbackFailure = (): void => console.warn("[trampo] falha interna na avaliação");
 
   // Os logs levam só motivos de lista fechada, nunca texto de vaga nem URL (T23; ADR-024 D6). A captura que muda
   // cancela a análise em curso antes de gravar e de avisar o painel (ADR-025 §6 D10).
@@ -109,6 +120,10 @@ export default defineBackground(() => {
     // Nunca rejeita e sempre termina com um terminal no painel (ou é ignorado com outra em curso); o catch é a 2ª trava.
     onAnalyze: (mode: Parameters<typeof analysis.analyze>[0]) => {
       analysis.analyze(mode).catch(analysisFailure);
+    },
+    // Nunca rejeita; o catch é a 2ª trava.
+    onRate: (port: Parameters<typeof feedback.rate>[0], rating: Parameters<typeof feedback.rate>[1]) => {
+      feedback.rate(port, rating).catch(feedbackFailure);
     },
   };
   browser.runtime.onConnect.addListener((port) => handlePanelConnection(port, ctx));

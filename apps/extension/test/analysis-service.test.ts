@@ -747,3 +747,72 @@ describe("a tabela de ApiError do contrato, pelo analysis-service real (F1-EXT-0
     expect(logs).not.toContain("analise_violacao");
   });
 });
+
+describe("o relatório entregue a cada porta (F1-EXT-10; ADR-025 §6.7 D29)", () => {
+  test("o resultado entregue fica registrado na porta que o recebeu", async () => {
+    const { service, panel } = setup();
+    expect(service.deliveredReport(panel.port)).toBeUndefined();
+    await service.analyze("auto");
+    expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
+  });
+
+  test("a porta que entrou depois do resultado não tem relatório; a que estava, sim", async () => {
+    const { service, panel } = setup();
+    await service.analyze("auto");
+    const depois = fakePort();
+    service.attach(depois.port);
+    expect(service.deliveredReport(depois.port)).toBeUndefined();
+    expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
+  });
+
+  test("um resultado novo troca o registro de todas as portas que o receberam", async () => {
+    const novo = { ...REPORT, analysisId: OUTRO_ID };
+    const { service, panel } = setup([{ sse: [frame(RESULT)] }, { sse: [frame({ type: "result", report: novo })] }]);
+    const outra = fakePort();
+    service.attach(outra.port);
+    await service.analyze("auto");
+    await service.analyze("aprofundada");
+    expect(service.deliveredReport(panel.port)).toBe(OUTRO_ID);
+    expect(service.deliveredReport(outra.port)).toBe(OUTRO_ID);
+  });
+
+  test("o stage e o erro não trocam o registro: ele é o do último relatório", async () => {
+    const { service, panel } = setup([{ sse: [frame(RESULT)] }, { sse: [frame(STAGE), frame(local("ERRO_INTERNO", null))] }, { ok: false, reason: "sem_resposta" }]);
+    await service.analyze("auto");
+    await service.analyze("auto");
+    await service.analyze("auto");
+    expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
+  });
+
+  test("a porta que lança no envio do resultado não fica com ele", async () => {
+    const { service } = setup();
+    const quebrada = fakePort();
+    quebrada.port.postMessage.mockImplementation(() => {
+      throw new Error("porta fechada");
+    });
+    service.attach(quebrada.port);
+    await service.analyze("auto");
+    expect(service.deliveredReport(quebrada.port)).toBeUndefined();
+  });
+
+  test("a porta que caiu perde o registro", async () => {
+    const { service, panel } = setup();
+    await service.analyze("auto");
+    panel.drop();
+    expect(service.deliveredReport(panel.port)).toBeUndefined();
+  });
+
+  test("o resultado da análise cancelada não chega e não é registrado", async () => {
+    const gate = deferred<void>();
+    const job = vi.fn(async () => {
+      await gate.promise;
+      return JOB;
+    });
+    const { service, panel } = setup(undefined, { job });
+    const running = service.analyze("auto");
+    service.cancel();
+    gate.resolve();
+    await running;
+    expect(service.deliveredReport(panel.port)).toBeUndefined();
+  });
+});

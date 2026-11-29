@@ -17,11 +17,13 @@ import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 import { SESSION_STORAGE_KEY } from "../../src/auth/session-schema";
 import { CONSENT_STORAGE_KEY } from "../../src/consent/consent-service";
 import { AUTH_PROVIDERS, CONSENT_VERSION, PANEL_PORT_NAME, SessaoErroSchema, SessaoViewSchema, type SessaoView } from "../../src/messaging/protocol";
-import { ENTRANDO_TETO_MS, ENVIANDO_TETO_MS } from "../../src/panel/panel-state";
+import { AVALIANDO_TETO_MS, ENTRANDO_TETO_MS, ENVIANDO_TETO_MS } from "../../src/panel/panel-state";
 import {
   ANALYZE_BLOCKED_TEXTS,
   ANALYZE_LABELS,
   ERROR_TEXTS,
+  FEEDBACK_RESULT_TEXTS,
+  FEEDBACK_TEXTS,
   LOGOUT_UNCONFIRMED_TEXT,
   SENDING_TEXT,
   SESSION_ACTION_LABELS,
@@ -781,5 +783,142 @@ describe("consentimento com o Service Worker real", () => {
     await panel.getByRole("button", { name: "Retirar o consentimento de envio" }).click();
     await expect.poll(stored).toBeUndefined();
     await expect.poll(() => panel.locator("[data-consentimento]").count()).toBe(1);
+  });
+});
+
+describe("a avaliação no painel, com a porta falsa (F1-EXT-10; ADR-025 §6.7 D32 a D34)", () => {
+  let l: Loaded | undefined;
+  beforeAll(async () => {
+    l = await loadExtension(cfg.extNoOrigin);
+  });
+  afterAll(() => unload(l));
+
+  const OUTRO = "3d8f0a6e-2b4c-4e7a-9c1d-5f6a7b8c9d0e";
+  const SERVIDOR = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+  const rate = (page: Page, agreement: "concordo" | "discordo") => page.locator(`[data-avaliar="${agreement}"]`);
+  const area = (page: Page) => page.locator("[data-avaliacao]");
+  const resposta = (resultado: string, requestId: string | null = null, analysisId = REPORT.analysisId) => ({ kind: "avaliacao", analysisId, resultado, requestId });
+  const avaliar = (agreement: string, reason: string | null) => ({ kind: "avaliar", analysisId: REPORT.analysisId, agreement, reason });
+
+  /** O painel com um relatório na tela, a API e a sessão: a avaliação livre. */
+  async function withReport(view: SessaoView = DENTRO, before: (page: Page) => Promise<void> = async () => undefined): Promise<Page> {
+    const page = await fakePanelWith(l!, before, ...handshakeComApi(view), result(REPORT));
+    await expect.poll(() => page.locator('[data-analise="concluida"]').count()).toBe(1);
+    return page;
+  }
+
+  test("Concordo posta exatamente { avaliar, o id do relatório, concordo, null }; o enviando tira os botões", async () => {
+    const page = await withReport();
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("livre");
+    expect(await area(page).innerText()).toContain(FEEDBACK_TEXTS.pergunta);
+    await rate(page, "concordo").click();
+    await expect.poll(() => sent(page)).toEqual([HELLO, avaliar("concordo", null)]);
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("enviando");
+    expect(await area(page).innerText()).toContain(FEEDBACK_TEXTS.enviando);
+    expect(await rate(page, "concordo").count()).toBe(0);
+    expect(await dropped(page)).toBe(0);
+    await page.close();
+  });
+
+  test("Discordo leva o motivo escolhido; 'não confirmada' devolve os botões, e 'registrada' encerra com o código do pedido", async () => {
+    const page = await withReport();
+    await page.locator("#motivo-avaliacao").selectOption("nota_baixa_demais");
+    await rate(page, "discordo").click();
+    await expect.poll(() => sent(page)).toEqual([HELLO, avaliar("discordo", "nota_baixa_demais")]);
+    await emit(page, resposta("nao_confirmada", SERVIDOR));
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("nao_confirmada");
+    expect(await area(page).innerText()).toContain(FEEDBACK_RESULT_TEXTS.nao_confirmada.titulo);
+    expect(await area(page).innerText()).toContain(`Código do pedido: ${SERVIDOR}`);
+    // Sem escolher o motivo de novo, ele continua o escolhido (o componente é do mesmo relatório).
+    await rate(page, "discordo").click();
+    await expect.poll(() => sent(page)).toEqual([HELLO, avaliar("discordo", "nota_baixa_demais"), avaliar("discordo", "nota_baixa_demais")]);
+    await emit(page, resposta("registrada"));
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("registrada");
+    expect(await area(page).innerText()).toContain(FEEDBACK_RESULT_TEXTS.registrada.titulo);
+    expect(await rate(page, "discordo").count()).toBe(0);
+    expect(await linkLike(page)).toEqual([]);
+    await page.close();
+  });
+
+  test("o duplo clique manda um avaliar só, sem o SW como trava (condição 6)", async () => {
+    const page = await withReport();
+    await rate(page, "concordo").dblclick();
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("enviando");
+    await page.waitForTimeout(200);
+    expect(await sent(page)).toEqual([HELLO, avaliar("concordo", null)]);
+    await page.close();
+  });
+
+  test("o 404 da análise não guardada: o convite em texto, sem link, e sem o texto do 503; a 320 px, sem rolagem horizontal", async () => {
+    const page = await withReport();
+    await page.setViewportSize({ width: 320, height: 800 });
+    await rate(page, "concordo").click();
+    await emit(page, resposta("nao_guardada", SERVIDOR));
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("nao_guardada");
+    const text = await area(page).innerText();
+    expect(text).toContain(FEEDBACK_RESULT_TEXTS.nao_guardada.titulo);
+    expect(text).toContain(String(FEEDBACK_RESULT_TEXTS.nao_guardada.acao));
+    expect(text).not.toContain(FEEDBACK_RESULT_TEXTS.nao_confirmada.titulo);
+    expect(await rate(page, "concordo").count()).toBe(0);
+    expect(await linkLike(page)).toEqual([]);
+    expect(await overflowsHorizontally(page)).toBe(false);
+    await page.close();
+  });
+
+  test("a resposta de outro relatório é ignorada; uma avaliacao fora do contrato derruba a porta, sem render", async () => {
+    const page = await withReport();
+    await rate(page, "concordo").click();
+    await emit(page, resposta("registrada", null, OUTRO));
+    await page.waitForTimeout(200);
+    expect(await area(page).getAttribute("data-avaliacao")).toBe("enviando");
+    await emit(page, { ...resposta("registrada"), message: "O servidor disse <b>oi</b>" });
+    await expect.poll(() => dropped(page)).toBe(1);
+    await expect.poll(() => connection(page).getAttribute("data-connection")).toBe("desconectado");
+    expect(await area(page).count()).toBe(0);
+    expect(await mainText(page)).not.toContain("O servidor disse");
+    await page.close();
+  });
+
+  test("sem sessão ou sem API, o relatório fica sem os botões da avaliação; o relatório novo zera a avaliação", async () => {
+    const fora = await withReport(FORA);
+    expect(await area(fora).count()).toBe(1);
+    expect(await rate(fora, "concordo").count()).toBe(0);
+    await fora.close();
+    const page = await withReport();
+    await emit(page, READY);
+    await expect.poll(() => rate(page, "concordo").count()).toBe(0);
+    await emit(page, READY_COM_API);
+    await expect.poll(() => rate(page, "concordo").count()).toBe(1);
+    await rate(page, "concordo").click();
+    await emit(page, resposta("registrada"));
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("registrada");
+    await emit(page, result(REPORT));
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("livre");
+    expect(await rate(page, "concordo").count()).toBe(1);
+    await page.close();
+  });
+
+  test("o teto de 40 s pelo relógio do painel: 'não confirmada' sem código do pedido, os botões de volta e nada ao SW", async () => {
+    const inicio = Date.UTC(2026, 10, 29, 12);
+    const page = await withReport(DENTRO, async (p) => {
+      await p.clock.install({ time: inicio });
+      await p.addInitScript(trackIntervals);
+    });
+    const intervals = () => page.evaluate(() => globalThis.__trampoIntervals!());
+    await page.clock.pauseAt(inicio + 60_000);
+    expect(await intervals()).toBe(0);
+    await rate(page, "concordo").click();
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("enviando");
+    await expect.poll(intervals).toBe(1);
+    await page.clock.runFor(AVALIANDO_TETO_MS - 1_000);
+    await page.waitForTimeout(200);
+    expect(await area(page).getAttribute("data-avaliacao")).toBe("enviando");
+    await page.clock.runFor(1_000);
+    await expect.poll(() => area(page).getAttribute("data-avaliacao")).toBe("nao_confirmada");
+    expect(await area(page).innerText()).not.toMatch(/Código do pedido/);
+    expect(await rate(page, "concordo").count()).toBe(1);
+    await expect.poll(intervals).toBe(0);
+    expect(await sent(page)).toEqual([HELLO, avaliar("concordo", null)]);
+    await page.close();
   });
 });

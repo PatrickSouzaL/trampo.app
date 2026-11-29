@@ -5,7 +5,7 @@
 import type { AnalysisWarning, DecisionPath, DimensionOutcome, ScoreDimension, Verdict } from "@trampo/contracts/analysis-report";
 import type { ApiErrorCode } from "@trampo/contracts/api";
 
-import type { AnalysisMode, AuthProvider, CaptureView, SessaoErro, SessaoView } from "../messaging/protocol";
+import type { AnalysisMode, AuthProvider, CaptureView, FeedbackReason, FeedbackResult, SessaoErro, SessaoView } from "../messaging/protocol";
 import { logoutUnconfirmed, type AcaoSessao, type AnaliseView, type BloqueioAnalise, type PanelState } from "./panel-state";
 
 export type Stage = Extract<AnaliseView, { estado: "andamento" }>["etapa"];
@@ -192,6 +192,42 @@ export const ANALYZE_LABELS: Record<AnalysisMode, string> = { auto: "Analisar va
 
 /** O "enviando", antes do 1º estágio do stream (ADR-025 §6.4 D21). Estado local do painel. */
 export const SENDING_TEXT = "Enviando a vaga ao Trampo…";
+
+/** A avaliação do relatório (F1-EXT-10; ADR-025 §6.7 D33). Nenhum link: o convite do 404 cita o portal em texto. */
+export const FEEDBACK_TEXTS = Object.freeze({
+  pergunta: "Você concorda com esta nota?",
+  concordo: "Concordo com a nota",
+  discordo: "Discordo da nota",
+  motivo: "Se discordar, o motivo (opcional)",
+  semMotivo: "Sem motivo",
+  enviando: "Enviando a sua avaliação…",
+} as const);
+
+/** Um rótulo por motivo do contrato (exaustivo: um motivo novo quebra a compilação até ganhar texto). */
+export const FEEDBACK_REASON_LABELS: Record<NonNullable<FeedbackReason>, string> = {
+  nota_alta_demais: "A nota está alta demais",
+  nota_baixa_demais: "A nota está baixa demais",
+  fato_extraido_errado: "Algum fato da vaga foi lido errado",
+  veredito_errado: "O veredito não combina com a vaga",
+  outro: "Outro motivo",
+};
+
+export interface FeedbackResultText {
+  readonly titulo: string;
+  readonly acao: string | null;
+}
+
+/** O texto de cada resultado da avaliação (D33). O SW manda só o código; o texto é daqui. */
+export const FEEDBACK_RESULT_TEXTS: Record<FeedbackResult, FeedbackResultText> = {
+  registrada: { titulo: "Avaliação registrada. Obrigado!", acao: null },
+  nao_guardada: {
+    titulo: "Esta análise não foi guardada, então não dá para avaliá-la.",
+    acao: "Para avaliar as próximas, entre no portal do Trampo, abra Conta e ligue a opção 'Guardar o meu histórico por 90 dias'.",
+  },
+  nao_confirmada: { titulo: "A avaliação não foi confirmada. Tente de novo.", acao: null },
+  sem_sessao: { titulo: "A sua sessão não foi aceita. Entre de novo para avaliar.", acao: null },
+  falha: { titulo: "Não deu para registrar a avaliação.", acao: null },
+};
 
 /** Por que o "Analisar" está desabilitado (D12). O `sem_api` é o do build sem a origem da API (ADR-025 D5). */
 export const ANALYZE_BLOCKED_TEXTS: Record<BloqueioAnalise, string> = {
