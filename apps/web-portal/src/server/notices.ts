@@ -43,6 +43,13 @@ export const ACCOUNT_NOTICES = Object.freeze({
   // T30: nem "excluída", nem "nada foi excluído".
   exclusao_nao_confirmada:
     "Não conseguimos confirmar a exclusão. Abra Seus critérios: se eles sumiram e você for desconectado em alguns minutos, a conta foi excluída. Se continuam lá, tente de novo.",
+  // A opção do histórico (ADR-031 §7.2 D6.5; condição 21): "apagado" só com o 204 do desligar.
+  historico_ligado: "Histórico ligado: as próximas análises ficam guardadas por 90 dias.",
+  historico_apagado: "Histórico desligado e apagado. As próximas análises não serão guardadas.",
+  historico_indisponivel: "Não deu para mudar a opção agora: o serviço está indisponível. Nada mudou. Tente de novo em instantes.",
+  // T30: nem "apagado", nem "nada mudou" (o desligar pode ter apagado antes de a resposta se perder).
+  historico_nao_confirmado: "Não conseguimos confirmar a mudança. Recarregue esta página para ver o estado da opção e, se precisar, tente de novo.",
+  historico_formulario_recusado: "O formulário chegou alterado. Recarregue a página e tente de novo. Nada mudou.",
 } as const);
 
 export type AccountNotice = keyof typeof ACCOUNT_NOTICES;
@@ -67,6 +74,15 @@ export const ACCOUNT_PAGE_TEXTS = Object.freeze({
   loginAntigo: "Por segurança, a exclusão só vale nos 10 minutos depois de entrar. Saia, entre de novo e volte a esta página.",
   voltarDados: "Voltar para os seus dados",
   voltarConta: "Voltar para a sua conta",
+  // A opção do histórico (ADR-031 §7.2 D6.5): o estado, o que é guardado e o aviso do desligar ANTES do clique.
+  historicoTitulo: "Histórico das análises",
+  historicoGuarda: "Com a opção ligada, cada análise guarda por 90 dias a data, a nota, o veredito e o caminho da decisão; nunca o texto da vaga.",
+  historicoLigado: "Situação: ligado. As suas análises ficam guardadas por 90 dias.",
+  historicoDesligado: "Situação: desligado. Nenhuma análise é guardada.",
+  historicoNaoLido: "Não deu para ler esta opção agora. Recarregue a página em instantes.",
+  historicoLigar: "Guardar o meu histórico por 90 dias",
+  historicoAvisoDesligar: "Ao desligar, todo o histórico já guardado (as análises e as suas avaliações) é apagado na hora. Não há como desfazer.",
+  historicoDesligar: "Desligar e apagar o histórico",
 } as const);
 
 /** Avisos da página de critérios (ADR-028 D5 e D6), num catálogo próprio: o `?aviso=` da `/conta/criterios` só escolhe daqui. */

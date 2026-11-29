@@ -70,6 +70,7 @@ beforeEach(async () => {
   stack.api.rows.clear();
   stack.api.analyses.length = 0;
   stack.api.deletions.length = 0;
+  stack.api.history.clear();
   stack.api.requests.length = 0;
   stack.api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
   tab = await openTab(stack);
@@ -133,7 +134,8 @@ describe("exportar e excluir a conta no Edge (ADR-029 D9)", () => {
     expect(await tab.page.locator('input[name="confirmacao"]').inputValue()).toBe("");
     await tab.page.getByRole("link", { name: ACCOUNT_PAGE_TEXTS.voltarDados }).click();
     await tab.page.waitForURL((url) => url.pathname === "/conta/dados", { timeout: 10_000 });
-    expect(apiCalls()).toEqual([]);
+    // A página de dados só lê a opção do histórico.
+    expect(apiCalls()).toEqual(["GET /v1/account/settings"]);
     expect(stack.api.rows.size).toBe(1);
   });
 
@@ -190,7 +192,8 @@ describe("exportar e excluir a conta no Edge (ADR-029 D9)", () => {
     const text = await tab.page.getByRole("status").innerText();
     expect(text).toBe(ACCOUNT_NOTICES.exclusao_nao_confirmada);
     expect(text).not.toMatch(/nada foi exclu|foram exclu/i);
-    expect(apiCalls()).toEqual(["POST /v1/account/delete"]);
+    // O POST, e depois a página de dados lendo a opção do histórico.
+    expect(apiCalls()).toEqual(["POST /v1/account/delete", "GET /v1/account/settings"]);
     expect(await sessionCookie()).toBeDefined();
   });
 
@@ -205,5 +208,67 @@ describe("exportar e excluir a conta no Edge (ADR-029 D9)", () => {
     const again = await tab.context.newPage();
     await again.goto(`${stack.portal}/conta`);
     await again.locator("[data-sessao=ativa]").waitFor({ timeout: 10_000 });
+  });
+});
+
+/** Clica no botão da opção do histórico e espera a navegação do 303 terminar. */
+async function clickHistory(name: string): Promise<string> {
+  const before = tab.page.url();
+  await tab.page.getByRole("button", { name }).click();
+  await tab.page.waitForURL((url) => url.href !== before && url.search.includes("aviso="), { timeout: 10_000 });
+  return landed();
+}
+
+describe("a opção do histórico no Edge (ADR-031 §7.2 D6.5; condições 17 e 21)", () => {
+  it("ligar e desligar pelos botões reais: o aviso de que apaga aparece antes do botão, e só o 204 diz apagado", async () => {
+    await openData();
+    expect(await tab.page.locator("[data-historico-estado]").innerText()).toBe(ACCOUNT_PAGE_TEXTS.historicoDesligado);
+    expect(await tab.page.getByRole("button", { name: ACCOUNT_PAGE_TEXTS.historicoDesligar }).count()).toBe(0);
+    expect(await clickHistory(ACCOUNT_PAGE_TEXTS.historicoLigar)).toBe("/conta/dados?aviso=historico_ligado");
+    expect(await tab.page.getByRole("status").innerText()).toBe(ACCOUNT_NOTICES.historico_ligado);
+    expect(await tab.page.locator("[data-historico-estado]").innerText()).toBe(ACCOUNT_PAGE_TEXTS.historicoLigado);
+    expect(stack.api.history.get(GOTRUE_CANARIES.userId)).toBe(true);
+    // O aviso do desligar está visível na página, ANTES do botão, sem clique nenhum.
+    const warning = tab.page.locator("[data-historico-aviso=desligar]");
+    expect(await warning.isVisible()).toBe(true);
+    expect(await warning.innerText()).toBe(ACCOUNT_PAGE_TEXTS.historicoAvisoDesligar);
+    const order = await tab.page.evaluate(() => {
+      const note = document.querySelector("[data-historico-aviso=desligar]");
+      const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === "Desligar e apagar o histórico");
+      return note !== null && button !== undefined ? note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING : 0;
+    });
+    expect(order).toBeGreaterThan(0);
+    stack.api.analyses.push(ANALYSIS);
+    expect(await clickHistory(ACCOUNT_PAGE_TEXTS.historicoDesligar)).toBe("/conta/dados?aviso=historico_apagado");
+    expect(await tab.page.getByRole("status").innerText()).toBe(ACCOUNT_NOTICES.historico_apagado);
+    expect(stack.api.analyses).toHaveLength(0);
+    expect(stack.api.history.get(GOTRUE_CANARIES.userId)).toBe(false);
+    expect(apiCalls()).toEqual(["PUT /v1/account/analysis-history", "GET /v1/account/settings", "PUT /v1/account/analysis-history", "GET /v1/account/settings"]);
+    for (const request of stack.api.requests) for (const name of ["cookie", "origin", "referer"]) expect(request.headers[name], name).toBeUndefined();
+    expect(await sessionCookie()).toBeDefined();
+  });
+
+  it("a API responde 503 no desligar: 'não confirmado', sem dizer que apagou nem que nada mudou, um PUT só", async () => {
+    stack.api.history.set(GOTRUE_CANARIES.userId, true);
+    await openData();
+    stack.api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    expect(await clickHistory(ACCOUNT_PAGE_TEXTS.historicoDesligar)).toBe("/conta/dados?aviso=historico_nao_confirmado");
+    const text = await tab.page.getByRole("status").innerText();
+    expect(text).toBe(ACCOUNT_NOTICES.historico_nao_confirmado);
+    expect(text).not.toMatch(/apagad|nada mudou/i);
+    expect(apiCalls().filter((call) => call.startsWith("PUT"))).toHaveLength(1);
+    // A página não leu a opção (a API está fora): nunca a mostra como desligada.
+    expect(await tab.page.locator("[data-historico-estado]").innerText()).toBe(ACCOUNT_PAGE_TEXTS.historicoNaoLido);
+    expect(await sessionCookie()).toBeDefined();
+  });
+
+  it("o GET na rota da opção dá 405 e não muda nada", async () => {
+    stack.api.history.set(GOTRUE_CANARIES.userId, true);
+    await openData();
+    const target = `${stack.portal}/conta/dados/historico`;
+    const [response] = await Promise.all([tab.page.waitForResponse((candidate) => candidate.url() === target), tab.page.goto(target).catch(() => null)]);
+    expect(response.status()).toBe(405);
+    expect(apiCalls()).toEqual([]);
+    expect(stack.api.history.get(GOTRUE_CANARIES.userId)).toBe(true);
   });
 });

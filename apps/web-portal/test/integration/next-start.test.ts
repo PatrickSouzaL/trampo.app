@@ -91,6 +91,7 @@ beforeEach(() => {
   api.analyses.length = 0;
   api.feedback.length = 0;
   api.deletions.length = 0;
+  api.history.clear();
   api.requests.length = 0;
 });
 
@@ -643,22 +644,116 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
     expect(api.deletions).toEqual([]);
   });
 
-  it("(14) a /conta leva aos dados por link; a página de dados só posta na exportação, e a exclusão é um link", async () => {
+  it("(14) a /conta leva aos dados por link; a página de dados posta na exportação e na opção do histórico, e a exclusão é um link", async () => {
     const session = await login();
     const conta = await (await get("/conta", withSession(session))).text();
     expect(conta).toMatch(/<a[^>]*href="\/conta\/dados"[^>]*>Seus dados<\/a>/);
     const html = await (await get(DADOS, withSession(session))).text();
-    expect(forms(html)).toHaveLength(1);
+    expect(forms(html)).toHaveLength(2);
     expect(forms(html)[0]).toContain('method="post"');
     expect(forms(html)[0]).toContain('action="/conta/dados/exportar"');
-    expect(inputs(html)).toEqual([]);
+    expect(forms(html)[1]).toContain('action="/conta/dados/historico"');
+    expect(inputs(html)).toEqual(['<input type="hidden" name="historico" value="ligar"/>']);
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Baixar meus dados<\/button>/);
     expect(html).toMatch(/<a[^>]*href="\/conta\/dados\/excluir"[^>]*>Excluir minha conta<\/a>/);
     expect(html).not.toContain("/conta/dados/excluir/confirmar");
     expect(html).toContain("não entram no arquivo");
-    // Abrir as duas páginas não chama a API.
+    // A página de dados lê só a opção do histórico; a de confirmação não chama a API.
     await get(EXCLUIR, withSession(session));
-    expect(api.requests).toHaveLength(0);
+    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(["GET /v1/account/settings"]);
+  });
+
+  describe("a opção do histórico (ADR-031 §7.2 D6.5; condições 17 e 21)", () => {
+    const HISTORICO = "/conta/dados/historico";
+    const toggle = (session: string | null, word: string, over: Record<string, string> = {}) =>
+      post(HISTORICO, session, { "content-type": FORM, ...over }, new URLSearchParams({ historico: word }).toString());
+    const puts = () => api.requests.filter((request) => request.method === "PUT");
+
+    it("desligada: o estado, o que é guardado e um botão de ligar; ligada: o aviso de que apaga ANTES do botão de desligar", async () => {
+      const session = await login();
+      const off = await (await get(DADOS, withSession(session))).text();
+      expect(off).toContain('data-historico="desligado"');
+      expect(off).toContain("Situação: desligado. Nenhuma análise é guardada.");
+      expect(off).toContain("nunca o texto da vaga");
+      expect(off).toMatch(/<button[^>]*type="submit"[^>]*>Guardar o meu histórico por 90 dias<\/button>/);
+      expect(off).not.toContain("Desligar e apagar o histórico");
+      api.history.set(GOTRUE_CANARIES.userId, true);
+      const on = await (await get(DADOS, withSession(session))).text();
+      expect(on).toContain('data-historico="ligado"');
+      expect(inputs(on)).toEqual(['<input type="hidden" name="historico" value="desligar"/>']);
+      // Os dois formulários: a exportação e a opção; nenhum posta na rota que exclui a conta.
+      expect(forms(on)).toHaveLength(2);
+      expect(forms(on)[1]).toContain('action="/conta/dados/historico"');
+      expect(on).not.toContain('action="/conta/dados/excluir/confirmar"');
+      const warning = on.indexOf("é apagado na hora");
+      const button = on.indexOf("Desligar e apagar o histórico</button>");
+      expect(warning).toBeGreaterThan(0);
+      expect(button).toBeGreaterThan(warning);
+    });
+
+    it("a opção que não deu para ler: o texto de não lida, sem formulário da opção (nunca aparece desligada)", async () => {
+      const session = await login();
+      api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+      const html = await (await get(DADOS, withSession(session))).text();
+      expect(html).toContain('data-historico="nao_lido"');
+      expect(html).toContain("Não deu para ler esta opção agora.");
+      expect(forms(html)).toHaveLength(1);
+      expect(html).not.toContain("Situação: desligado");
+    });
+
+    it("a rota: GET 405, sem Origin 403, Sec-Fetch-Site cross-site 403, e nada muda", async () => {
+      const session = await login();
+      const cases: Array<readonly [string, Promise<Response>, number]> = [
+        ["GET", get(HISTORICO, withSession(session)), 405],
+        ["sem Origin", toggle(session, "desligar", { origin: "" }), 403],
+        ["outra origem", toggle(session, "desligar", { origin: "https://evil.invalid" }), 403],
+        ["cross-site", toggle(session, "desligar", { "sec-fetch-site": "cross-site" }), 403],
+      ];
+      for (const [where, pending, status] of cases) {
+        const response = await pending;
+        expect(response.status, where).toBe(status);
+        expectSecurityHeaders(response, where);
+      }
+      expect(puts()).toHaveLength(0);
+    });
+
+    it("ligar e desligar: 303 para a página com o aviso; só o 204 do desligar diz apagado, e as listas somem", async () => {
+      const session = await login();
+      const on = await toggle(session, "ligar");
+      expect(on.status).toBe(303);
+      expect(on.headers.get("location")).toBe(`${portal}/conta/dados?aviso=historico_ligado`);
+      expect(api.history.get(GOTRUE_CANARIES.userId)).toBe(true);
+      api.analyses.push(ANALYSIS);
+      const off = await toggle(session, "desligar");
+      expect(off.headers.get("location")).toBe(`${portal}/conta/dados?aviso=historico_apagado`);
+      expect(api.history.get(GOTRUE_CANARIES.userId)).toBe(false);
+      expect(api.analyses).toHaveLength(0);
+      expect(puts().map((request) => request.body)).toEqual(['{"enabled":true}', '{"enabled":false}']);
+      const html = await (await get(`${DADOS}?aviso=historico_apagado`, withSession(session))).text();
+      expect(html).toContain("Histórico desligado e apagado.");
+    });
+
+    it.each([
+      ["503", { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" }, "historico_nao_confirmado", "Não conseguimos confirmar a mudança."],
+      ["429", { kind: "responde", status: 429, code: "LIMITE_DE_TAXA", retryAfter: 9 }, "historico_indisponivel", "Nada mudou."],
+    ] as const)("(21) %s no desligar: %s, um PUT só, e o texto não promete o que não confirmou", async (_caso, mode, notice, text) => {
+      const session = await login();
+      api.mode = mode;
+      const response = await toggle(session, "desligar");
+      expect(response.headers.get("location")).toBe(`${portal}/conta/dados?aviso=${notice}`);
+      expect(puts()).toHaveLength(1);
+      api.mode = { kind: "normal" };
+      const html = await (await get(`${DADOS}?aviso=${notice}`, withSession(session))).text();
+      expect(html).toContain(text);
+      expect(html).not.toContain("Histórico desligado e apagado.");
+    });
+
+    it("formulário alterado: o aviso do formulário, sem PUT", async () => {
+      const session = await login();
+      const response = await toggle(session, "apagar");
+      expect(response.headers.get("location")).toBe(`${portal}/conta/dados?aviso=historico_formulario_recusado`);
+      expect(puts()).toHaveLength(0);
+    });
   });
 
   it("(14) a página de confirmação: um formulário só, com um campo só, a frase a digitar e os avisos de que não há volta", async () => {
