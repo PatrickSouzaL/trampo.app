@@ -2,7 +2,7 @@
 // PUT /v1/account/analysis-history (ADR-031 §7.2 D6.5). Registradas só com a opção `account` do buildApp.
 //
 // Ordem na borda, da rejeição mais barata à mais cara: hooks globais (CORS por rota, tipo de mídia, JWT e rate limit
-// da classe `conta`, a mais estrita), no POST o bodyLimit de 256 bytes (413 sem parse) e o AccountDeleteRequestSchema
+// da classe `conta`, a mais estrita; as duas leituras curtas, a opção e o histórico, na `historico`), no POST o bodyLimit de 256 bytes (413 sem parse) e o AccountDeleteRequestSchema
 // (400: sem a frase de confirmação, nada chega ao banco), e por último o AccountService. Nenhuma das duas gasta cota
 // diária. As duas ficam fora de EXTENSION_ROUTES: a origem da extensão leva 403 na borda.
 //
@@ -186,9 +186,10 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
     },
     async (request, reply) => deleteHandler(request, reply),
   );
+  // A leitura da opção é um `select` curto a cada visita à página: na `historico`, não na `conta` (ADR-031 §7.7).
   app.get(
     ACCOUNT_ROUTES.settings,
-    { config: { rateLimit: "conta" }, schema: { response: { 200: AccountSettingsSchema } }, onSend: noStore },
+    { config: { rateLimit: "historico" }, schema: { response: { 200: AccountSettingsSchema } }, onSend: noStore },
     async (request, reply) => settingsHandler(request, reply),
   );
   app.put(
