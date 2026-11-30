@@ -972,7 +972,7 @@ export const AUTH_SCHEMA_VERSION = 1 as const;
 
 /**
  * `bodyLimit` das 3 rotas de auth, aplicado antes do parse (ADR-004 D4). O pior caso de cada pedido
- * (código e verifier de 128, ou o envelope de 1.084 caracteres) cabe com folga.
+ * (o código de 36 e o verifier de 128, ou o envelope de 1.084 caracteres) cabe com folga.
  */
 export const AUTH_BODY_MAX_BYTES = 2_048;
 
@@ -995,11 +995,20 @@ export const AccessTokenSchema = z.string().max(ACCESS_TOKEN_MAX_CHARS).regex(/^
 export const PkceVerifierSchema = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
 
 /**
- * Código de autorização do GoTrue, conferido antes da rede (ADR-004 D4, troca, passo 1). O pré-spike
- * do HITL-035 não anotou o formato (`code_e_uuid`): a forma larga fica, e o aperto para UUID espera essa
- * anotação (HITL-036 item 3 ou spike S-3), junto com os canários `CANARIO-CODE-*` do E2E (ADR-004 §4.4).
+ * A forma exata do código de autorização do GoTrue (ADR-004 D7, emenda da sessão 38; F1-AUTH-01): o
+ * `uuid.NewV4().String()` do `NewFlowState` (v2.197.0), um UUID v4 em hexadecimal minúsculo, com a variante
+ * RFC 9562. Regex linear e ancorada, sem flag. O portal guarda uma cópia (a fronteira dele não importa o
+ * `auth`), e um teste do portal prende a igualdade com este texto.
  */
-export const AuthCodeSchema = z.string().min(8).max(128).regex(/^[A-Za-z0-9-]+$/);
+export const AUTH_CODE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Código de autorização do GoTrue, conferido antes da rede (ADR-004 D4, troca, passo 1), nos três pontos de
+ * entrada: a extensão (`parseAuthRedirect`), a API (este pedido e o `gotrue-token-client`) e o portal (a cópia).
+ * Não é o `z.uuid()`, que aceita maiúsculas e outras versões: o GoTrue procura o fluxo por igualdade, então
+ * qualquer outra forma é inútil para quem a manda, e sai antes da rede.
+ */
+export const AuthCodeSchema = z.string().regex(AUTH_CODE_PATTERN);
 
 /**
  * Envelope AES-256-GCM do refresh do Supabase, que só a API abre (ADR-004 D5):
@@ -1325,6 +1334,7 @@ Fonte: `git log -- packages/contracts/src`. Todas ficaram no `schemaVersion` 1 (
 | `31f7a9b` | 2026-11-16 | F1-API-06, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) D2 a D4 | `limits.ts`: `ANALYSES_RETENTION_DAYS` (90), `ANALYSES_DAILY_ROW_CAP` (100) e `ANALYSIS_FEEDBACK_BODY_MAX_BYTES` (256). `api.ts`: `ANALYSIS_FEEDBACK_ROUTE`, o `AnalysisFeedbackParamsSchema` (só o UUID, estrito) e o `analysisFeedbackPath`, que lança fora do UUID. Nenhum schema existente muda; o teto da exportação continua 500 até a fatia 5. A seção 4 foi regerada do `src/` por script, com 10 de 10 arquivos idênticos |
 | `c72ed51` | 2026-11-28 | F1-API-06 fatia 6b, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) §7.2 D6.5 | `account.ts`: `ACCOUNT_ROUTES` ganhou `settings` (`GET /v1/account/settings`) e `analysisHistory` (`PUT /v1/account/analysis-history`); `AccountSettingsSchema` (`{ analysisHistory: boolean }`, estrito, validado na saída), `AnalysisHistoryRequestSchema` (`{ enabled: boolean }`, estrito, sem alvo no corpo) e `AnalysisHistoryResultSchema` (`ligado`, `desligado`, as duas palavras das funções do banco). `limits.ts`: `ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES` (64). Nenhum código novo no `ApiErrorCodeSchema`; o `schemaVersion` da conta continua 1 (a exportação não mudou de forma). |
 | `c1e6340` | 2026-11-27 | F1-API-06 fatia 5, [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) D5 | `limits.ts`: `ACCOUNT_EXPORT_MAX_ROWS` passa de 500 para **10.000** (a exportação paginada em páginas de 1.000, com a marca de corte só no caso impossível). O `AccountExportSchema` não muda de forma, e o `schemaVersion` continua 1 (todos os leitores estão no monorepo). Fora do `src/` (não exportada pelo pacote): a tabela `fixtures/api-errors.json` da F1-EXT-09 (`33ffed0`), um `ApiError` por código com um id de servidor, que o teste da API e o da extensão conferem. A seção 4 foi regerada do `src/` por script, com 10 de 10 arquivos idênticos |
+| `f99694a` | 2026-11-29 | F1-AUTH-01, [ADR-004-extension-auth](ADRs/ADR-004-extension-auth.md) D7 (emenda da sessão 38, A1 a A5) | `auth.ts`: `AUTH_CODE_PATTERN` novo (o UUID v4 em minúsculas, ancorado e sem flag); `AuthCodeSchema` passa de `min(8).max(128)` em `[A-Za-z0-9-]` para `z.string().regex(AUTH_CODE_PATTERN)` | A extensão e a API recusam antes da rede as formas que o GoTrue nunca emite (o mesmo caminho de recusa de antes, sem código nem texto novo); o portal mantém a cópia, presa ao texto deste arquivo por um teste. Nenhum estado guarda um código entre deploys: sem migração |
 | `159ae18` | 2026-11-29 | F1-PORTAL-06 (a rota da API), [ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md) §7.9 D9.1 | `limits.ts`: `ACCOUNT_ANALYSES_PAGE_ROWS` (20). `account.ts`: `ACCOUNT_ROUTES` ganhou `analyses` (`GET /v1/account/analyses`); `AccountAnalysesCursorSchema` (o cursor opaco, base64url de 1 a 160), `AccountAnalysesQuerySchema` (estrita, só o `cursor`), `AccountAnalysisItemSchema` (o registro mínimo e a avaliação) e `AccountAnalysesPageSchema` (até 20 itens; a opção desligada só com a lista vazia; a próxima só com a página cheia) | A API serve a página validada na saída; o portal (a página, na sessão seguinte) valida o cursor antes de repassá-lo. A extensão não alcança a rota (CORS). Nada muda para os consumidores antigos |
 
 Também entraram no pacote, sem mudar forma: os tipos `DimensionOutcome` e `AppliedImportance` (exportados para o domínio) e os comentários do SR-11 no `ScoreBreakdownEntrySchema`.

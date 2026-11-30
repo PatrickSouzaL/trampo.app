@@ -584,7 +584,7 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     const read = async () => instance.app.inject({ method: "GET", url: "/v1/account/settings", headers: auth });
     const put = async (enabled: boolean) =>
       instance.app.inject({ method: "PUT", url: "/v1/account/analysis-history", headers: { ...auth, "content-type": "application/json" }, payload: JSON.stringify({ enabled }) });
-    // Três chamadas da classe `conta` (3 por minuto, a mais estrita): ler, ligar e desligar.
+    // A leitura na classe `historico` (10 por minuto); ligar e desligar na `conta` (3 por minuto, a mais estrita).
     expect((await read()).json()).toEqual({ analysisHistory: false });
     const on = await put(true);
     expect([on.statusCode, on.headers["cache-control"]]).toEqual([204, "no-store"]);
@@ -595,14 +595,20 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     // Desligar apagou só as do dono; a do outro fica.
     expect(postgrest.analyses.map((row) => row.user_id)).toEqual([OTHER_OWNER]);
     expect(postgrest.settings.get(OWNER)).toBe(false);
-    // A 4ª chamada da conta no mesmo minuto: 429, como as outras rotas da classe.
-    expect((await read()).statusCode).toBe(429);
+    // Ler de novo depois de ligar e desligar (o HITL-050 §5: na `conta`, era a 4ª chamada e dava 429, "não lida").
+    for (let visit = 0; visit < 3; visit += 1) expect((await read()).json()).toEqual({ analysisHistory: false });
+    // A gravação continua na `conta`: a 3ª passa (desligar é idempotente), a 4ª no mesmo minuto é 429.
+    expect((await put(false)).statusCode).toBe(204);
+    expect((await put(false)).statusCode).toBe(429);
     expect(postgrest.consentCalls).toEqual([
       { owner: OWNER, name: "enable_analysis_history" },
       { owner: OWNER, name: "disable_analysis_history" },
+      { owner: OWNER, name: "disable_analysis_history" },
     ]);
-    // A classe `conta` no Redis, e nada do dono nem do token no log.
-    expect(JSON.stringify(upstash.requests.map((request) => request.commands))).toContain("rl:conta:");
+    // As duas classes no Redis, e nada do dono nem do token no log.
+    const commands = JSON.stringify(upstash.requests.map((request) => request.commands));
+    expect(commands).toContain("rl:conta:");
+    expect(commands).toContain("rl:historico:");
     for (const leak of [token, OWNER]) expect(lines.join("")).not.toContain(leak);
   });
 
@@ -1086,7 +1092,7 @@ describe("BFF de autenticação no boot (F1-API-07 07g; ADR-004 D4 a D8)", () =>
     const instance = bootAuth();
     const refreshToken = sealedEnvelope(nowSeconds() - 60, nowSeconds() - 60);
     gotrue.mode = { kind: "lento", delayMs: 1_500 };
-    const codes = ["a1b2c3d4-0001", "a1b2c3d4-0002", "a1b2c3d4-0003", "a1b2c3d4-0004"];
+    const codes = ["a1b2c3d4-0001-4000-8000-000000000001", "a1b2c3d4-0002-4000-8000-000000000002", "a1b2c3d4-0003-4000-8000-000000000003", "a1b2c3d4-0004-4000-8000-000000000004"];
     for (const code of codes) gotrue.addFlow(code, VERIFIER);
     const waitTokenCalls = async (n: number): Promise<void> => {
       const deadline = Date.now() + HAPPY_PATH_TIMEOUT_MS;
@@ -1139,7 +1145,7 @@ describe("BFF de autenticação no boot (F1-API-07 07g; ADR-004 D4 a D8)", () =>
     expect((await post(instance, "refresh", { schemaVersion: 1, refreshToken: ok.refreshToken })).statusCode).toBe(401);
     // 503: o GoTrue responde 500 (não recebeu).
     gotrue.mode = { kind: "responde", status: 500, body: "{}" };
-    expect((await post(instance, "exchange", exchangeBody("ffffffff-0000"))).statusCode).toBe(503);
+    expect((await post(instance, "exchange", exchangeBody("ffffffff-0000-4000-8000-000000000000"))).statusCode).toBe(503);
     gotrue.mode = { kind: "normal" };
     // 429: o limitador local da troca (já foram 2 trocas no minuto).
     let limited = 0;

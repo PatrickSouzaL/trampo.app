@@ -15,16 +15,24 @@
 // - A opção do histórico (ADR-031 §7.2 D6.5): a leitura só sai revalidada pelo `AccountSettingsSchema` (a falha nunca
 //   vira "desligada"); no `PUT`, só o 204 é sucesso, só o booleano exato sai, e o que não prova que nada mudou (prazo,
 //   5xx, resposta cortada ou fora da tabela) é `nao_confirmado`: desligar pode ter apagado.
+// - O histórico (ADR-031 §7.10 D10.6): a página só sai revalidada pelo `AccountAnalysesPageSchema`, e o cursor fora da
+//   forma não sai daqui (`cursor_recusado`, sem rede; o 400 da API também). A avaliação vai pelo `analysisFeedbackPath`
+//   (o id fora do UUID não vira caminho) com o corpo do `AnalysisFeedbackRequestSchema`; só o 204 é sucesso, o 404
+//   `PROIBIDO` é `nao_encontrada` (a análise que não está guardada, sem oráculo), e o que não prova que nada foi gravado
+//   é `nao_confirmado` (o upsert é idempotente).
 import {
   ACCOUNT_DELETE_CONFIRMATION,
   ACCOUNT_ROUTES,
   ACCOUNT_SCHEMA_VERSION,
+  AccountAnalysesCursorSchema,
+  AccountAnalysesPageSchema,
   AccountExportSchema,
   AccountSettingsSchema,
+  type AccountAnalysesPage,
   type AccountExport,
   type AccountSettings,
 } from "@trampo/contracts/account";
-import { ApiErrorSchema } from "@trampo/contracts/api";
+import { AnalysisFeedbackRequestSchema, ApiErrorSchema, analysisFeedbackPath, type AnalysisFeedbackRequest } from "@trampo/contracts/api";
 import { ACCESS_TOKEN_MAX_CHARS, CRITERIA_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import { UserCriteriaSchema, type UserCriteria } from "@trampo/contracts/user-criteria";
 
@@ -63,6 +71,20 @@ export type AccountSettingsResult =
 export type AnalysisHistoryFailure = "recusado" | "nao_recebido" | "nao_confirmado";
 export type AnalysisHistoryResult = { readonly ok: true } | { readonly ok: false; readonly reason: AnalysisHistoryFailure };
 
+/** `cursor_recusado`: o cursor fora da forma (sem rede) ou o 400 da API; `recusado`: o 401; o resto, `nao_recebido`. */
+export type AnalysesReadResult =
+  | { readonly ok: true; readonly page: AccountAnalysesPage }
+  | { readonly ok: false; readonly reason: "cursor_recusado" | "recusado" | "nao_recebido" };
+
+/**
+ * - `recusado`: 401 da API (a sessão decide pela renovação forçada; nada foi gravado);
+ * - `nao_encontrada`: 404 `PROIBIDO`, a análise não está guardada (ou não é do dono: a API não distingue);
+ * - `nao_recebido`: a API não chegou a tentar (conexão recusada, redirecionamento, 429, corpo recusado);
+ * - `nao_confirmado`: prazo, 5xx, resposta cortada ou fora da tabela. Não prova nada.
+ */
+export type FeedbackFailure = "recusado" | "nao_encontrada" | "nao_recebido" | "nao_confirmado";
+export type FeedbackResult = { readonly ok: true } | { readonly ok: false; readonly reason: FeedbackFailure };
+
 export interface ApiClient {
   /** `criteria: null` quando o usuário nunca salvou (409 `CRITERIOS_NAO_CONFIGURADOS`). */
   readCriteria(accessToken: string, signal?: AbortSignal): Promise<CriteriaReadResult>;
@@ -76,6 +98,10 @@ export interface ApiClient {
   readSettings(accessToken: string, signal?: AbortSignal): Promise<AccountSettingsResult>;
   /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Uma chamada só, só com o booleano exato. */
   setAnalysisHistory(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
+  /** Uma página do histórico (a primeira com `cursor: null`), revalidada pelo contrato. Uma chamada só. */
+  readAnalyses(accessToken: string, cursor: string | null, signal?: AbortSignal): Promise<AnalysesReadResult>;
+  /** A avaliação de uma análise do dono do token. Uma chamada só, com o corpo do contrato. */
+  sendFeedback(accessToken: string, analysisId: string, request: AnalysisFeedbackRequest, signal?: AbortSignal): Promise<FeedbackResult>;
 }
 
 export const API_CLIENT_POLICY = Object.freeze({
@@ -106,6 +132,9 @@ const writeFailure = (reason: CriteriaWriteFailure): CriteriaWriteResult => ({ o
 const DELETED = Object.freeze({ ok: true } as const);
 const SWITCHED = Object.freeze({ ok: true } as const);
 const historyFailure = (reason: AnalysisHistoryFailure): AnalysisHistoryResult => ({ ok: false, reason });
+const CURSOR_REFUSED = Object.freeze({ ok: false, reason: "cursor_recusado" } as const);
+const RATED = Object.freeze({ ok: true } as const);
+const feedbackFailure = (reason: FeedbackFailure): FeedbackResult => ({ ok: false, reason });
 const deleteFailure = (reason: AccountDeleteFailure): AccountDeleteResult => ({ ok: false, reason });
 /** O corpo fixo da exclusão: quem conferiu a frase digitada foi a DAL; nada do pedido do navegador entra aqui. */
 const DELETE_BODY = JSON.stringify({ schemaVersion: ACCOUNT_SCHEMA_VERSION, confirmation: ACCOUNT_DELETE_CONFIRMATION });
@@ -119,6 +148,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const deleteEndpoint = new URL(ACCOUNT_ROUTES.delete, config.apiOrigin);
   const settingsEndpoint = new URL(ACCOUNT_ROUTES.settings, config.apiOrigin);
   const historyEndpoint = new URL(ACCOUNT_ROUTES.analysisHistory, config.apiOrigin);
+  const analysesEndpoint = new URL(ACCOUNT_ROUTES.analyses, config.apiOrigin);
   const timeoutMs = config.timeoutMs ?? API_CLIENT_POLICY.timeoutMs;
   const exportTimeoutMs = config.exportTimeoutMs ?? API_CLIENT_POLICY.exportTimeoutMs;
 
@@ -264,6 +294,56 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return historyFailure("nao_recebido");
       if (response.status === 429 && code === "LIMITE_DE_TAXA") return historyFailure("nao_recebido");
       return historyFailure("nao_confirmado");
+    },
+
+    async readAnalyses(accessToken, cursor, signal) {
+      // O cursor adulterado nunca sai do portal (PH3).
+      if (cursor !== null && !AccountAnalysesCursorSchema.safeParse(cursor).success) return CURSOR_REFUSED;
+      if (!validToken(accessToken)) return READ_NOT_RECEIVED;
+      const target = new URL(analysesEndpoint);
+      if (cursor !== null) target.searchParams.set("cursor", cursor);
+      const response = await call("GET", { authorization: `Bearer ${accessToken}`, accept: "application/json" }, null, signal, target);
+      // A leitura não tem efeito: prazo, aborto e socket cortado são só "não recebido".
+      if (!(response instanceof Response)) return READ_NOT_RECEIVED;
+      if (response.status === 200) {
+        try {
+          const parsed = AccountAnalysesPageSchema.safeParse(await readJson(response, API_CLIENT_POLICY.maxResponseBytes));
+          return parsed.success ? { ok: true, page: parsed.data } : READ_NOT_RECEIVED;
+        } catch {
+          return READ_NOT_RECEIVED;
+        }
+      }
+      const code = await apiErrorCode(response);
+      if (response.status === 400 && code === "PAYLOAD_INVALIDO") return CURSOR_REFUSED;
+      return response.status === 401 && code === "NAO_AUTENTICADO" ? READ_REFUSED : READ_NOT_RECEIVED;
+    },
+
+    async sendFeedback(accessToken, analysisId, request, signal) {
+      const sent = AnalysisFeedbackRequestSchema.safeParse(request);
+      if (!sent.success || !validToken(accessToken)) return feedbackFailure("nao_recebido");
+      let path: string;
+      try {
+        // Só o UUID vira caminho: nada do formulário escolhe a rota.
+        path = analysisFeedbackPath(analysisId);
+      } catch {
+        return feedbackFailure("nao_recebido");
+      }
+      const headers = { authorization: `Bearer ${accessToken}`, accept: "application/json", "content-type": "application/json" } as const;
+      const response = await call("POST", headers, JSON.stringify(sent.data), signal, new URL(path, config.apiOrigin));
+      if (!(response instanceof Response)) return feedbackFailure(response === "nao_conectou" ? "nao_recebido" : "nao_confirmado");
+      if (response.status === 204) {
+        await discard(response);
+        return RATED;
+      }
+      const code = await apiErrorCode(response);
+      // A análise que não está guardada e a de outro dono dão o mesmo 404 (ADR-031 D4).
+      if (response.status === 404 && code === "PROIBIDO") return feedbackFailure("nao_encontrada");
+      // A borda da API responde estes antes de chegar ao banco: nada foi gravado.
+      if (response.status === 401 && code === "NAO_AUTENTICADO") return feedbackFailure("recusado");
+      if ((response.status === 400 || response.status === 415) && code === "PAYLOAD_INVALIDO") return feedbackFailure("nao_recebido");
+      if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return feedbackFailure("nao_recebido");
+      if (response.status === 429 && code === "LIMITE_DE_TAXA") return feedbackFailure("nao_recebido");
+      return feedbackFailure("nao_confirmado");
     },
   };
 }

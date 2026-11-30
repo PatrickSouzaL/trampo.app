@@ -115,9 +115,9 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
 
   it("db: o start deixa de fora tudo que o test:db não usa", () => {
     const start = /supabase start -x (\S+)/.exec(runs(jobs["db"]))?.[1]?.split(",") ?? [];
-    expect(start.sort()).toEqual(
-      ["edge-runtime", "imgproxy", "logflare", "mailpit", "postgres-meta", "realtime", "storage-api", "studio", "supavisor", "vector"],
-    );
+    expect(start.sort()).toEqual(["edge-runtime", "imgproxy", "logflare", "postgres-meta", "realtime", "storage-api", "studio", "supavisor", "vector"]);
+    // F1-AUTH-01 (ADR-004 D7, emenda da sessão 38; A4): o código real do PKCE vem do fluxo de e-mail, lido no Mailpit.
+    expect(start).not.toContain("mailpit");
     expect(start).not.toContain("gotrue");
     expect(start).not.toContain("postgrest");
     expect(start).not.toContain("kong");

@@ -71,11 +71,12 @@ describe("parseAuthRedirect: a forma exata", () => {
     expect(parse(`${REDIRECT}?code=${CODE}&st=${STATE}#`)).toEqual(ok);
   });
 
-  test("código no limite do contrato (8 e 128) passa; fora dele, recusado", () => {
-    expect(parse(`${REDIRECT}?code=abcdefgh&st=${STATE}`)).toEqual({ ok: true, code: "abcdefgh" });
-    expect(parse(`${REDIRECT}?code=${"a".repeat(128)}&st=${STATE}`)).toEqual({ ok: true, code: "a".repeat(128) });
-    expect(parse(`${REDIRECT}?code=abcdefg&st=${STATE}`)).toEqual(recusado);
-    expect(parse(`${REDIRECT}?code=${"a".repeat(129)}&st=${STATE}`)).toEqual(recusado);
+  test("só o UUID v4 em minúsculas passa (F1-AUTH-01, ADR-004 D7): a forma larga antiga, a maiúscula, a versão 1, 35 e 37, recusados", () => {
+    const v4 = "0f1e2d3c-4b5a-4968-8776-5a4b3c2d1e0f";
+    expect(parse(`${REDIRECT}?code=${v4}&st=${STATE}`)).toEqual({ ok: true, code: v4 });
+    for (const code of ["abcdefgh", "a".repeat(128), v4.toUpperCase(), `${v4.slice(0, 14)}1${v4.slice(15)}`, v4.slice(1), `${v4}a`, `%20${v4}`]) {
+      expect(parse(`${REDIRECT}?code=${code}&st=${STATE}`), code).toEqual(recusado);
+    }
   });
 });
 

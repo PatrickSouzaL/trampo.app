@@ -168,3 +168,19 @@ export const DELETE_USER_ANALYSES_SQL = `
 with gone as (delete from public.analyses where user_id = :'uid'::uuid returning id)
 select json_build_object('linhas', count(*)) from gone;
 `;
+
+/**
+ * Uma avaliação `discordo` com o motivo `nota_alta_demais` em cada 3ª análise do usuário `:'uid'`, na ordem do
+ * histórico (ADR-031 §7.10): a página só pode trazer as avaliações dos ids dela, pelo `in.(…)`.
+ */
+export const PLANT_FEEDBACK_EVERY_THIRD_SQL = `
+with ranked as (
+  select id, user_id, row_number() over (order by created_at desc, id desc) as position
+  from public.analyses where user_id = :'uid'::uuid
+), planted as (
+  insert into public.analysis_feedback (analysis_id, user_id, agreement, reason)
+  select id, user_id, 'discordo', 'nota_alta_demais' from ranked where position % 3 = 0
+  returning analysis_id
+)
+select json_build_object('linhas', count(*)) from planted;
+`;

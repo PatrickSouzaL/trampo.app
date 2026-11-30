@@ -9,7 +9,7 @@ import { redirect } from "next/navigation";
 
 import { COOKIE_NAMES, readCookie } from "../../../server/cookies";
 import { SESSION_STATE_HEADER } from "../../../server/edge";
-import { ACCOUNT_NOTICES, ACCOUNT_PAGE_TEXTS } from "../../../server/notices";
+import { ACCOUNT_NOTICES, ACCOUNT_PAGE_TEXTS, HISTORY_PAGE_TEXTS } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
 import { getPortalAccount } from "../../../server/runtime";
 
@@ -46,6 +46,9 @@ export default async function Dados({ searchParams }: PageProps<"/conta/dados">)
         ) : view.history ? (
           <>
             <p data-historico-estado="ligado">{ACCOUNT_PAGE_TEXTS.historicoLigado}</p>
+            <a href="/conta/analises" className="underline">
+              {HISTORY_PAGE_TEXTS.linkHistorico}
+            </a>
             <p data-historico-aviso="desligar">{ACCOUNT_PAGE_TEXTS.historicoAvisoDesligar}</p>
             <form method="post" action="/conta/dados/historico">
               <input type="hidden" name="historico" value="desligar" />

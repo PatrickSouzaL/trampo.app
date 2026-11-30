@@ -59,8 +59,13 @@ const AccessTokenSchema = z.string().max(GOTRUE_POLICY.accessTokenMaxChars).rege
 const RefreshTokenSchema = z.string().min(1).max(GOTRUE_POLICY.refreshTokenMaxChars);
 /** RFC 7636 §4.1. */
 const VerifierSchema = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
-/** A forma larga do código do GoTrue (a mesma do `AuthCodeSchema` do contrato). */
-const AuthCodeSchema = z.string().min(8).max(128).regex(/^[A-Za-z0-9-]+$/);
+/**
+ * A forma exata do código do GoTrue, o UUID v4 em minúsculas (F1-AUTH-01; ADR-004 D7, emenda da sessão 38): a cópia
+ * do `AUTH_CODE_PATTERN` do contrato, porque o portal não importa o `@trampo/contracts/auth` (a regra
+ * `portal-contracts-subpaths`). O `gotrue.test.ts` lê o texto do contrato e prende a igualdade.
+ */
+export const AUTH_CODE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const AuthCodeSchema = z.string().regex(AUTH_CODE_PATTERN);
 
 /** O 200 do GoTrue; as chaves extras (`user`, `provider_token`…) são descartadas pela projeção. */
 const TokenResponseSchema = z.object({

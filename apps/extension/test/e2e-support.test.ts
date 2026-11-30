@@ -64,7 +64,7 @@ describe("canários (ADR-004 §4.4): nascem em tempo de execução, na forma dos
 
   test("código no AuthCodeSchema e texto de erro do IdP, únicos a cada chamada", () => {
     expect(AuthCodeSchema.safeParse(newCodeCanary()).success).toBe(true);
-    expect(newCodeCanary()).toMatch(/^CANARIO-CODE-[0-9a-f-]{36}$/);
+    expect(newCodeCanary()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(newErrorCanary()).toMatch(/^CANARIO-ERR-[0-9a-f-]{36}$/);
     expect(newCodeCanary()).not.toBe(newCodeCanary());
   });
@@ -428,7 +428,7 @@ describe("fake-servers: Supabase falso e chromiumapp", () => {
     const flow = await swAuthorize();
     const ok = await call(port, { path: `/auth/v1/authorize?${flow.query.toString()}`, headers: { "sec-fetch-mode": "navigate" } });
     expect(ok.status).toBe(302);
-    expect(String(ok.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=CANARIO-CODE-[0-9a-f-]{36}&st=${flow.state}$`));
+    expect(String(ok.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}&st=${flow.state}$`));
     flow.query.set("code_challenge_method", "plain");
     expect((await call(port, { path: `/auth/v1/authorize?${flow.query.toString()}` })).status).toBe(400);
     expect((await call(port, { path: "/auth/v1/token?grant_type=pkce", method: "POST", headers: { origin: ORIGIN, authorization: "Bearer x" } })).status).toBe(404);
@@ -507,7 +507,7 @@ describe("fake-servers: canal de controle", () => {
       expect((await roteiro(body)).status, body).toBe(400);
     }
     // Nenhuma das recusas armou o roteiro.
-    expect(codeOf(createLocation(env, (await swAuthorize()).query))).toMatch(/^CANARIO-CODE-/);
+    expect(codeOf(createLocation(env, (await swAuthorize()).query))).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(env.state().auth.roteiro).toEqual([]);
 
     expect((await roteiro('{"authorize":"cancelar"}'.padEnd(256))).status).toBe(204);
@@ -650,7 +650,7 @@ describe("fake-servers: o 302 segurado", () => {
     expect(env.release()).toBe(1);
     const released = await held;
     expect(released.status).toBe(302);
-    expect(String(released.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=CANARIO-CODE-`));
+    expect(String(released.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=[0-9a-f]{8}-`));
     expect(env.state().segurados).toBe(0);
 
     env.script({ authorize: "segurar" });

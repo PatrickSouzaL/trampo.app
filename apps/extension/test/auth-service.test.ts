@@ -17,7 +17,7 @@ import type { SessaoView } from "../src/messaging/protocol";
 
 const SUPABASE = "https://projeto.supabase.test";
 const REDIRECT = "https://idextensao.chromiumapp.org/auth";
-const CODE = "CANARIO-CODE-1234";
+const CODE = "ca7a110c-0de0-4c0d-8e12-000000001234";
 const T0 = 1_700_000_000_000;
 const TOKEN_1 = "CANARIO.TOKEN.um";
 const TOKEN_2 = "CANARIO.TOKEN.dois";

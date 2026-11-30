@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { GOTRUE_POLICY, createGotrueClient, type GotrueClient } from "../../src/server/gotrue";
+import { AUTH_CODE_PATTERN, GOTRUE_POLICY, createGotrueClient, type GotrueClient } from "../../src/server/gotrue";
 import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "../support/fake-gotrue";
 
 const PUBLISHABLE = ["sb", "publishable", "p".repeat(24)].join("_");
@@ -84,11 +85,29 @@ describe("exchangePkce", () => {
   it.each([
     ["código curto", "abc", VERIFIER],
     ["código com caractere fora", "abc_defgh", VERIFIER],
-    ["verifier curto", "abcdefgh", "v".repeat(42)],
-    ["verifier com caractere fora", "abcdefgh", "v".repeat(42) + "+"],
+    // F1-AUTH-01 (ADR-004 D7, emenda da sessão 38; A2): só o UUID v4 em minúsculas que o GoTrue emite sai daqui.
+    ["código na forma larga antiga", "abcdefgh", VERIFIER],
+    ["código em maiúsculas", "5D4C3B2A-1F0E-4D9C-8B7A-6F5E4D3C2B1A", VERIFIER],
+    ["código na versão 1", "5d4c3b2a-1f0e-1d9c-8b7a-6f5e4d3c2b1a", VERIFIER],
+    ["código de 35", "d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a", VERIFIER],
+    ["código de 37", "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1aa", VERIFIER],
+    ["código com espaço na ponta", " 5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a", VERIFIER],
+    ["verifier curto", "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a", "v".repeat(42)],
+    ["verifier com caractere fora", "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a", "v".repeat(42) + "+"],
   ])("entrada fora da forma nem sai daqui: %s", async (_caso, code, verifier) => {
     expect(await client.exchangePkce(code, verifier)).toEqual({ ok: false, reason: "nao_recebido" });
     expect(fake.requests).toHaveLength(0);
+  });
+});
+
+describe("a cópia da forma do código (F1-AUTH-01; A5: a cópia do portal divergente)", () => {
+  it("é a regex do contrato, letra por letra: o portal não importa o `auth` (portal-contracts-subpaths), e este teste lê o texto", () => {
+    const source = readFileSync(new URL("../../../../packages/contracts/src/auth.ts", import.meta.url), "utf8");
+    const declared = /^export const AUTH_CODE_PATTERN = (\/.+\/[a-z]*);\r?$/m.exec(source)?.[1];
+    expect(declared).toBeDefined();
+    expect(String(AUTH_CODE_PATTERN)).toBe(declared);
+    expect(AUTH_CODE_PATTERN.test("5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a")).toBe(true);
+    expect(AUTH_CODE_PATTERN.test("5D4C3B2A-1F0E-4D9C-8B7A-6F5E4D3C2B1A")).toBe(false);
   });
 });
 

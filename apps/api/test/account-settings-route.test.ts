@@ -140,11 +140,13 @@ describe("registro (ADR-031 §7.2 D6.5)", () => {
     expectApiError(await setHistory(bare), 404, "PROIBIDO");
   });
 
-  test("as duas na classe `conta`, e nenhuma gasta cota diária", async () => {
+  test("a leitura na classe `historico` e a gravação na `conta`, e nenhuma gasta cota diária (ADR-031 §7.7)", async () => {
+    // A leitura é um `select` curto, feito a cada visita à página: na `conta` (3 por minuto, contando as negadas), ligar,
+    // voltar e recarregar duas vezes já mostrava a opção como "não lida" (HITL-050 §5).
     const { app, rate, quota } = settingsApp();
     await readSettings(app);
     await setHistory(app);
-    expect(rate.calls.map((call) => call.rateClass)).toEqual(["conta", "conta"]);
+    expect(rate.calls.map((call) => call.rateClass)).toEqual(["historico", "conta"]);
     expect(quota.calls).toHaveLength(0);
   });
 
