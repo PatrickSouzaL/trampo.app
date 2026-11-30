@@ -268,7 +268,7 @@ E mais:
 - O pacote `@trampo/ci-policy` prova por teste que a allowlist só tem valores exatos (`^…$`).
 - Uma fixture de teste com cara de chave **nasce em tempo de execução**, nunca escrita no arquivo.
 
-## 6. Hospedagem (S-5, proposta)
+## 6. Hospedagem (S-5, aceita na sessão 39)
 
 Até aqui, o portal e a API só rodaram na sua máquina. O [ADR-030-hosting](../arquitetura/ADRs/ADR-030-hosting.md) propõe onde eles vão morar, sem custo:
 - **a API** num processo de verdade (não numa função que liga e desliga) no **Koyeb**, em Washington, D.C.;
@@ -287,5 +287,9 @@ Até aqui, o portal e a API só rodaram na sua máquina. O [ADR-030-hosting](../
 - **a imagem:** um contêiner só com o código compilado e as dependências de produção, sem `.env`, sem testes e sem as ferramentas de lint, rodando sem privilégio. O CI constrói e varre a imagem a cada PR, mas nunca a publica: o deploy da Fase 1 é feito pelo humano, da estação;
 - **as métricas:** a cada 15 minutos, no fim de um pedido, uma linha de log com os contadores (nenhum identificador);
 - **a sonda:** uma imagem pequena, sem nenhum segredo, que mede o IP, o caminho e o SSE no Cloud Run antes do deploy real (*hospedagem-s5* §7).
+
+**Atualização (sessão 39): a sonda confirmou, e o deploy real ficou pronto no papel.** No Cloud Run, um `X-Forwarded-For` inventado pelo cliente chegou à esquerda, com o IP real no fim: o modo `ultimo-xff` vale. O SSE chegou pedaço por pedaço, a partida a frio levou 1,4 s e o custo do mês ficou em R$ 0,00. O passo a passo do deploy real (a API, o portal e a extensão), com as últimas conferências no ambiente de verdade, está no *deploy-real*.
+
+**O código do login, na forma exata (sessão 39):** o código que o Supabase Auth devolve depois do login é sempre um UUID v4 em letras minúsculas. A extensão, a API e o portal recusam qualquer outra forma antes de mandar o pedido, e o CI confere esse formato com um código de verdade, gerado pelo login por e-mail da pilha local (o Mailpit é a caixa de correio de mentira dessa pilha).
 
 Próximo: [03-mapa-completo-de-arquivos](03-mapa-completo-de-arquivos.md).

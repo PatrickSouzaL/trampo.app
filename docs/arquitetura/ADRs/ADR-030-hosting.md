@@ -2,7 +2,7 @@
 tipo: adr
 id: ADR-030
 titulo: "Hospedagem do portal e da API (S-5): a API num processo longo no Koyeb (Washington, D.C.) atrás da Cloudflare com um segredo de borda, o portal no Vercel (iad1), tudo perto do Supabase e do Upstash em us-east-1; o IP do cliente pelo CF-Connecting-IP só com a borda provada; implantação só do master; anéis de chave disjuntos por plataforma"
-status: proposto
+status: aceito
 aprovacao: "Desenho técnico interno ([ARCHITECT] + [APPSEC], sem veto, 14 condições). A escolha de provedor, o domínio e as contas são do humano (HITL-047, com a sonda de medição antes do aceite). Nenhum código de infraestrutura nesta sessão."
 data: 2026-11-16
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)"]
@@ -226,3 +226,26 @@ O Koyeb não publica as faixas da borda (F2), então o `TRUST_PROXY` com CIDR ex
 - **S-5b:** o `Dockerfile` da API e o job `image` do CI (commit `16dbcae`; condição 8, [ADR-019-ci-github-actions](ADR-019-ci-github-actions.md) emenda da sessão 36), a imagem da sonda `apps/probe` (commit `63a1c27`) e o resumo de telemetria no fim do pedido (commit `46ca1a5`; condições 13 e 16, [ADR-010-log-allowlist-and-telemetry](ADR-010-log-allowlist-and-telemetry.md) emenda da sessão 36). Mutações I-/W- 25/25, P- 10/10 e T- 21/21.
 - **A sonda ecoa a última entrada e o número de entradas**, não o valor inteiro do `X-Forwarded-For` (o §8.4 dizia "e do valor inteiro"): o número de entradas e a última bastam para provar que o valor forjado ficou à esquerda, e o IP de quem mede não vai a log nenhum. O caminho cru vem pela rota `/caminho/*` (condição 18 medida antes do deploy da API).
 - **Ainda não mudou:** o `keepAliveTimeout` (D8) espera a taxa de 502 da sonda; o modo `ultimo-xff` só liga em produção depois do `ultima_e_forjada: não` da sonda; o status do ADR continua `proposto` até a parte 3 do *HITL-QUEUE §HITL-047* (condição 14). Os comandos exatos estão no *hospedagem-s5* §7.
+
+### 8.6 Emenda da sessão 39 (2026-11-29): a sonda no Cloud Run (HITL-047 parte 3) e o aceite
+**Números declarados pelo humano** (*HITL-QUEUE §HITL-047*; a URL do serviço e o IP de quem mediu nunca vieram ao chat), também no *spike-metrics* §6:
+
+| Medida | Valor | Leitura |
+|---|---|---|
+| `GET /health` do Brasil, 20 pedidos | p50 297 ms, p95 406 ms | Acima dos 150 ms de rede do ADR-001 §8: o `curl.exe` abre conexão e TLS novos a cada pedido (3 viagens de cerca de 148 ms, a L1 do S-3). **Desvio aceito:** a análise é dominada pelo LLM (até 12 s), e o navegador reusa a conexão |
+| `X-Forwarded-For` forjado | 2 entradas; a última não é a forjada | O GFE acrescenta o IP de quem chamou à direita. **O modo `ultimo-xff` está liberado para o deploy real** (D2), com `API_BEHIND_PROXY=true` e `TRUST_PROXY=false` |
+| `Forwarded` e `X-Real-IP` | `Forwarded` presente; `X-Real-IP` ausente | A API não lê nenhum dos dois (cuidado 42: um teste lê o código) |
+| `/caminho/a/../b` | 302, corpo vazio | O GFE normaliza o `..` e redireciona: o pedido não chega ao contêiner |
+| `/caminho/a%2Fb` e `/caminho//dupla` | 200, o caminho cru intacto | Chegam crus: a regex do caminho cru do `cors.ts` os recusa, como provado por socket real na sessão 34 |
+| `/caminho/%41` | 200, `/caminho/A` | O GFE decodifica caracteres não reservados (F12). O roteador e a regex veem o **mesmo** caminho decodificado, e um `A` decodificado não forma `/`, `.` nem `%`: a regex continua valendo (**condição 18 conforme**, com a conferência na rota de feedback real no deploy) |
+| SSE sintético de 45 s | 45 pedaços, maior intervalo 1.080 ms, 45,4 s | Sem *buffer* (**condição 7 conforme**) |
+| Partida a frio depois de 20 min | 1.355 ms | Dentro dos 5 s (cabe nos 10 s do status da extensão) |
+| Retenção de logs | Cloud Logging `_Default` 30 dias; Supabase 1 dia | O registro de pedidos do próprio Cloud Run (`httpRequest`) guarda o IP e o caminho por 30 dias (T54): o deploy real exclui esse log do *bucket* (condição 19) |
+| Custo do mês | R$ 0,00 | Dentro do nível gratuito |
+| Pedidos espaçados de 6 s (o `keepAliveTimeout`, D8) | **não veio** (fora do recorte copiado) | Sem a medida, o `keepAliveTimeout` **não muda**; a medida se repete contra o `/health` da API no deploy real |
+| HSTS e *previews* do Vercel (condições 4 e 6) | **não medidos** (o humano dispensou o projeto de teste) | Conferidos no deploy real do portal |
+
+**Decisões (`[ARCHITECT]` + `[APPSEC]`, sem veto):**
+- **Aceite (condição 14):** o ADR passa a `aceito` para a API no Cloud Run `us-east4` e o portal no Vercel. Três conferências ficam para o runbook do deploy real (*HITL-QUEUE §HITL-052*), antes de qualquer usuário além do humano: o D8 (os pedidos espaçados contra o `/health` da API; com algum não 200, a emenda do `keepAliveTimeout` entra antes do uso), as condições 4 e 6 no Vercel (os *previews* desligados e um só `Strict-Transport-Security`) e a 18 na rota de feedback de verdade (`..`, `%2F` e `//` dão 403 ou 404).
+- **Condição nova 19 (`[APPSEC]`):** o registro de pedidos do Cloud Run (`run.googleapis.com/requests`) guarda o IP do usuário e o caminho (com o id da análise) por 30 dias. O deploy real cria um filtro de exclusão no *bucket* `_Default` para esse log; os logs da própria API (a lista fechada do ADR-010) continuam. Linha nova na §9 do [threat-model](../threat-model.md) até a exclusão conferida.
+- **O `Forwarded` presente** não muda nada: só a última entrada do `X-Forwarded-For` é lida, pelo `request.clientIp`.

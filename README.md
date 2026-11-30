@@ -191,10 +191,9 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 | `POST /v1/analyze` com SSE, critérios, avaliação da análise e as rotas da conta | ✅ concluído |
 | BFF de login da extensão (troca, renovação e logout) | ✅ concluído |
 | Extensão: captura, extratores, Side Panel, login, envio e o "concordo/discordo" (F1-EXT-10) | ✅ no código, com E2E no Edge. O bloco final do spike S-3 roda depois do deploy real |
-| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código e no CI (job `db` com 231 passed). A migration do consentimento no projeto real é uma ação humana pendente |
-| Portal: login, critérios, sair de todos, exportar e excluir a conta e a opção do histórico | ✅ concluído |
-| Portal: a página do histórico (`/conta/analises`) | 🟡 a rota da API pronta (`GET /v1/account/analyses`); a página é o próximo passo |
-| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no código. A sonda no Cloud Run e o deploy real são ações humanas |
-| `AuthCodeSchema` como UUID (F1-AUTH-01) | 📐 desenho pronto; o código vem a seguir |
+| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código, no CI (job `db` com 231 passed; o próximo PR leva 239) e no projeto real (as duas migrations aplicadas e conferidas) |
+| Portal: login, critérios, sair de todos, exportar e excluir a conta, a opção do histórico e a página do histórico (`/conta/analises`, com a avaliação pelo portal) | ✅ no código, com E2E no Edge |
+| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no código; a sonda no Cloud Run confirmou o modo de IP e o SSE. O deploy real é a próxima ação humana, com o runbook pronto |
+| O código do login na forma exata, o UUID v4 em minúsculas (F1-AUTH-01) | ✅ no código, nos três pontos de entrada; o CI confere o formato com um código real da pilha local |
 | Gate de evals no CI, build de loja da extensão | ⏳ pendente |
 | Planos, cobrança, loja, Firefox, busca automática local, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |

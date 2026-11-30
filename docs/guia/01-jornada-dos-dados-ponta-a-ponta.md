@@ -390,6 +390,8 @@ A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, **só s
 
 - **Guardar o meu histórico (ou não):** a página mostra a opção (desligada até você ligar) e um botão. Ligar grava o seu consentimento (a data é do banco); desligar avisa **antes do clique** que apaga tudo, e o aviso "histórico apagado" só aparece quando a API confirma. Se a API não confirmar, a página diz "não confirmado" e pede para recarregar.
 
+- **Ver o meu histórico:** a página **Seu histórico de análises** lista as análises guardadas, 20 por página, da mais nova para a mais velha, com a data no horário de Brasília, a nota, o veredito e a sua avaliação. Cada linha tem "Concordo" e "Discordo" (com um motivo opcional): o servidor do portal manda a avaliação à mesma rota que o Side Panel usa, com o token da sua sessão, e volta à mesma página. Com a opção desligada, a página só convida a ligá-la.
+
 - **Baixar meus dados:** o servidor do portal pede à API o `GET /v1/account/export` com o token da sua sessão. A API lê os critérios (decifrando a pretensão) e as duas listas com a RLS valendo, monta um documento, confere contra o contrato (`AccountExportSchema`) e só então responde. Se uma das leituras falhar, não sai arquivo nenhum: nunca um arquivo pela metade parecendo completo. No navegador, ele chega como download (`trampo-meus-dados.json`), sem passar por URL nem cache.
 - **Excluir minha conta:** página de confirmação, frase digitada, e um `POST /v1/account/delete`. A API chama a função `delete_own_account` do banco com o seu próprio token. Em uma transação, a conta, as sessões e todos os seus dados somem. A extensão e os outros navegadores saem sozinhos em até 15 minutos, quando o token deles vencer.
 

@@ -215,3 +215,5 @@ O balde por IP do D4 (Redis, depois do JWT) e o do limitador local do D10 (memó
 
 ## Emenda da sessão 38 (2026-11-29): a classe `historico` (ADR-031 §7.9 D9.4)
 - `historico`: **10 por minuto por usuário e 30 por IP**, para o `GET /v1/account/analyses` (o histórico no portal). A `conta` (3/10) é estrita demais para paginar: cada página faz até 3 leituras curtas (a opção, as análises e as avaliações). Presa no `limit-policy.test.ts`, e a lista fechada do `RateLimitGuard` (o `limit-guards.ts`) ganhou a classe. A mais estrita continua `conta`.
+## Emenda da sessão 39 (2026-11-29): a leitura da opção do histórico na classe `historico` ([ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) §7.7)
+- O `GET /v1/account/settings` sai da `conta` e vai para a `historico` (10/30). Na `conta` (3/10), ver a página "Seus dados", mudar a opção e voltar a ela gastavam o minuto, e a página mostrava a opção como "não lida" (o §5 do HITL-050). O `PUT /v1/account/analysis-history`, a exportação e a exclusão continuam na `conta`. Presa no `account-settings-route.test.ts` e no `compose-app.test.ts`. Commit `d89c4b8`.
