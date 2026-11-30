@@ -36,8 +36,11 @@ export function newEnvelopeCanary(): EnvelopeCanary {
   return { envelope: `r1.e2e.${base64url(randomBytes(12))}.${cipher}.${base64url(randomBytes(16))}`, cipher };
 }
 
-/** Código de autorização falso, na forma do `AuthCodeSchema`. */
-export const newCodeCanary = (): string => `CANARIO-CODE-${randomUUID()}`;
+/**
+ * Código de autorização falso, na forma do `AuthCodeSchema` (o UUID v4 em minúsculas, F1-AUTH-01): o `randomUUID` já
+ * é v4 e minúsculo, e é único por chamada, o que basta para o canário (nenhum outro texto dos testes o contém).
+ */
+export const newCodeCanary = (): string => randomUUID();
 
 /** Texto do IdP no cancelamento (cenário 8): nunca chega à tela nem a log. */
 export const newErrorCanary = (): string => `CANARIO-ERR-${randomUUID()}`;

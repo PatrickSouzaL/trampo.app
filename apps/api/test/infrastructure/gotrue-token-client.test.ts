@@ -233,12 +233,12 @@ describe("troca: recusas do GoTrue viram `recusado`, sem nova tentativa", () => 
 
   test.each([[400], [401], [403], [404], [422]] as const)("código vencido com %d e corpo JSON do GoTrue", async (status) => {
     gotrue.rejectStatus = status;
-    gotrue.addFlow("codigo-vencido-123", VERIFIER, { expired: true });
-    await expect(exchange("codigo-vencido-123")).resolves.toEqual(RECUSADO);
+    gotrue.addFlow("0c0d1e2f-3a4b-4c5d-9e6f-7a8b9c0d1e2f", VERIFIER, { expired: true });
+    await expect(exchange("0c0d1e2f-3a4b-4c5d-9e6f-7a8b9c0d1e2f")).resolves.toEqual(RECUSADO);
   });
 
   test("código desconhecido: 404 do GoTrue", async () => {
-    await expect(exchange("codigo-que-nao-existe")).resolves.toEqual(RECUSADO);
+    await expect(exchange("9e8d7c6b-5a49-4382-a716-0f1e2d3c4b5a")).resolves.toEqual(RECUSADO);
   });
 
   test.each(REFUSAL_STATUSES)("%d com o corpo mínimo do GoTrue (só o error_code string): recusado", async (status) => {
@@ -329,6 +329,13 @@ describe("troca: o GoTrue não recebeu (`nao_recebido`), exatamente 1 chamada", 
     ["código com espaço", "abc def ghi", VERIFIER],
     ["código com quebra de linha", "abcdefgh\r\nx", VERIFIER],
     ["código longo demais", "a".repeat(129), VERIFIER],
+    // F1-AUTH-01 (ADR-004 D7, emenda da sessão 38; A2): só o UUID v4 em minúsculas que o GoTrue emite sai daqui.
+    ["código na forma larga antiga", "a".repeat(8), VERIFIER],
+    ["código em maiúsculas", CODE.toUpperCase(), VERIFIER],
+    ["código na versão 1", `${CODE.slice(0, 14)}1${CODE.slice(15)}`, VERIFIER],
+    ["código de 35", CODE.slice(1), VERIFIER],
+    ["código de 37", `${CODE}a`, VERIFIER],
+    ["código com espaço na ponta", ` ${CODE}`, VERIFIER],
     ["verifier curto", CODE, "a".repeat(42)],
     ["verifier longo demais", CODE, "a".repeat(129)],
     ["verifier com caractere fora do RFC 7636", CODE, `${"a".repeat(42)}+`],

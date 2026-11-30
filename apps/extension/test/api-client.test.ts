@@ -8,7 +8,9 @@ const ORIGIN = "https://api.trampo.test";
 const TOKEN = "aaa.bbb.ccc";
 const ENVELOPE = `r1.k1.${"A".repeat(16)}.${"B".repeat(20)}.${"C".repeat(22)}`;
 
-const EXCHANGE: ApiCall = { path: "/v1/auth/exchange", body: { schemaVersion: 1, authCode: "codigo-1234", codeVerifier: "v".repeat(43) } };
+/** Um código na forma do contrato, montado em tempo de execução (cuidado 14: o gitleaks lê o literal como chave). */
+const CODE = ["4b1d2c3e", "5f60", "4a71", "8b92", "c3d4e5f60718"].join("-");
+const EXCHANGE: ApiCall = { path: "/v1/auth/exchange", body: { schemaVersion: 1, authCode: CODE, codeVerifier: "v".repeat(43) } };
 const REFRESH: ApiCall = { path: "/v1/auth/refresh", body: { schemaVersion: 1, refreshToken: ENVELOPE } };
 const LOGOUT: ApiCall = { path: "/v1/auth/logout", body: { schemaVersion: 1 }, accessToken: TOKEN };
 const ANALYZE: ApiCall = {
@@ -176,7 +178,7 @@ describe("corpo no contrato da rota", () => {
 
   test.each<[string, unknown]>([
     ["troca com chave extra state", { ...EXCHANGE, body: { ...EXCHANGE.body, state: "s".repeat(22) } }],
-    ["troca sem verifier", { ...EXCHANGE, body: { schemaVersion: 1, authCode: "codigo-1234" } }],
+    ["troca sem verifier", { ...EXCHANGE, body: { schemaVersion: 1, authCode: CODE } }],
     ["troca com versão 2", { ...EXCHANGE, body: { ...EXCHANGE.body, schemaVersion: 2 } }],
     ["renovação com o refresh cru", { ...REFRESH, body: { schemaVersion: 1, refreshToken: "refresh-cru" } }],
     ["logout com o token no corpo", { ...LOGOUT, body: { schemaVersion: 1, accessToken: TOKEN } }],
@@ -215,7 +217,7 @@ describe("corpo no contrato da rota", () => {
       schemaVersion: 1,
       get authCode() {
         reads += 1;
-        return reads === 1 ? "codigo-1234" : "<plantado>";
+        return reads === 1 ? CODE : "<plantado>";
       },
       codeVerifier: "v".repeat(43),
     };

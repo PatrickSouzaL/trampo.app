@@ -10,7 +10,7 @@ export const AUTH_SCHEMA_VERSION = 1 as const;
 
 /**
  * `bodyLimit` das 3 rotas de auth, aplicado antes do parse (ADR-004 D4). O pior caso de cada pedido
- * (código e verifier de 128, ou o envelope de 1.084 caracteres) cabe com folga.
+ * (o código de 36 e o verifier de 128, ou o envelope de 1.084 caracteres) cabe com folga.
  */
 export const AUTH_BODY_MAX_BYTES = 2_048;
 
@@ -33,11 +33,20 @@ export const AccessTokenSchema = z.string().max(ACCESS_TOKEN_MAX_CHARS).regex(/^
 export const PkceVerifierSchema = z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/);
 
 /**
- * Código de autorização do GoTrue, conferido antes da rede (ADR-004 D4, troca, passo 1). O pré-spike
- * do HITL-035 não anotou o formato (`code_e_uuid`): a forma larga fica, e o aperto para UUID espera essa
- * anotação (HITL-036 item 3 ou spike S-3), junto com os canários `CANARIO-CODE-*` do E2E (ADR-004 §4.4).
+ * A forma exata do código de autorização do GoTrue (ADR-004 D7, emenda da sessão 38; F1-AUTH-01): o
+ * `uuid.NewV4().String()` do `NewFlowState` (v2.197.0), um UUID v4 em hexadecimal minúsculo, com a variante
+ * RFC 9562. Regex linear e ancorada, sem flag. O portal guarda uma cópia (a fronteira dele não importa o
+ * `auth`), e um teste do portal prende a igualdade com este texto.
  */
-export const AuthCodeSchema = z.string().min(8).max(128).regex(/^[A-Za-z0-9-]+$/);
+export const AUTH_CODE_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * Código de autorização do GoTrue, conferido antes da rede (ADR-004 D4, troca, passo 1), nos três pontos de
+ * entrada: a extensão (`parseAuthRedirect`), a API (este pedido e o `gotrue-token-client`) e o portal (a cópia).
+ * Não é o `z.uuid()`, que aceita maiúsculas e outras versões: o GoTrue procura o fluxo por igualdade, então
+ * qualquer outra forma é inútil para quem a manda, e sai antes da rede.
+ */
+export const AuthCodeSchema = z.string().regex(AUTH_CODE_PATTERN);
 
 /**
  * Envelope AES-256-GCM do refresh do Supabase, que só a API abre (ADR-004 D5):

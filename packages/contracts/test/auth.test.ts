@@ -6,6 +6,7 @@ import { describe, expect, expectTypeOf, test, vi } from 'vitest';
 import type { z } from 'zod';
 import {
   AUTH_BODY_MAX_BYTES,
+  AUTH_CODE_PATTERN,
   AUTH_ROUTES,
   AUTH_SCHEMA_VERSION,
   AccessTokenSchema,
@@ -96,7 +97,7 @@ const SESSION_OK: AuthSessionResponse = {
   expiresIn: 900,
 };
 
-const EXCHANGE_WORST: AuthExchangeRequest = { schemaVersion: 1, authCode: CODE_128, codeVerifier: VERIFIER_128 };
+const EXCHANGE_WORST: AuthExchangeRequest = { schemaVersion: 1, authCode: UUID_CODE, codeVerifier: VERIFIER_128 };
 const REFRESH_WORST: AuthRefreshRequest = { schemaVersion: 1, refreshToken: WORST_ENVELOPE };
 const SESSION_WORST: AuthSessionResponse = {
   schemaVersion: 1,
@@ -234,6 +235,7 @@ describe('constantes (ADR-004 D7 e D4; ADR-013 D3)', () => {
     expect(root.AccessTokenSchema).toBe(AccessTokenSchema);
     expect(root.PkceVerifierSchema).toBe(PkceVerifierSchema);
     expect(root.AuthCodeSchema).toBe(AuthCodeSchema);
+    expect(root.AUTH_CODE_PATTERN).toBe(AUTH_CODE_PATTERN);
     expect(root.SealedRefreshSchema).toBe(SealedRefreshSchema);
     expect(root.AuthExchangeRequestSchema).toBe(AuthExchangeRequestSchema);
     expect(root.AuthRefreshRequestSchema).toBe(AuthRefreshRequestSchema);
@@ -440,56 +442,76 @@ describe('PkceVerifierSchema: code_verifier do RFC 7636 §4.1, de 43 a 128 unres
 // AuthCodeSchema
 // ---------------------------------------------------------------------------------------------------------------
 
-describe('AuthCodeSchema: forma larga, de 8 a 128 em [A-Za-z0-9-] (ADR-004 D7 e D4, troca, passo 1)', () => {
-  test('borda: 8 e 128 passam; 7 e 129 não', () => {
-    expect(AuthCodeSchema.safeParse('a'.repeat(8)).success).toBe(true);
-    expect(AuthCodeSchema.safeParse('a'.repeat(128)).success).toBe(true);
-    expect(AuthCodeSchema.safeParse('a'.repeat(7)).success).toBe(false);
-    expect(AuthCodeSchema.safeParse('a'.repeat(129)).success).toBe(false);
+describe('AuthCodeSchema: o UUID v4 em minúsculas, a forma exata que o GoTrue emite (ADR-004 D7, emenda da sessão 38; A1)', () => {
+  /** O UUID do código com o caractere da posição `index` trocado por `char`. */
+  const at = (index: number, char: string): string => `${UUID_CODE.slice(0, index)}${char}${UUID_CODE.slice(index + 1)}`;
+
+  test('a regex é a exportada, ancorada nas duas pontas e sem flag (linear: só classes e quantificadores fixos)', () => {
+    expect(AUTH_CODE_PATTERN.flags).toBe('');
+    expect(AUTH_CODE_PATTERN.source).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+    expect(UUID_CODE).toHaveLength(36);
   });
 
   test.each([
-    ['UUID', UUID_CODE],
-    ['UUID em maiúsculas', UUID_CODE.toUpperCase()],
-    ['hexadecimal', '0123456789abcdef'],
-    ['alfabeto inteiro [A-Za-z0-9-] (63 símbolos)', CODE_ALPHABET],
-    ['pior caso de 128 com o alfabeto inteiro', CODE_128],
+    ['o UUID v4 do GoTrue', UUID_CODE],
+    ['a variante 8', at(19, '8')],
+    ['a variante 9', at(19, '9')],
+    ['a variante a', at(19, 'a')],
+    ['a variante b', at(19, 'b')],
+    ['o menor v4', '00000000-0000-4000-8000-000000000000'],
+    ['o maior v4', 'ffffffff-ffff-4fff-bfff-ffffffffffff'],
   ])('aceita %s', (_name, code) => {
     expect(AuthCodeSchema.safeParse(code).success).toBe(true);
   });
 
   test.each([
     ['vazio', ''],
-    ['=', 'abcdefgh='],
-    ['espaço no fim', 'abcdefgh '],
-    ['\\n no fim', 'abcdefgh\n'],
-    ['\\n no início', '\nabcdefgh'],
-    ['& de outro parâmetro da query', 'abcdefgh&st=x'],
-    ['letra acentuada', 'abcdefgé'],
-    ['homoglifo cirílico', 'abcdefgа'],
+    ['em maiúsculas', UUID_CODE.toUpperCase()],
+    ['uma letra maiúscula', at(0, 'F')],
+    ['a versão 1', at(14, '1')],
+    ['a versão 7', at(14, '7')],
+    ['a variante 7', at(19, '7')],
+    ['a variante c', at(19, 'c')],
+    ['35 caracteres', UUID_CODE.slice(1)],
+    ['35 caracteres (o último grupo com 11)', UUID_CODE.slice(0, -1)],
+    ['37 caracteres', `${UUID_CODE}a`],
+    ['sem os hífens', UUID_CODE.replaceAll('-', '')],
+    ['um hífen fora do lugar', `${UUID_CODE.slice(0, 7)}-${UUID_CODE.slice(7, 8)}${UUID_CODE.slice(9)}`],
+    ['espaço no início', ` ${UUID_CODE}`],
+    ['espaço no fim', `${UUID_CODE} `],
+    ['\\n no fim', `${UUID_CODE}\n`],
+    ['\\n no início', `\n${UUID_CODE}`],
+    ['& de outro parâmetro da query', `${UUID_CODE}&st=x`],
     ['UUID entre chaves', `{${UUID_CODE}}`],
+    ['o prefixo urn:uuid:', `urn:uuid:${UUID_CODE}`],
+    ['letra g', at(0, 'g')],
+    ['letra acentuada', at(0, 'é')],
+    ['homoglifo cirílico', at(0, 'а')],
+    ['o UUID nulo', '00000000-0000-0000-0000-000000000000'],
+    ['a forma larga antiga (8 letras)', 'a'.repeat(8)],
+    ['a forma larga antiga (128, o alfabeto inteiro)', CODE_128],
   ])('recusa %s', (_name, code) => {
     expect(AuthCodeSchema.safeParse(code).success).toBe(false);
   });
 
-  test.each(emCadaPosicao(/[A-Za-z0-9-]/, [['no meio', (c) => `abcd${c}efgh`]]))(
-    'recusa o ASCII de fora de [A-Za-z0-9-] %s',
+  test.each(emCadaPosicao(/[0-9a-f]/, [['no 1º caractere', (c) => at(0, c)]]))(
+    'recusa o ASCII de fora de [0-9a-f] %s',
     (_name, code) => {
       expect(AuthCodeSchema.safeParse(code).success).toBe(false);
     },
   );
 
-  test.each(dobraEmCadaPosicao([['no meio', (c) => `abcd${c}efgh`]]))(
+  test.each(dobraEmCadaPosicao([['no 1º caractere', (c) => at(0, c)]]))(
     'recusa o que o case folding do Unicode levaria ao ASCII: %s',
     (_name, code) => {
       expect(AuthCodeSchema.safeParse(code).success).toBe(false);
     },
   );
 
-  test('qual regra recusa: o vazio cai no min e no regex (+, não *); 7 e 129, só no tamanho', () => {
-    expect(issueCodes(AuthCodeSchema, '')).toEqual(['too_small', 'invalid_format']);
-    expect(issueCodes(AuthCodeSchema, 'a'.repeat(7))).toEqual(['too_small']);
-    expect(issueCodes(AuthCodeSchema, 'a'.repeat(129))).toEqual(['too_big']);
+  test('qual regra recusa: só a regex, para qualquer forma (sem min nem max)', () => {
+    expect(issueCodes(AuthCodeSchema, '')).toEqual(['invalid_format']);
+    expect(issueCodes(AuthCodeSchema, 'a'.repeat(129))).toEqual(['invalid_format']);
+    expect(issueCodes(AuthCodeSchema, UUID_CODE.toUpperCase())).toEqual(['invalid_format']);
   });
 
   test.each(NOT_STRINGS)('recusa não-string: %s', (_name, value) => {
@@ -696,18 +718,18 @@ describe('pedidos e resposta: strictObject, schemaVersion 1, sem coerção (ADR-
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('AuthExchangeRequestSchema (POST /v1/auth/exchange; ADR-004 D4 e D7)', () => {
-  test('os campos usam os schemas de formato: código e verifier nas bordas e no alfabeto', () => {
+  test('os campos usam os schemas de formato: o código na forma exata e o verifier nas bordas e no alfabeto', () => {
     const at = (authCode: string, codeVerifier: string): boolean =>
       AuthExchangeRequestSchema.safeParse({ schemaVersion: 1, authCode, codeVerifier }).success;
-    expect(at('a'.repeat(8), 'a'.repeat(43))).toBe(true);
-    expect(at(CODE_128, VERIFIER_128)).toBe(true);
-    expect(at('a'.repeat(7), 'a'.repeat(43))).toBe(false);
-    expect(at('a'.repeat(129), 'a'.repeat(43))).toBe(false);
-    expect(at('a'.repeat(8), 'a'.repeat(42))).toBe(false);
-    expect(at('a'.repeat(8), 'a'.repeat(129))).toBe(false);
+    expect(at(UUID_CODE, 'a'.repeat(43))).toBe(true);
+    expect(at(UUID_CODE, VERIFIER_128)).toBe(true);
+    expect(at('a'.repeat(8), 'a'.repeat(43))).toBe(false);
+    expect(at(CODE_128, VERIFIER_128)).toBe(false);
+    expect(at(UUID_CODE.toUpperCase(), 'a'.repeat(43))).toBe(false);
+    expect(at(UUID_CODE, 'a'.repeat(42))).toBe(false);
+    expect(at(UUID_CODE, 'a'.repeat(129))).toBe(false);
     // Tamanho certo, alfabeto errado: só o regex de cada schema recusa.
-    expect(at('abcd_efgh', 'a'.repeat(43))).toBe(false);
-    expect(at('a'.repeat(8), `${'a'.repeat(42)}+`)).toBe(false);
+    expect(at(UUID_CODE, `${'a'.repeat(42)}+`)).toBe(false);
   });
 
   test.each([
@@ -824,7 +846,7 @@ describe('AuthSessionResponseSchema (200 da troca e da renovação; ADR-004 D4 p
 
 describe('cabe no corpo: o pior pedido válido fica até AUTH_BODY_MAX_BYTES (ADR-004 D4)', () => {
   const WORST_REQUESTS: Array<[string, z.ZodType, Record<string, unknown>, number]> = [
-    ['troca (código e verifier de 128)', AuthExchangeRequestSchema, EXCHANGE_WORST, 307],
+    ['troca (o UUID e o verifier de 128)', AuthExchangeRequestSchema, EXCHANGE_WORST, 215],
     ['renovação (envelope de 1.084)', AuthRefreshRequestSchema, REFRESH_WORST, 1_121],
     ['logout', AuthLogoutRequestSchema, LOGOUT_OK, 19],
   ];

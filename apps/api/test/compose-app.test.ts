@@ -1092,7 +1092,7 @@ describe("BFF de autenticação no boot (F1-API-07 07g; ADR-004 D4 a D8)", () =>
     const instance = bootAuth();
     const refreshToken = sealedEnvelope(nowSeconds() - 60, nowSeconds() - 60);
     gotrue.mode = { kind: "lento", delayMs: 1_500 };
-    const codes = ["a1b2c3d4-0001", "a1b2c3d4-0002", "a1b2c3d4-0003", "a1b2c3d4-0004"];
+    const codes = ["a1b2c3d4-0001-4000-8000-000000000001", "a1b2c3d4-0002-4000-8000-000000000002", "a1b2c3d4-0003-4000-8000-000000000003", "a1b2c3d4-0004-4000-8000-000000000004"];
     for (const code of codes) gotrue.addFlow(code, VERIFIER);
     const waitTokenCalls = async (n: number): Promise<void> => {
       const deadline = Date.now() + HAPPY_PATH_TIMEOUT_MS;
@@ -1145,7 +1145,7 @@ describe("BFF de autenticação no boot (F1-API-07 07g; ADR-004 D4 a D8)", () =>
     expect((await post(instance, "refresh", { schemaVersion: 1, refreshToken: ok.refreshToken })).statusCode).toBe(401);
     // 503: o GoTrue responde 500 (não recebeu).
     gotrue.mode = { kind: "responde", status: 500, body: "{}" };
-    expect((await post(instance, "exchange", exchangeBody("ffffffff-0000"))).statusCode).toBe(503);
+    expect((await post(instance, "exchange", exchangeBody("ffffffff-0000-4000-8000-000000000000"))).statusCode).toBe(503);
     gotrue.mode = { kind: "normal" };
     // 429: o limitador local da troca (já foram 2 trocas no minuto).
     let limited = 0;
