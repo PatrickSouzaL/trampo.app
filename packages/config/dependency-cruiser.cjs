@@ -43,8 +43,10 @@ module.exports = {
     {
       name: "evals-only-api-evals-subpath",
       severity: "error",
-      comment: "evals só usa @trampo/api pelo subpath ./evals.",
-      from: { path: "^evals/" },
+      // ADR-032 D5 (sessão 41): o lint:deps só passou a varrer o evals agora. Os spikes (descartáveis) leem os adapters
+      // reais para medir com provedor e ficam fora; o gate e os testes do CI só veem a API pelo subcaminho.
+      comment: "evals (src e test) só usa a API pelo subcaminho apps/api/src/evals.",
+      from: { path: "^evals/(src|test)/" },
       to: { path: "^apps/", pathNot: "^apps/api/(src|dist)/evals(/|\\.)" },
     },
     {

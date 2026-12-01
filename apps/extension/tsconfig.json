@@ -10,5 +10,5 @@
     "noEmit": true
   },
   // Os testes rodam no Node e têm perfil próprio (test/tsconfig.json).
-  "exclude": ["node_modules", ".output", "test", "vitest.config.ts"]
+  "exclude": ["node_modules", ".output", "test", "store", "vitest.config.ts"]
 }

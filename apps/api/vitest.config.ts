@@ -81,6 +81,8 @@ export default defineConfig({
         "src/infrastructure/persistence/**/*.ts",
         // Raiz de composição do main.ts e o Random do router (F1-API-04b).
         "src/composition/**/*.ts",
+        // O funil de produção para o gate de evals (F1-EVL-01, ADR-032 D1): o subcaminho que o pacote evals usa.
+        "src/evals/**/*.ts",
         "src/infrastructure/random/**/*.ts",
         "src/infrastructure/llm/**/*.ts",
         "src/presentation/edge/rate-limit.ts",

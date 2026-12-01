@@ -12,7 +12,7 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "lint:deps": "depcruise apps packages --config .dependency-cruiser.cjs"
+    "lint:deps": "depcruise apps packages evals --config .dependency-cruiser.cjs"
   },
   "devDependencies": {
     "@trampo/config": "workspace:*",

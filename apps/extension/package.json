@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
-    "typecheck": "wxt prepare && tsc --noEmit && tsc --noEmit -p test/tsconfig.json",
+    "build:loja": "wxt build && node store/build-loja.ts .output/chrome-mv3 .output/trampo-loja.zip",
+    "typecheck": "wxt prepare && tsc --noEmit && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p store/tsconfig.json",
     "lint": "wxt prepare && eslint",
     "test": "vitest run --coverage",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",

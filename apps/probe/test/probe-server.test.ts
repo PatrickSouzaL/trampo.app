@@ -4,7 +4,7 @@
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PROBE_DEFAULTS, createProbeServer, forwardedForSummary } from "../src/probe-server.js";
 
@@ -129,19 +129,49 @@ describe("GET /sse: o stream sintético", () => {
     expect(PROBE_DEFAULTS).toEqual({ sseDurationMs: 45_000, tickMs: 1_000 });
   });
 
-  it("um evento por tique com o número e o tempo do servidor, e o fim", async () => {
-    const { port } = await start({ sseDurationMs: 60, tickMs: 10 });
-    const res = await send(port, "GET", "/sse");
-    expect(res.status).toBe(200);
-    expect(res.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
-    expect(res.headers["x-accel-buffering"]).toBe("no");
-    expect(res.headers["cache-control"]).toBe("no-store");
-    const blocks = res.body.trim().split("\n\n");
+  /** Os eventos do corpo, na ordem: os tiques (o JSON de cada um) e o fim, que precisa ser o último bloco. */
+  function sseTicks(body: string): { seq: number; ms: number }[] {
+    const blocks = body.trim().split("\n\n");
     expect(blocks.at(-1)).toBe("event: fim\ndata: {}");
-    const ticks = blocks.slice(0, -1).map((block) => JSON.parse(block.replace(/^event: tique\ndata: /, "")) as { seq: number; ms: number });
-    expect(ticks.length).toBeGreaterThanOrEqual(3);
-    expect(ticks.map((tick) => tick.seq)).toEqual(ticks.map((_, index) => index + 1));
-    for (const tick of ticks) expect(tick.ms).toBeGreaterThanOrEqual(0);
+    return blocks.slice(0, -1).map((block) => {
+      expect(block).toMatch(/^event: tique\ndata: \{.*\}$/);
+      return JSON.parse(block.replace(/^event: tique\ndata: /, "")) as { seq: number; ms: number };
+    });
+  }
+
+  // QA-03 (sessão 41): com o relógio real, a janela de 60 ms dava 2 tiques em vez de 3 sob carga. O relógio falso
+  // (só o intervalo e o `performance`; o socket continua real) dá a conta exata sem depender do agendador.
+  it("um evento por tique, numerado de 1 em 1, com o tempo do servidor, e o fim (relógio falso: a conta exata)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+    try {
+      const { port } = await start({ sseDurationMs: 60, tickMs: 10 });
+      const reply = send(port, "GET", "/sse");
+      // O pedido chega por socket real; o servidor liga o intervalo (falso) ao atendê-lo.
+      await vi.waitUntil(() => vi.getTimerCount() === 1, { timeout: 3_000 });
+      vi.advanceTimersByTime(60);
+      const res = await reply;
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
+      expect(res.headers["x-accel-buffering"]).toBe("no");
+      expect(res.headers["cache-control"]).toBe("no-store");
+      // Um tique a cada 10 ms até antes dos 60 ms, numerados de 1 em 1; no tique dos 60 ms, só o fim.
+      expect(sseTicks(res.body)).toStrictEqual([10, 20, 30, 40, 50].map((ms, index) => ({ seq: index + 1, ms })));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("com o relógio real: os tiques numerados de 1 em 1 a partir do 1, o tempo crescente e o fim", async () => {
+    const { port } = await start({ sseDurationMs: 300, tickMs: 10 });
+    const ticks = sseTicks((await send(port, "GET", "/sse")).body);
+    // Só a forma: quantos tiques cabem em 300 ms depende do agendador (a conta exata é o caso acima).
+    expect(ticks.length).toBeGreaterThanOrEqual(1);
+    expect(ticks.map((tick) => tick.seq)).toStrictEqual(ticks.map((_, index) => index + 1));
+    for (const [index, tick] of ticks.entries()) {
+      expect(tick.ms).toBeGreaterThanOrEqual(index === 0 ? 0 : (ticks[index - 1] as { ms: number }).ms);
+      expect(tick.ms).toBeLessThan(300);
+    }
   });
 
   it("o cliente que sai encerra o stream (o timer não fica vivo)", async () => {

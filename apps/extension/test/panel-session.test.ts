@@ -526,14 +526,20 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
   });
 
   test("a geração da porta só muda com o Reconectar aceito, e de 1 em 1: nenhuma mensagem, tique ou clique reabre a porta", () => {
+    // QA-03 (sessão 41): os mesmos pares estado × ação (cerca de 209 mil); um rótulo de 1,5 KB e um `expect` por par
+    // levavam o caso a 5 a 6 s sob a cobertura. A comparação é direta, e o rótulo só nasce para o par que viola.
     let reconexoes = 0;
+    const violacoes: string[] = [];
     for (const s of reachable()) {
       for (const action of ACTIONS) {
         const aceito = action.type === "reconectar" && canReconnect(s);
-        expect(reducePanel(s, action).geracao, `${JSON.stringify(s)} ${action.type}`).toBe(s.geracao + (aceito ? 1 : 0));
+        const geracao = reducePanel(s, action).geracao;
+        if (geracao !== s.geracao + (aceito ? 1 : 0)) violacoes.push(`${JSON.stringify({ ...s, analise: s.analise.estado })} ${action.type}: ${s.geracao} -> ${geracao}`);
         if (aceito) reconexoes += 1;
       }
     }
+    // As 3 primeiras bastam para o diagnóstico (a lista inteira pode ter milhares de estados de 1,5 KB).
+    expect(violacoes.slice(0, 3)).toStrictEqual([]);
     expect(reconexoes).toBeGreaterThan(0);
   });
 });

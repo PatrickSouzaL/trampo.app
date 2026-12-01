@@ -21,7 +21,8 @@ export type WorkflowRule =
   | "download_sem_hash"
   | "versao_nao_fixa"
   | "supabase_remoto"
-  | "implantacao";
+  | "implantacao"
+  | "gate_de_evals_regenerado";
 
 export interface WorkflowViolation {
   readonly rule: WorkflowRule;
@@ -64,6 +65,12 @@ const SUPABASE_COMMAND = /\bsupabase\s+(\S+)/g;
 /** Qualquer marca do projeto real, em valor ou em chave (ADR-019 D8): token da CLI, senha, URL ou projeto ligado. */
 const SUPABASE_REMOTE =
   /\bSUPABASE_ACCESS_TOKEN\b|\bSUPABASE_DB_PASSWORD\b|--db-url\b|--linked\b|--project-ref\b|\.supabase\.(?:co|com|in)\b/;
+
+/**
+ * O gate de evals só compara no CI (ADR-032 D5, condição 13): regenerar a linha de base ou aceitar uma queda acima de
+ * 2 pp é ato local, visível no diff do PR. Vale em valor e em chave, em qualquer lugar do documento.
+ */
+const EVAL_GATE_UPDATE = /\bEVAL_GATE_(?:UPDATE|ACEITAR)\b/;
 
 function isRecord(value: unknown): value is Doc {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -213,8 +220,12 @@ export function auditWorkflow(document: unknown): readonly WorkflowViolation[] {
   if (strings.some((text) => SECRET_EXPRESSION.test(text))) {
     out.push({ rule: "segredo", where: "" });
   }
-  if ([...strings, ...collectKeys(document, [])].some((text) => SUPABASE_REMOTE.test(text))) {
+  const keys = collectKeys(document, []);
+  if ([...strings, ...keys].some((text) => SUPABASE_REMOTE.test(text))) {
     out.push({ rule: "supabase_remoto", where: "" });
+  }
+  if ([...strings, ...keys].some((text) => EVAL_GATE_UPDATE.test(text))) {
+    out.push({ rule: "gate_de_evals_regenerado", where: "" });
   }
   return out;
 }

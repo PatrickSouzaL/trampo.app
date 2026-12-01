@@ -17,7 +17,7 @@ import {
   PreFilterRouter,
   ScoringEngine,
   type DeterministicSignals,
-} from "../../apps/api/src/domain/index.js";
+} from "../../apps/api/src/evals/index.js";
 import { loadAndRun, measure, type EvalCase } from "../spikes/s4-layer1/measure.js";
 import { PERSONAS, falseRejection, type Dimension, type Persona } from "../spikes/s4-layer1/routing.js";
 

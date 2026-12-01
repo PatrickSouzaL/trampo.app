@@ -266,6 +266,7 @@ E mais:
 **Defesas contra vazamento:**
 - O **gitleaks 8.30.1** roda no CI sobre todo o histórico, com três regras próprias (`trampo-auth-seal-keys`, `trampo-portal-seal-keys` e `trampo-auth-seal-keys-files`).
 - O pacote `@trampo/ci-policy` prova por teste que a allowlist só tem valores exatos (`^…$`).
+- **O gate de evals (sessão 41, [ADR-032-eval-gate-ci](../arquitetura/ADRs/ADR-032-eval-gate-ci.md), SR-04):** no job `test`, o funil inteiro de produção roda os 83 casos do golden dataset para 8 perfis de usuário, com a IA "gravada" (cassetes) em vez de chamada: sem segredo, sem rede e sem cota. Ele bloqueia se um canário de injection aparecer num relatório, se uma vaga com injection sair do nível alto, se um controle negativo cair no nível alto, ou se a nota de qualquer par mudar sem a linha de base ser regenerada (e uma queda de mais de 2 pontos só entra aceita por escrito). A política do CI recusa a regeneração dentro do workflow.
 - Uma fixture de teste com cara de chave **nasce em tempo de execução**, nunca escrita no arquivo.
 
 ## 6. Hospedagem (S-5, aceita na sessão 39)

@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { extensionIdFromSpki, readBuildEnv } from "../build-env";
+import { runStorePackage } from "../store/store-package";
+import { readZip } from "./support/read-zip";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const API = "https://api.trampo.test";
@@ -441,4 +443,35 @@ describe("variável fora da forma derruba o build, sem ecoar o valor (§4.6)", (
     expect(output).toContain(message);
     expect(output).not.toContain("CANARIO-modo-3");
   }, 60_000);
+});
+
+// PRE-LOJA-01 (ADR-004, emenda da sessão 41): o pacote da loja a partir dos builds reais acima, sem build a mais.
+describe("pacote da loja (store/store-package.ts) sobre o build de produção", () => {
+  const pack = (name: BuildName, zip: string) => {
+    const lines: string[] = [];
+    const code = runStorePackage([join(work, name, "chrome-mv3"), join(work, zip)], (line) => lines.push(line));
+    return { code, lines };
+  };
+
+  test("o build completo vira o pacote: sem violação, sem a key, e o zip é reprodutível", () => {
+    const first = pack("completo", "loja-1.zip");
+    const second = pack("completo", "loja-2.zip");
+    expect(first).toMatchObject({ code: 0 });
+    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}$/)]);
+    expect(second.lines).toEqual(first.lines);
+    expect(readFileSync(join(work, "loja-1.zip")).equals(readFileSync(join(work, "loja-2.zip")))).toBe(true);
+    // O manifesto de origem tem a key (o ID de dev); o da loja não.
+    expect(get("completo").manifest["key"]).toBeDefined();
+    const packed = readZip(readFileSync(join(work, "loja-1.zip")));
+    const storeManifestJson = JSON.parse(packed.get("manifest.json")?.bytes.toString("utf8") ?? "{}") as Record<string, unknown>;
+    expect(storeManifestJson["key"]).toBeUndefined();
+    expect(storeManifestJson["permissions"]).toEqual(get("completo").manifest["permissions"]);
+    expect(packed.has("background.js")).toBe(true);
+  });
+
+  test("o build fechado (sem a origem da API) é recusado e não grava zip", () => {
+    const refused = pack("fechado", "loja-fechado.zip");
+    expect(refused).toEqual({ code: 1, lines: ["VIOLAÇÃO csp"] });
+    expect(() => readFileSync(join(work, "loja-fechado.zip"))).toThrow();
+  });
 });
