@@ -1,0 +1,12 @@
+{
+  // O pacote da loja roda direto no Node, sem build (como o check-image.ts do @trampo/ci-policy): import com .ts.
+  "extends": "@trampo/config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["./*.ts"]
+}
