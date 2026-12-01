@@ -1,0 +1,102 @@
+// HITL-053 (ADR-032 D6): grava o cassete do gate de evals para um provedor, com o adapter de produção, o router de
+// produção com o g4 e o payload exato do funil dos evals (`sel1(n1(texto))`). GASTA COTA: só pelo runbook gate-evals.
+//   S1_MODE=cassette S1_PROVIDERS=groq S1_HITL=HITL-053 pnpm --filter @trampo/evals spike:s1 --silent=false
+// Retomável: o progresso fica em out/cassette.<fonte>.parcial.json (ignorado pelo git); uma falha que não é a recusa
+// do g4 (prazo, 429, erro do provedor) para a rodada sem gravar nada no caso, e a próxima rodada continua dali.
+// O cassete só sai em evals/gate/cassettes/ com os 83 casos. Nada de texto de vaga, saída bruta ou chave no terminal.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { JobFactsSchema } from "@trampo/contracts";
+import { describe, expect, it } from "vitest";
+import { InMemoryProviderStateStore, LlmProviderRouter, ROUTER_POLICY, deadlineAfter, type JobFactsExtractor, type QuotaLedger } from "../../../apps/api/src/application/index.js";
+import { WORKERS_AI_DEFAULT_MODEL, createCloudflareWorkersAiExtractor } from "../../../apps/api/src/infrastructure/llm/cloudflare-workers-ai-extractor.js";
+import { createGroqExtractor } from "../../../apps/api/src/infrastructure/llm/groq-extractor.js";
+import { cryptoRandom } from "../../../apps/api/src/infrastructure/random/crypto-random.js";
+import { systemClock } from "../../../apps/api/src/infrastructure/time/system-clock.js";
+import {
+  EXTRACTION_PROMPT_VERSION,
+  JOB_TEXT_NORMALIZER_VERSION,
+  LLM_OUTPUT_GUARD_VERSION,
+  RELEVANT_SECTION_SELECTOR_VERSION,
+  createEvalFunnel,
+} from "../../../apps/api/src/evals/index.js";
+import { RECORDED_SOURCES, RECORDING_HITL, buildCassette, cassetteFileName, sha256Hex, sourceName, type CassetteVersions, type RecordedResult } from "../../src/gate/cassette.js";
+import { gateCasesFrom, requestOf } from "../../src/gate/run-gate.js";
+import { loadCases } from "../../src/load-cases.js";
+import { readSpikeEnv, requireVar } from "./env.js";
+import { OUT_DIR } from "./store.js";
+
+const mode = process.env["S1_MODE"] ?? "plan";
+const providerKey = process.env["S1_PROVIDERS"] ?? "";
+const hitl = process.env["S1_HITL"] ?? RECORDING_HITL;
+/** Intervalo entre chamadas: o Groq gratuito aceita 30 por minuto (2,5 s cobre com folga). */
+const paceMs = Number(process.env["S1_CASSETTE_PACE_MS"] ?? (providerKey === "groq" ? "2500" : "1000"));
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const VERSIONS: CassetteVersions = {
+  normalizer: JOB_TEXT_NORMALIZER_VERSION,
+  selector: RELEVANT_SECTION_SELECTOR_VERSION,
+  prompt: EXTRACTION_PROMPT_VERSION,
+  guard: LLM_OUTPUT_GUARD_VERSION,
+};
+
+/** O ledger da gravação: a cota é a do provedor (o 429 para a rodada), não a do serviço. */
+const LEDGER: QuotaLedger = {
+  reserve: () => Promise.resolve("permitido"),
+  recordUsage: () => Promise.resolve(),
+  recordRateLimit: () => Promise.resolve(),
+};
+
+function productionExtractor(): JobFactsExtractor {
+  const env = readSpikeEnv();
+  if (providerKey === "groq") return createGroqExtractor({ apiKey: requireVar(env, "GROQ_API_KEY") });
+  if (providerKey === "cloudflare_workers_ai") {
+    return createCloudflareWorkersAiExtractor({
+      accountId: requireVar(env, "CLOUDFLARE_ACCOUNT_ID"),
+      apiToken: requireVar(env, "CLOUDFLARE_API_TOKEN"),
+      model: env.get("CLOUDFLARE_WORKERS_AI_MODEL") ?? WORKERS_AI_DEFAULT_MODEL,
+    });
+  }
+  throw new Error("S1_PROVIDERS tem de ser groq ou cloudflare_workers_ai (um por rodada)");
+}
+
+describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals (gasta cota)", () => {
+  it("grava os 83 casos pelo router de produção, retomável", async () => {
+    const extractor = productionExtractor();
+    const source = RECORDED_SOURCES.find((s) => s.provider === extractor.provider && s.model === extractor.model);
+    // O modelo de produção mudou: o RECORDED_SOURCES e o ADR-032 mudam antes (o modelo é parte da chave).
+    expect(source, `o modelo ${extractor.model} não está no RECORDED_SOURCES`).toBeDefined();
+    if (source === undefined) return;
+    const name = sourceName(source);
+    const partialPath = join(OUT_DIR, `cassette.${name}.parcial.json`);
+    mkdirSync(OUT_DIR, { recursive: true });
+    const saved = existsSync(partialPath) ? (JSON.parse(readFileSync(partialPath, "utf8")) as { versions: CassetteVersions; results: RecordedResult[] }) : null;
+    const results: RecordedResult[] = saved !== null && JSON.stringify(saved.versions) === JSON.stringify(VERSIONS) ? saved.results : [];
+
+    const cases = gateCasesFrom(loadCases(join(ROOT, "golden", "cases")).cases);
+    const funnel = createEvalFunnel([]);
+    const done = new Set(results.map((r) => r.caseId));
+    let stopped: string | null = null;
+    for (const c of cases) {
+      if (done.has(c.id)) continue;
+      const text = funnel.payloadOf(requestOf(c, "aprofundada"));
+      const router = new LlmProviderRouter({ chain: [extractor.provider], extractors: [extractor], clock: systemClock, random: cryptoRandom, ledger: LEDGER, states: new InMemoryProviderStateStore() });
+      const outcome = await router.extract({ text }, deadlineAfter(systemClock, ROUTER_POLICY.analysisDeadlineMs));
+      if (outcome.ok) results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: JobFactsSchema.parse(outcome.facts) });
+      else if (outcome.reason === "saida_invalida") results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: null });
+      else {
+        stopped = outcome.reason;
+        break;
+      }
+      writeFileSync(partialPath, JSON.stringify({ versions: VERSIONS, results }), "utf8");
+      await new Promise((resolve) => setTimeout(resolve, paceMs));
+    }
+    const refused = results.filter((r) => r.facts === null).length;
+    console.log(`cassete ${name}: ${results.length} de ${cases.length} casos (recusados pelo g4: ${refused})${stopped === null ? "" : `; parou por ${stopped}: rode de novo depois`}`);
+    if (results.length < cases.length) return;
+    const cassette = buildCassette({ ...source, versions: VERSIONS, recordedBy: hitl, recordedOn: new Date().toISOString().slice(0, 10) }, results);
+    const file = join(ROOT, "gate", "cassettes", cassetteFileName(source));
+    writeFileSync(file, `${JSON.stringify(cassette, null, 2)}\n`, "utf8");
+    console.log(`gravado: evals/gate/cassettes/${cassetteFileName(source)}`);
+  });
+});

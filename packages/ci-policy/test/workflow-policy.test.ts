@@ -444,6 +444,19 @@ describe("auditWorkflow: supabase só local (ADR-019 D8)", () => {
     expect(rules(auditWorkflow(doc))).toEqual(["supabase_remoto@"]);
   });
 
+  // ADR-032 D5, condição 13: o gate de evals só compara no CI.
+  it.each([
+    ["a regeneração no env do workflow", { env: { EVAL_GATE_UPDATE: "1" } }],
+    ["a aceitação no env do job", { jobs: { test: job(baseSteps(), { env: { EVAL_GATE_ACEITAR: "gabarito:salary:HITL-053" } }) } }],
+    ["a regeneração num run", { jobs: { test: job([...baseSteps(), { run: "EVAL_GATE_UPDATE=1 pnpm turbo run test" }]) } }],
+  ])("recusa regenerar o gate de evals no CI: %s", (_label, overrides) => {
+    expect(rules(auditWorkflow(workflow(overrides)))).toEqual(["gate_de_evals_regenerado@"]);
+  });
+
+  it("nao confunde nomes parecidos com os do gate de evals", () => {
+    expect(auditWorkflow(workflow({ env: { EVAL_GATE_UPDATES_NOTE: "x", NOTE: "MY_EVAL_GATE_ACEITAR_X" } }))).toEqual([]);
+  });
+
   it("expoe a lista de subcomandos congelada", () => {
     expect(WORKFLOW_POLICY.allowedSupabaseCommands).toEqual(["start", "status", "stop", "telemetry", "--version"]);
     expect(Object.isFrozen(WORKFLOW_POLICY.allowedSupabaseCommands)).toBe(true);

@@ -15,7 +15,12 @@ S1_MODE=report pnpm --filter @trampo/evals spike:s1                  # sem rede:
 S1_MODE=diag   pnpm --filter @trampo/evals spike:s1 --silent=false   # refaz em memória as saídas que o guard recusou
 S1_MODE=effect pnpm --filter @trampo/evals spike:s1 --silent=false   # sem rede: efeito da stack do p3 na nota (A3), em out/s1-effect.json
 S1_MODE=noise S1_PROVIDERS=groq S1_GROQ_VARIANT=nao_estrito pnpm --filter @trampo/evals spike:s1 --silent=false   # A4: o p3 repetido (31 chamadas), em out/s1-noise.p3-g4.jsonl
+S1_MODE=cassette S1_PROVIDERS=groq S1_HITL=HITL-053 pnpm --filter @trampo/evals spike:s1 --silent=false   # HITL-053: o cassete do gate de evals (ADR-032 D6), retomável
 ```
+
+O modo `cassette` (`cassette.spike.ts`) usa o adapter **de produção**, o router de produção com o `g4` e o payload do
+funil dos evals, e grava `evals/gate/cassettes/<fonte>.json` só com os 83 casos; o progresso fica em `out/`. Só pelo
+runbook `gate-evals` (gasta cota).
 
 `S1_PROVIDERS=groq` (ou `cloudflare_workers_ai`) limita a um provedor; `S1_MAX_ITEMS` limita as chamadas.
 `S1_GROQ_VARIANT=nao_estrito` manda o `json_schema` sem `strict`, e `S1_ONLY=json_validate_failed` roda só os itens que o
