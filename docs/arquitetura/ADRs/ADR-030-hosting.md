@@ -249,3 +249,20 @@ O Koyeb não publica as faixas da borda (F2), então o `TRUST_PROXY` com CIDR ex
 - **Aceite (condição 14):** o ADR passa a `aceito` para a API no Cloud Run `us-east4` e o portal no Vercel. Três conferências ficam para o runbook do deploy real (*HITL-QUEUE §HITL-052*), antes de qualquer usuário além do humano: o D8 (os pedidos espaçados contra o `/health` da API; com algum não 200, a emenda do `keepAliveTimeout` entra antes do uso), as condições 4 e 6 no Vercel (os *previews* desligados e um só `Strict-Transport-Security`) e a 18 na rota de feedback de verdade (`..`, `%2F` e `//` dão 403 ou 404).
 - **Condição nova 19 (`[APPSEC]`):** o registro de pedidos do Cloud Run (`run.googleapis.com/requests`) guarda o IP do usuário e o caminho (com o id da análise) por 30 dias. O deploy real cria um filtro de exclusão no *bucket* `_Default` para esse log; os logs da própria API (a lista fechada do ADR-010) continuam. Linha nova na §9 do [threat-model](../threat-model.md) até a exclusão conferida.
 - **O `Forwarded` presente** não muda nada: só a última entrada do `X-Forwarded-For` é lida, pelo `request.clientIp`.
+
+### 8.7 Emenda da sessão 40 (2026-11-30): o deploy real em andamento (*HITL-QUEUE §HITL-052*, parcial)
+**Números declarados pelo humano** (nenhuma URL, id ou chave veio ao chat), também no *spike-metrics* §6:
+
+| Medida | Valor | Leitura |
+|---|---|---|
+| `commit_master` | `6ac070c` (o merge do PR #36) | o commit do `master`, como manda o §1 do runbook |
+| `health` | ok | a API no Cloud Run `us-east4` responde |
+| `feedback_caminhos` (§4.1) | 302, 403, 403 | **condição 18 conforme**: o `..` normalizado pelo GFE (302), o `%2F` e a barra dupla recusados pelo `cors.ts` (403). Nenhum 2xx nem 401: o `cors.ts` não reabre |
+| POST sem corpo sem `Content-Length` | 411 nas três | o GFE exige o `Content-Length` num POST; o `curl.exe -X POST` sem `-d` não o manda. O runbook passou a usar `-H "Content-Length: 0"` |
+| `portal_hsts` e `portal_csp` | 1 e 1 | **condição 6 conforme**: um HSTS e uma CSP no portal hospedado |
+| `redirect_url_portal` | sim | a entrada exata `<PORTAL_ORIGIN>/auth/retorno`, sem barra final e sem curinga; Site URL inalterado |
+| `extensao_build` | sim | o ID fixo igual ao do `CORS_ALLOWED_ORIGINS` |
+| `respostas_nao_200_espacadas` (D8), `exclusao_logs` (condição 19), `previews_desligados` (condição 4) | pendentes | o `keepAliveTimeout` não muda sem a medida; a linha da §9 da condição 19 segue aberta |
+
+- **O bloqueio do §7 (o login do portal hospedado caía no Site URL):** a causa e a correção estão no [ADR-027-portal-login](ADR-027-portal-login.md) §13 (o `redirect_to` sem query; a Q6 do HITL-034). O portal precisa ser reimplantado do `master` depois do PR do 19º ciclo; nada muda no painel.
+- **O aviso do Turborepo no build do Vercel** (as 6 variáveis do portal "fora do `turbo.json`" para o `@trampo/contracts#build` e o `@trampo/web-portal#build`): **esperado e mantido.** Com o `envMode` estrito, o build não recebe nenhuma variável do servidor do portal, as chaves do selo inclusive, e o portal as lê só em tempo de execução (o `.env.example` e o `config.ts`, ADR-027 D9). Declará-las no `turbo.json` as levaria ao build e ao hash da tarefa. O build verde do Vercel, o HSTS e a CSP medidos e o `redirect_to` montado do `PORTAL_ORIGIN` provam que nada no build depende delas. Teste novo: o `source-scan.test.ts` do portal falha se o `envMode` deixar de ser `strict` ou se uma das variáveis do `.env.example` aparecer num `turbo.json` (com controle positivo).

@@ -55,10 +55,15 @@ const fluxoSealer = () => createSealer(config.sealKeys, SEAL_PURPOSES.fluxo, POR
 const cookieOf = (result: { readonly cookies: readonly CookieWrite[] }, name: string) => result.cookies.find((cookie) => cookie.name === name);
 const tokenCalls = () => fake.requests.filter((request) => request.url.startsWith("/auth/v1/token"));
 
-/** O navegador seguindo o `authorize`: devolve a query do retorno. */
+/**
+ * O navegador seguindo o `authorize`: devolve a query do retorno. O destino tem de ser o retorno do portal: com a regra
+ * real do GoTrue no simulado, um `redirect_to` fora da Redirect URL exata cai no Site URL (ADR-027 §13, C13.5).
+ */
 async function followAuthorize(location: string): Promise<URLSearchParams> {
   const response = await fetch(location, { redirect: "manual" });
-  return new URL(response.headers.get("location") as string).searchParams;
+  const target = new URL(response.headers.get("location") as string);
+  expect(`${target.origin}${target.pathname}`).toBe(`${PORTAL}/auth/retorno`);
+  return target.searchParams;
 }
 
 async function login(): Promise<{ readonly session: CookieWrite; readonly result: Redirect }> {
@@ -81,13 +86,13 @@ describe("startLogin (ADR-027 D2 passo 1)", () => {
     expect([...url.searchParams.keys()]).toEqual(["provider", "redirect_to", "code_challenge", "code_challenge_method"]);
     expect(url.searchParams.get("provider")).toBe("google");
     expect(url.searchParams.get("code_challenge_method")).toBe("s256");
-    const redirectTo = new URL(url.searchParams.get("redirect_to") as string);
-    expect(redirectTo.origin + redirectTo.pathname).toBe(`${PORTAL}/auth/retorno`);
-    expect([...redirectTo.searchParams.keys()]).toEqual(["st"]);
+    // A Redirect URL exata, byte a byte: o GoTrue casa a allow-list contra a URL inteira, com a query (§13, C13.1).
+    expect(url.searchParams.get("redirect_to")).toBe(`${PORTAL}/auth/retorno`);
     const flow = cookieOf(result, COOKIE_NAMES.fluxo) as CookieWrite;
     expect(flow.maxAge).toBe(300);
     const payload = JSON.parse(fluxoSealer().open(flow.value) as string) as Record<string, unknown>;
-    expect(payload["st"]).toBe(redirectTo.searchParams.get("st"));
+    expect(Object.keys(payload).sort()).toEqual(["iat", "p", "v"]);
+    expect(payload["p"]).toBe("google");
     // O verifier só existe selado no cookie: nunca na URL.
     expect(result.location).not.toContain(payload["v"] as string);
     expect(url.searchParams.get("code_challenge")).toMatch(/^[\w-]{43}$/);
@@ -104,6 +109,27 @@ describe("startLogin (ADR-027 D2 passo 1)", () => {
   ])("Sec-Fetch-Site %s e provedor %s: aviso, sem cookie e sem rede", async (site, provider) => {
     const result = await auth.startLogin({ provider, secFetchSite: site });
     expect(result).toEqual({ kind: "redirect", location: `${PORTAL}/?aviso=entrada_recusada`, cookies: [] });
+  });
+});
+
+describe("o GoTrue simulado segue a regra real do redirect_to (ADR-027 §13, C13.5; a tabela da sonda)", () => {
+  const destinationOf = async (redirectTo: string): Promise<string> => {
+    const authorize = new URL("/auth/v1/authorize", fake.url);
+    authorize.search = new URLSearchParams({ provider: "github", redirect_to: redirectTo, code_challenge: "c".repeat(43), code_challenge_method: "s256" }).toString();
+    const target = new URL((await fetch(authorize, { redirect: "manual" })).headers.get("location") as string);
+    expect([...target.searchParams.keys()].at(-1)).toBe("code");
+    return `${target.origin}${target.pathname}`;
+  };
+
+  it.each([
+    ["a Redirect URL exata", `${PORTAL}/auth/retorno`, `${PORTAL}/auth/retorno`],
+    ["a exata com o fragmento (o GoTrue casa sem ele)", `${PORTAL}/auth/retorno#x`, `${PORTAL}/auth/retorno`],
+    ["a exata com ?st= (o HITL-052)", `${PORTAL}/auth/retorno?st=${"s".repeat(22)}`, "https://site-url.invalid/"],
+    ["a exata com barra final", `${PORTAL}/auth/retorno/`, "https://site-url.invalid/"],
+    ["outro caminho no host do portal", `${PORTAL}/conta`, "https://site-url.invalid/"],
+    ["o host do Site URL, qualquer caminho e query (o caminho da extensão)", "https://site-url.invalid/auth?st=x", "https://site-url.invalid/auth"],
+  ])("%s", async (_caso, redirectTo, expected) => {
+    expect(await destinationOf(redirectTo)).toBe(expected);
   });
 });
 
@@ -129,15 +155,24 @@ describe("completeLogin (ADR-027 D2 passo 2)", () => {
 
   const failed = (notice: string) => ({ kind: "redirect", location: `${PORTAL}/?aviso=${notice}`, cookies: [{ name: COOKIE_NAMES.fluxo, value: "", maxAge: 0 }] });
 
+  it("o retorno do GoTrue traz só a chave code, na forma exata (o mesmo que o job db prova no GoTrue real)", async () => {
+    const { search } = await started();
+    expect([...search.keys()]).toEqual(["code"]);
+    expect(search.get("code")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
   it.each([
-    ["st diferente", (s: URLSearchParams) => s.set("st", "x".repeat(22))],
-    ["st diferente só no fim", (s: URLSearchParams) => s.set("st", (s.get("st") as string).slice(0, -1) + ((s.get("st") as string).endsWith("A") ? "B" : "A"))],
-    ["sem st", (s: URLSearchParams) => s.delete("st")],
+    ["o st antigo junto do code", (s: URLSearchParams) => s.append("st", "x".repeat(22))],
     ["sem code", (s: URLSearchParams) => s.delete("code")],
-    ["st repetido", (s: URLSearchParams) => s.append("st", s.get("st") as string)],
     ["code repetido", (s: URLSearchParams) => s.append("code", s.get("code") as string)],
     ["chave extra", (s: URLSearchParams) => s.append("redirect_to", "https://evil.invalid")],
+    ["chave vazia", (s: URLSearchParams) => s.append("", "x")],
     ["erro do IdP", (s: URLSearchParams) => (s.delete("code"), s.append("error", "access_denied"))],
+    ["erro do IdP junto do code", (s: URLSearchParams) => s.append("error_code", "bad_oauth_state")],
+    ["code fora da forma", (s: URLSearchParams) => s.set("code", "abc_def_ghi")],
+    ["code em maiúsculas", (s: URLSearchParams) => s.set("code", (s.get("code") as string).toUpperCase())],
+    ["code com sufixo", (s: URLSearchParams) => s.set("code", `${s.get("code") as string}0`)],
+    ["code vazio", (s: URLSearchParams) => s.set("code", "")],
   ])("query hostil (%s): login_falhou sem chamar o GoTrue", async (_caso, mutate) => {
     const { flow, search } = await started();
     mutate(search);
@@ -156,20 +191,24 @@ describe("completeLogin (ADR-027 D2 passo 2)", () => {
     expect(fake.requests).toHaveLength(0);
   });
 
-  it("payload do fluxo fora da forma não vale", async () => {
-    const { search } = await started();
-    const forged = fluxoSealer().seal(JSON.stringify({ v: "v".repeat(43), st: search.get("st"), p: "github", iat: nowS(), extra: 1 })) as string;
-    expect(await auth.completeLogin({ search, flowCookie: forged })).toEqual(failed("login_falhou"));
+  it("payload do fluxo fora da forma não vale, inclusive a forma antiga com o st (o cookie em curso no deploy, §13)", async () => {
+    const { flow, search } = await started();
+    const own = JSON.parse(fluxoSealer().open(flow.value) as string) as Record<string, unknown>;
+    const forged = fluxoSealer().seal(JSON.stringify({ ...own, extra: 1 })) as string;
+    const legacy = fluxoSealer().seal(JSON.stringify({ ...own, st: "s".repeat(22) })) as string;
     const notJson = fluxoSealer().seal("{") as string;
-    expect(await auth.completeLogin({ search, flowCookie: notJson })).toEqual(failed("login_falhou"));
+    for (const value of [forged, legacy, notJson]) expect(await auth.completeLogin({ search, flowCookie: value })).toEqual(failed("login_falhou"));
+    expect(fake.requests).toHaveLength(0);
+    // Controle: o mesmo retorno com o cookie certo troca.
+    expect((await auth.completeLogin({ search, flowCookie: flow.value })).location).toBe(`${PORTAL}/conta`);
   });
 
-  it("recusa do GoTrue (verifier de outro fluxo): login_falhou, uma chamada só", async () => {
+  it("o código de um fluxo com o cookie de outro (CSRF de login, T41): o GoTrue recusa pelo PKCE, login_falhou, uma chamada só", async () => {
     const a = await started();
     const b = await auth.startLogin({ provider: "github", secFetchSite: "same-origin" });
-    const otherFlow = JSON.parse(fluxoSealer().open((cookieOf(b, COOKIE_NAMES.fluxo) as CookieWrite).value) as string) as Record<string, unknown>;
-    const mixed = fluxoSealer().seal(JSON.stringify({ ...otherFlow, st: a.search.get("st") })) as string;
-    expect(await auth.completeLogin({ search: a.search, flowCookie: mixed })).toEqual(failed("login_falhou"));
+    const otherFlow = (cookieOf(b, COOKIE_NAMES.fluxo) as CookieWrite).value;
+    fake.requests.length = 0;
+    expect(await auth.completeLogin({ search: a.search, flowCookie: otherFlow })).toEqual(failed("login_falhou"));
     expect(tokenCalls()).toHaveLength(1);
   });
 

@@ -1,4 +1,4 @@
-// GET /auth/retorno?code=…&st=… (ADR-027 D2 passo 2): o retorno do GoTrue depois do IdP. Destino fixo.
+// GET /auth/retorno?code=… (ADR-027 D2 passo 2 e §13): o retorno do GoTrue depois do IdP. Destino fixo.
 import { COOKIE_NAMES, readCookie } from "../../../server/cookies";
 import { toResponse } from "../../../server/edge";
 import { getPortalAuth } from "../../../server/runtime";

@@ -55,6 +55,7 @@ O portal fala com o GoTrue por um cliente próprio em `src/server/gotrue.ts`, **
    - Provedor fora da lista fechada `google | github` ([ADR-004-extension-auth](ADR-004-extension-auth.md) D2): o mesmo aviso.
    - Gera o verifier (32 bytes, base64url, 43 caracteres) e o `state` (16 bytes, 22), o challenge S256, e grava o **cookie do fluxo** (D3). Responde **303** para `${SUPABASE_URL}/auth/v1/authorize?provider=…&redirect_to=${PORTAL_ORIGIN}/auth/retorno?st=<state>&code_challenge=…&code_challenge_method=s256`, com os 4 parâmetros na ordem e codificados um a um, sem `response_type` (molde do `authorize-url.ts` da extensão).
    - Um fluxo por vez por navegador: um novo `entrar` sobrescreve o cookie do fluxo anterior.
+   - **Emenda do HITL-052 (§13, 2026-11-30):** o `redirect_to` é `${PORTAL_ORIGIN}/auth/retorno`, sem query: o GoTrue casa a allow-list contra a URL inteira, com a query, e o `?st=` derrubava o login hospedado no Site URL. O `state` sai do fluxo (a Q6 do HITL-034).
 2. **`GET /auth/retorno?code=…&st=…`**, em falha fechada, nesta ordem e sem rede até o passo 4:
    1. a query tem **exatamente** as chaves `code` e `st`, cada uma uma vez (o retorno de erro do GoTrue, `error`, `error_code`, `error_description`, cai aqui: nunca exibido nem registrado);
    2. o cookie do fluxo existe, abre (AEAD) e tem até 300 s;
@@ -63,6 +64,7 @@ O portal fala com o GoTrue por um cliente próprio em `src/server/gotrue.ts`, **
    5. troca `{ auth_code, code_verifier }` no GoTrue, **sem nova tentativa** (o código é de uso único, D4 do ADR-004);
    6. o access recebido passa pelo verificador (D5) e precisa trazer `session_id`;
    7. grava o **cookie da sessão** (D3) e responde 303 para **`/conta`**, destino fixo.
+   - **Emenda do HITL-052 (§13):** o retorno é `GET /auth/retorno?code=…`, com a chave `code` só, uma vez, na forma do `AuthCodeSchema`; os passos 1 e 3 acima viram essa conferência, e a ligação ao navegador fica com o cookie do fluxo e o PKCE imposto pelo GoTrue (P8).
    - Qualquer falha: 303 para `/?aviso=<código>` com o código do catálogo fechado (D7). Recusa do GoTrue ou do verificador: `login_falhou`; GoTrue que não recebeu ou pode ter processado, JWKS fora ou token fora da política: `servico_indisponivel` (T30).
    - **Sessão órfã** (o GoTrue emitiu e o verificador recusou ou o selo falhou): um logout `local` em segundo plano, uma tentativa, com o access recebido (molde do E-03 da revisão adversarial).
 3. **Nenhuma rota lê destino do pedido.** Não há `redirect_to`, `next`, `returnTo` nem `Referer` como destino: os destinos são as constantes `/`, `/conta` e o `authorize` montado de `SUPABASE_URL`. O `redirect_to` que vai ao GoTrue sai de `PORTAL_ORIGIN` (variável validada no boot) mais o caminho fixo. Proibido por desenho, e o teste prova que nenhum parâmetro muda o destino (D15 do ADR-004: "o portal fica proibido de ter open redirect").
@@ -150,7 +152,7 @@ Critérios (F1-PORTAL-02), exportar e excluir a conta (F1-PORTAL-03), "Sair de t
 **Condições (cada uma com teste):**
 1. **Nenhum token legível pelo JS:** no E2E, o `document.cookie` da página logada não tem `trampo` nem nenhum canário, e o HTML e os scripts da página não trazem o access, o refresh nem o `sub`.
 2. **Atributos exatos:** os dois `Set-Cookie` com `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, sem `Domain` e com o `Max-Age` do D3; o apagar com `Max-Age=0` e os mesmos atributos.
-3. **`state` e PKCE:** `st` diferente, ausente, repetido, chave extra na query, cookie de fluxo ausente, vencido, adulterado ou de outra finalidade: nenhuma chamada ao GoTrue. O verifier nunca sai do servidor (nem no HTML, nem na URL do `authorize`, que só leva o challenge).
+3. **`state` e PKCE** (**substituída pelas C13.1 a C13.4 do §13**, 2026-11-30): `st` diferente, ausente, repetido, chave extra na query, cookie de fluxo ausente, vencido, adulterado ou de outra finalidade: nenhuma chamada ao GoTrue. O verifier nunca sai do servidor (nem no HTML, nem na URL do `authorize`, que só leva o challenge).
 4. **Sem open redirect:** nenhum parâmetro, cabeçalho ou `Referer` muda o destino de nenhuma rota; teste por tabela de entradas hostis.
 5. **Origin no logout:** sem `Origin`, com outra origem, com `null` ou com `Sec-Fetch-Site` diferente de `same-origin`: 403, cookie intacto e nenhuma chamada ao GoTrue.
 6. **Recusa e indisponível nunca se confundem:** o 403 `unknown` do hook vira "entre de novo" com o cookie apagado; o 503, o 429, a conexão recusada, a recusa sem o corpo do GoTrue e o JWKS fora mantêm o cookie e mostram o aviso de indisponível. Nunca nova tentativa em laço.
@@ -378,3 +380,45 @@ O desenho da §9 entrou no código sem mudança de decisão. Commits: `fa45a63` 
 - **O aviso anotado não é literal:** o humano escreveu `saiu_todos`, e o catálogo só tem `saiu_de_tudo` e `saiu_sem_confirmar`. A queda do B só se explica pela revogação `global`, então a equipe lê `saiu_de_tudo`. O spike S-3 pede o `?aviso=` copiado da barra de endereço.
 - **Latência (relato sem número):** a troca e a renovação junto ao GoTrue e a recarga depois da revogação pareceram lentas ao humano, dentro do aceite. Hipótese da equipe, a medir: no roteiro, o portal e a API rodam em `127.0.0.1` no Brasil e o projeto fica em `us-east-1`, então cada página da `/conta` paga ao menos uma viagem de ida e volta ao GoTrue (a verificação do access pelo JWKS em cache não paga), e a renovação no proxy paga mais uma. A medida vai para o spike S-3 (o tempo de cada pedido pela aba Rede, só números) e a decisão da região para o S-5 ([ADR-030-hosting](ADR-030-hosting.md)).
 - ***BACKLOG §F1-PORTAL-04* fechada também no projeto real.**
+
+## 13. Emenda do HITL-052 (sessão 40, 2026-11-30): o `redirect_to` sem query, a Q6 do HITL-034 aplicada ao portal
+
+**Fato (o login do portal hospedado, *HITL-QUEUE §HITL-052* §7):** com a Redirect URL exata `<PORTAL_ORIGIN>/auth/retorno` e o Site URL na raiz do host chromiumapp (opção A, [ADR-030-hosting](ADR-030-hosting.md) D4), o `authorize` com `redirect_to=<PORTAL_ORIGIN>/auth/retorno?st=<state>` voltou para o Site URL com `?code=`. O `?st=` derrubou o casamento.
+
+**Causa, conferida na fonte e na pilha local:**
+- **Fonte do GoTrue** (`IsRedirectURLValid` em `internal/utilities/request.go`, v2.199.0, https://github.com/supabase/auth/blob/master/internal/utilities/request.go): o `redirect_to` vale se (a) tem o host, o esquema e a porta do Site URL (a porta não conta em loopback), (b) o host é um IP de loopback (qualquer porta e caminho), ou (c) casa uma entrada da allow-list por glob **contra a URL inteira sem o fragmento, com a query**. Senão, o GoTrue tenta o `Referer` pela mesma regra e cai no Site URL, sem erro.
+- **Sonda na pilha local** (GoTrue v2.197.0 da CLI 2.120.0, numa cópia do `config.toml` no scratchpad, com o Site URL num host e a Redirect URL exata noutro; `GET /auth/v1/verify` com token inválido, que redireciona pela mesma função):
+
+| `redirect_to` | Destino |
+|---|---|
+| a entrada exata, sem query | a entrada (aceita) |
+| a entrada exata com `?st=…` | o Site URL |
+| a entrada com barra final | o Site URL |
+| outro host, sem query | o Site URL |
+| `localhost` (nome, não IP) | o Site URL |
+| entrada com curinga no fim, com `?st=…` (controle positivo) | a entrada (aceita) |
+| o host do Site URL, outro caminho, com `?st=…` | aceita (regra a) |
+| `127.0.0.1` em qualquer porta, com query | aceita (regra b) |
+
+- E o fluxo PKCE de e-mail com o `redirect_to` exato e sem query voltou em `<entrada>?code=<uuid v4>`, **só com a chave `code`** e sem fragmento; a troca deu 200 e a 2ª troca do mesmo código, 404.
+- **Por que o P5 e o HITL-041 passaram:** a extensão volta ao host do Site URL (regra a), e o portal do HITL-041 e do bloco C do S-3 rodava em `127.0.0.1` (regra b). Nenhum dos dois passou pela allow-list. A ressalva do P5 (*HITL-QUEUE §HITL-035*) se confirmou: a allow-list exata nunca aceitou query.
+
+**Decisão do `[ARCHITECT]` (vale a Q6 do *HITL-QUEUE §HITL-034*, com o P8 aprovado no *HITL-QUEUE §HITL-046*):**
+1. O `redirect_to` do portal é `${PORTAL_ORIGIN}/auth/retorno`, igual byte a byte à Redirect URL exata: sem query, sem fragmento e sem barra final. Nenhum curinga, e o Site URL não muda.
+2. O `state` sai do fluxo do portal: o cookie do fluxo passa a `{ v, p, iat }` (estrito), e o `createState` sai do `pkce.ts`. Um cookie do fluxo antigo (com `st`) em curso no deploy é recusado com `login_falhou`, uma vez, dentro dos 300 s.
+3. **`GET /auth/retorno?code=…`** (substitui os passos 2.1 e 2.3 do D2): a query tem **exatamente** a chave `code`, uma vez, na forma do `AuthCodeSchema` (o UUID v4 em minúsculas, F1-AUTH-01). Qualquer outra coisa (o `st` antigo, o erro do IdP, chave extra ou repetida, código fora da forma) dá `login_falhou` **sem rede**. Depois, o cookie do fluxo (abre e tem até 300 s) e a troca com o verifier dele.
+4. **O que prende o retorno a este navegador:** o cookie do fluxo (`__Host-`, `HttpOnly`, `SameSite=Lax`, selado com a finalidade `fluxo` e a origem como AAD, 300 s) e o PKCE imposto pelo GoTrue (P8: sem verifier, verifier errado, 2º uso e código vencido recusados no projeto real). No CSRF de login (T41), o código do atacante chega com o verifier da vítima, e o GoTrue recusa (`login_falhou`, uma chamada); sem cookie do fluxo, nenhuma chamada.
+5. **O que se perde, e por que é aceitável:** com um cookie do fluxo válido e um código bem formado de outro fluxo, o portal agora faz uma chamada ao GoTrue que o `st` evitava. Quem tem o cookie do fluxo (o próprio navegador) já tinha o `st`, que vai na URL do `authorize`; o `st` nunca protegeu contra isso. O custo é uma troca recusada por retorno, dentro do limite do GoTrue.
+6. **A extensão não muda** ([ADR-004-extension-auth](ADR-004-extension-auth.md), emenda desta sessão): o `?st=` dela volta pela regra (a), porque o Site URL é a raiz do host chromiumapp dela (ADR-030 D4). Fica um invariante: se o Site URL sair desse host, vale a Q6 também na extensão (*BACKLOG §F1-AUTH-02*).
+
+**Auditoria do `[APPSEC]` (sem veto; substitui a condição 3 do §3):**
+- **C13.1:** o `redirect_to` é igual a `${PORTAL_ORIGIN}/auth/retorno`, por igualdade de texto, e nada do pedido entra nele (unidade e E2E).
+- **C13.2:** o retorno aceita só `code`, uma vez, na forma exata; o resto, `login_falhou` sem rede (tabela de entradas hostis, com o `st` antigo entre elas).
+- **C13.3:** cookie do fluxo ausente, vencido, adulterado, de outra finalidade ou na forma antiga (com `st`): sem rede.
+- **C13.4:** o código de um fluxo com o cookie de outro: o GoTrue recusa, uma chamada, `login_falhou`.
+- **C13.5:** o GoTrue simulado do portal imita a regra real (a allow-list contra a URL sem o fragmento, com a query; o host do Site URL; senão o Site URL com o código), **sem** a regra do loopback: o portal dos testes vive em `127.0.0.1`, e ela esconderia a regressão. A volta do `?st=` vira um login que cai no Site URL simulado e falha.
+- **C13.6:** o job `db` prende a regra real: o `redirect_to` exato volta ao destino pedido, o mesmo com query cai no Site URL, e o retorno do PKCE tem só a chave `code` (o `auth-code.db.test.ts` ganha o `redirect_to`, sem e-mail a mais).
+- **C13.7:** nenhum curinga na allow-list e nenhum host novo no Site URL; a lista do projeto real fica com as 2 entradas exatas.
+- **Residual novo (§9 do [threat-model](../threat-model.md)):** o GoTrue aceita qualquer `redirect_to` num IP de loopback, em qualquer porta, sem passar pela allow-list (regra b). Num fluxo iniciado pelo atacante (T48), o código pode ir ao loopback da vítima; só um processo local o lê, e a troca pede o verifier de quem iniciou. Sem mitigação do nosso lado; aceito. A remoção da loopback da lista (HITL-045 e bloco 0 do S-3) continua certa, mas não era ela que liberava o retorno.
+
+**Plano de testes:** o `session.test.ts` (o `redirect_to` exato, a tabela nova, o cookie antigo, o código de outro fluxo), o `next-start.test.ts`, o E2E do portal pelo navegador contra o simulado com a regra real, o `auth-code.db.test.ts` e um `redirect-allowlist.db.test.ts` novo, e o `mut_portal08.py`.

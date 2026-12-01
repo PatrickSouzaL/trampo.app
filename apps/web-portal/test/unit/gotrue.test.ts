@@ -30,7 +30,7 @@ async function pendingCode(verifier = VERIFIER): Promise<string> {
   const { createHash } = await import("node:crypto");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const authorize = new URL("/auth/v1/authorize", fake.url);
-  authorize.search = new URLSearchParams({ provider: "github", redirect_to: "http://127.0.0.1:1/auth/retorno?st=x", code_challenge: challenge, code_challenge_method: "s256" }).toString();
+  authorize.search = new URLSearchParams({ provider: "github", redirect_to: "http://127.0.0.1:1/auth/retorno", code_challenge: challenge, code_challenge_method: "s256" }).toString();
   const response = await fetch(authorize, { redirect: "manual" });
   return new URL(response.headers.get("location") as string).searchParams.get("code") as string;
 }
