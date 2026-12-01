@@ -266,3 +266,20 @@ O Koyeb não publica as faixas da borda (F2), então o `TRUST_PROXY` com CIDR ex
 
 - **O bloqueio do §7 (o login do portal hospedado caía no Site URL):** a causa e a correção estão no [ADR-027-portal-login](ADR-027-portal-login.md) §13 (o `redirect_to` sem query; a Q6 do HITL-034). O portal precisa ser reimplantado do `master` depois do PR do 19º ciclo; nada muda no painel.
 - **O aviso do Turborepo no build do Vercel** (as 6 variáveis do portal "fora do `turbo.json`" para o `@trampo/contracts#build` e o `@trampo/web-portal#build`): **esperado e mantido.** Com o `envMode` estrito, o build não recebe nenhuma variável do servidor do portal, as chaves do selo inclusive, e o portal as lê só em tempo de execução (o `.env.example` e o `config.ts`, ADR-027 D9). Declará-las no `turbo.json` as levaria ao build e ao hash da tarefa. O build verde do Vercel, o HSTS e a CSP medidos e o `redirect_to` montado do `PORTAL_ORIGIN` provam que nada no build depende delas. Teste novo: o `source-scan.test.ts` do portal falha se o `envMode` deixar de ser `strict` ou se uma das variáveis do `.env.example` aparecer num `turbo.json` (com controle positivo).
+
+### 8.8 Emenda da sessão 41 (2026-12-01): o deploy real conferido (*HITL-QUEUE §HITL-052*, respostas finais)
+**Números declarados pelo humano** (nenhuma URL, id ou chave veio ao chat), também no *spike-metrics* §6:
+
+| Medida | Valor | Leitura |
+|---|---|---|
+| `commit_master` | API `6ac070c`; portal `7d990d8` (o merge do PR #37) | O humano deixou o SHA do portal para a equipe conferir: o status `Vercel` do `7d990d8` no GitHub diz "Deployment has completed" |
+| `respostas_nao_200_espacadas` (D8, §4.2 do *deploy-real*) | 0 em 30 pedidos a cada 6 s | O `keepAliveTimeout` de 5 s ([ADR-007-api-edge](ADR-007-api-edge.md) D4) fica: o GFE não reusou uma conexão já fechada pela API, ou refez o pedido sem expor erro. **O D8 fecha sem emenda** |
+| `exclusao_logs` (condição 19, §4.3) | sim | **Condição 19 conforme**: a exclusão `trampo-pedidos` no *bucket* `_Default`; a linha da §9 do [threat-model](../threat-model.md) fecha |
+| `previews_desligados` (condição 4) | sim | **Condição 4 conforme.** O GitHub concorda: o status `Vercel` do head do branch (`1bc7936`) diz "Canceled by Ignored Build Step", e só o merge no `master` foi implantado |
+| `portal_redirect_sem_st` (§5.1) | sim; o login entrou direto na `/conta` | O [ADR-027-portal-login](ADR-027-portal-login.md) §13 conferido no projeto real: o bloqueio do §7 fecha |
+| §7: ligar, recarregar 2 vezes, desligar | conforme, conforme ("ligado"), conforme (`analyses` 0) | A divergência "não lida" do HITL-050 §5 fecha com a leitura na classe `historico` |
+| §7: analisar uma vaga e avaliar | pendentes | Por escolha do humano: os critérios não foram configurados ainda |
+| Bloco E do HITL-046 | E2 fechado (o login do portal até a `/conta`); E1 pendente | O E1 espera a 1ª análise real |
+| `custo_do_mes` | R$ 0,00 | Dentro do nível gratuito |
+
+**Decisões (`[ARCHITECT]` + `[APPSEC]`, sem veto):** as três conferências que o aceite da §8.6 deixou para o deploy real estão feitas (o D8, as condições 4 e 6 e a 18), e a 19 também. O ADR fica `aceito` sem ressalva para a API no Cloud Run e o portal no Vercel. O *HITL-QUEUE §HITL-052* segue aberto só pela análise real e pelo bloco E1, sem bloquear trilha nenhuma. A medida do D8 vale para a configuração de hoje (mínimo 0, máximo 1 instância, concorrência 80): uma mudança de plataforma ou de escala refaz o §4.2 do runbook.
