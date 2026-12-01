@@ -182,7 +182,7 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 
 ## Status das entregas
 
-*Conferido em 2026-11-29. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-11-30. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -191,9 +191,9 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 | `POST /v1/analyze` com SSE, critérios, avaliação da análise e as rotas da conta | ✅ concluído |
 | BFF de login da extensão (troca, renovação e logout) | ✅ concluído |
 | Extensão: captura, extratores, Side Panel, login, envio e o "concordo/discordo" (F1-EXT-10) | ✅ no código, com E2E no Edge. O bloco final do spike S-3 roda depois do deploy real |
-| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código, no CI (job `db` com 231 passed; o próximo PR leva 239) e no projeto real (as duas migrations aplicadas e conferidas) |
-| Portal: login, critérios, sair de todos, exportar e excluir a conta, a opção do histórico e a página do histórico (`/conta/analises`, com a avaliação pelo portal) | ✅ no código, com E2E no Edge |
-| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no código; a sonda no Cloud Run confirmou o modo de IP e o SSE. O deploy real é a próxima ação humana, com o runbook pronto |
+| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código, no CI (job `db` com 239 passed; o próximo PR leva 245) e no projeto real (as duas migrations aplicadas e conferidas) |
+| Portal: login, critérios, sair de todos, exportar e excluir a conta, a opção do histórico e a página do histórico (`/conta/analises`, com a avaliação pelo portal) | ✅ no código, com E2E no Edge. O login do portal hospedado caía na Site URL do Supabase: o endereço de retorno levava o `state` na query, e a lista exata de retorno do Supabase compara a URL inteira. Corrigido no código (o retorno sem query, preso ao navegador pelo cookie do fluxo e pelo PKCE); falta o próximo PR e a reimplantação do portal |
+| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | 🟡 em andamento: a API no Cloud Run e o portal no Vercel estão no ar, com a rota de feedback crua, o HSTS e a CSP conferidos. Faltam os pedidos espaçados, a exclusão do registro de pedidos, os *previews* e o roteiro de uso real |
 | O código do login na forma exata, o UUID v4 em minúsculas (F1-AUTH-01) | ✅ no código, nos três pontos de entrada; o CI confere o formato com um código real da pilha local |
 | Gate de evals no CI, build de loja da extensão | ⏳ pendente |
 | Planos, cobrança, loja, Firefox, busca automática local, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
