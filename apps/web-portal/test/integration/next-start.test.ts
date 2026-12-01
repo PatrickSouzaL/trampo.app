@@ -138,7 +138,7 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
       ["/", Promise.resolve(home), 200],
       ["/conta sem sessão", get("/conta"), 307],
       ["/auth/entrar", get("/auth/entrar?provedor=github", { headers: { "sec-fetch-site": "same-origin" } }), 303],
-      ["/auth/retorno", get("/auth/retorno?code=x&st=y"), 303],
+      ["/auth/retorno", get("/auth/retorno?code=x"), 303],
       ["GET /auth/sair", get("/auth/sair"), 405],
       ["POST /auth/sair sem Origin", get("/auth/sair", { method: "POST" }), 403],
       ["404", get("/nao-existe"), 404],
@@ -163,7 +163,7 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
   });
 
   it("rotas de auth e a conta não vão para cache", async () => {
-    expect((await get("/auth/retorno?code=x&st=y")).headers.get("cache-control")).toBe("no-store");
+    expect((await get("/auth/retorno?code=x")).headers.get("cache-control")).toBe("no-store");
     const conta = await get("/conta", { headers: { cookie: `${COOKIE_NAMES.sessao}=${await login()}` } });
     expect(conta.headers.get("cache-control")).toContain("no-store");
   });
@@ -191,7 +191,7 @@ describe("fluxo pelas rotas e pelo proxy (SR-25)", () => {
   });
 
   it("nenhum parâmetro muda o destino (sem open redirect)", async () => {
-    for (const path of ["/auth/retorno?code=x&st=y&redirect_to=https://evil.invalid", "/auth/retorno?next=//evil.invalid", "/auth/entrar?provedor=github&redirect_to=https://evil.invalid"]) {
+    for (const path of ["/auth/retorno?code=x&redirect_to=https://evil.invalid", "/auth/retorno?next=//evil.invalid", "/auth/entrar?provedor=github&redirect_to=https://evil.invalid"]) {
       const response = await get(path, { headers: { "sec-fetch-site": "same-origin", referer: "https://evil.invalid/" } });
       const location = response.headers.get("location") as string;
       expect(location.startsWith(`${portal}/`) || location.startsWith(`${fake.url.origin}/auth/v1/authorize?`), path).toBe(true);

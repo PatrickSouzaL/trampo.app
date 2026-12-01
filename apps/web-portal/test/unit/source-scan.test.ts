@@ -42,3 +42,28 @@ describe("varredura do código do portal (ADR-028 D11)", () => {
     expect(CONSOLE.test("const consoleless = 1;")).toBe(false);
   });
 });
+
+// O aviso do Turborepo no build do Vercel ("variáveis do projeto fora do turbo.json", HITL-052) é esperado: com o
+// `envMode` estrito, o build do portal não recebe nenhuma variável do servidor (as chaves do selo inclusive), e o portal
+// as lê só em tempo de execução (ADR-027 D9; ADR-030, emenda do HITL-052). Declarar uma delas no turbo.json a levaria ao
+// build e ao hash da tarefa.
+const ROOT = join(import.meta.dirname, "..", "..", "..", "..");
+const SERVER_VARS = readFileSync(join(import.meta.dirname, "..", "..", ".env.example"), "utf8")
+  .split(/\r?\n/)
+  .flatMap((line) => /^([A-Z][A-Z0-9_]*)=/.exec(line)?.slice(1) ?? []);
+const declared = (text: string): string[] => SERVER_VARS.filter((name) => new RegExp(`\\b${name}\\b`).test(text));
+
+describe("o build do portal não recebe as variáveis do servidor (ADR-030, emenda do HITL-052)", () => {
+  it("o turbo.json da raiz e o do portal: envMode estrito e nenhuma das variáveis do .env.example", () => {
+    expect(SERVER_VARS).toEqual(["PORTAL_ORIGIN", "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "API_ORIGIN", "PORTAL_SEAL_KEYS", "PORTAL_SEAL_ACTIVE_KEY"]);
+    const root = readFileSync(join(ROOT, "turbo.json"), "utf8");
+    expect((JSON.parse(root) as { envMode?: string }).envMode).toBe("strict");
+    for (const file of [join(ROOT, "turbo.json"), join(import.meta.dirname, "..", "..", "turbo.json")]) expect(declared(readFileSync(file, "utf8")), file).toEqual([]);
+  });
+
+  it("controle positivo: o detector acha a variável plantada, e não o prefixo de outra", () => {
+    expect(declared('{ "tasks": { "build": { "env": ["PORTAL_SEAL_KEYS"] } } }')).toEqual(["PORTAL_SEAL_KEYS"]);
+    expect(declared('{ "globalPassThroughEnv": ["SUPABASE_URL"] }')).toEqual(["SUPABASE_URL"]);
+    expect(declared('{ "env": ["PORTAL_SEAL_KEYS_OLD", "MY_SUPABASE_URL"] }')).toEqual([]);
+  });
+});

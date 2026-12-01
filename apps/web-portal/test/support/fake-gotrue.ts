@@ -1,8 +1,11 @@
 // GoTrue (Supabase Auth) simulado em socket real (127.0.0.1) para o portal (ADR-027 §4.2). Molde do `fake-gotrue.ts`
 // da API, reescrito aqui (o portal não importa a API). Nenhum teste toca o Supabase real.
 //
-// - `GET /auth/v1/authorize` confere os 4 parâmetros (método `s256`), guarda o challenge e responde 302 para o
-//   `redirect_to` com `code`, como o GoTrue depois do IdP. O `redirect_to` precisa casar a allow-list exata (sem query);
+// - `GET /auth/v1/authorize` confere os 4 parâmetros (método `s256`), guarda o challenge e responde 302 com `code`,
+//   como o GoTrue depois do IdP, pela regra do `IsRedirectURLValid` do GoTrue (ADR-027 §13): o `redirect_to` vale se
+//   tem o host, o esquema e a porta do Site URL, ou se casa uma Redirect URL exata contra a URL inteira sem o fragmento,
+//   **com a query**; senão o código vai para o Site URL. A regra do loopback do GoTrue (qualquer IP de loopback vale)
+//   fica de fora de propósito: o portal dos testes vive em 127.0.0.1, e ela esconderia o `?st=` que derrubou o login;
 // - `grant_type=pkce` aceita só `{ auth_code, code_verifier }`, confere o S256 e apaga o fluxo (uso único);
 // - `grant_type=refresh_token` rotaciona; o refresh já trocado vale de novo por `reuseMs` (o reuso de 10 s do projeto);
 // - `hookRefuses` faz a renovação responder como a recusa do hook (403 `error_code` `unknown`, ADR-026 D3), sem
@@ -51,8 +54,10 @@ export interface AccessClaimsOverride {
 
 export interface FakeGotrueOptions {
   readonly publishableKey: string;
-  /** Redirect URLs aceitas, exatas e sem query (a allow-list do painel). */
+  /** Redirect URLs aceitas, exatas e sem curinga (a allow-list do painel). */
   readonly allowedRedirects?: readonly string[];
+  /** O Site URL do painel, destino de todo `redirect_to` recusado. Padrão: um host que nunca é o portal. */
+  readonly siteUrl?: string;
   /** Origem pública do simulado (o `iss` é `${issuerOrigin}/auth/v1`). Padrão: a própria. */
   readonly issuerOrigin?: string;
 }
@@ -212,6 +217,15 @@ export async function startFakeGotrue(options: FakeGotrueOptions): Promise<FakeG
 
   const notFound: Reply = { status: 404, body: "<html><body>404 Not Found</body></html>", contentType: "text/html" };
 
+  const siteUrl = new URL(options.siteUrl ?? "https://site-url.invalid/");
+  /** O `IsRedirectURLValid` do GoTrue v2.199.0, sem a regra do loopback (cabeçalho). */
+  const redirectAccepted = (redirectTo: string): boolean => {
+    const target = new URL(redirectTo);
+    if (target.hostname === siteUrl.hostname && target.protocol === siteUrl.protocol && target.port === siteUrl.port) return true;
+    const [withoutFragment] = redirectTo.split("#");
+    return (options.allowedRedirects ?? []).includes(withoutFragment as string);
+  };
+
   const authorize = (url: URL): Reply => {
     const params = [...url.searchParams.keys()];
     const redirectTo = url.searchParams.get("redirect_to") ?? "";
@@ -226,10 +240,7 @@ export async function startFakeGotrue(options: FakeGotrueOptions): Promise<FakeG
     ) {
       return { status: 400, body: gotrueError(400, "validation_failed") };
     }
-    const target = new URL(redirectTo);
-    if (!(options.allowedRedirects ?? []).includes(`${target.origin}${target.pathname}`)) {
-      return { status: 400, body: gotrueError(400, "validation_failed") };
-    }
+    const target = new URL(redirectAccepted(redirectTo) ? redirectTo : siteUrl.href);
     const code = randomUUID();
     flows.set(code, { challenge });
     target.searchParams.append("code", code);

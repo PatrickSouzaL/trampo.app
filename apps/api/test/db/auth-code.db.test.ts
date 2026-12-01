@@ -58,7 +58,9 @@ describe("F1-AUTH-01: o código real do GoTrue da CLI (A4)", () => {
     const email = `trampo-db-${randomUUID()}@example.com`;
     const verifier = randomBytes(32).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
-    const otp = await rawAuthPost(stack, "/auth/v1/otp", HEADERS, JSON.stringify({ email, create_user: true, code_challenge: challenge, code_challenge_method: "s256" }));
+    // O `redirect_to` na forma do portal (ADR-027 §13, C13.6): a Redirect URL exata do config.toml, sem query.
+    const redirectTo = "https://portal.exemplo.test/auth/retorno";
+    const otp = await rawAuthPost(stack, `/auth/v1/otp?redirect_to=${encodeURIComponent(redirectTo)}`, HEADERS, JSON.stringify({ email, create_user: true, code_challenge: challenge, code_challenge_method: "s256" }));
     expect(otp.status).toBe(200);
 
     const link = await verifyLink(mailpit, email);
@@ -67,7 +69,12 @@ describe("F1-AUTH-01: o código real do GoTrue da CLI (A4)", () => {
     expect(link.pathname).toBe("/auth/v1/verify");
     const verified = await fetch(link, { redirect: "manual", signal: AbortSignal.timeout(5_000) });
     expect([302, 303]).toContain(verified.status);
-    const code = new URL(verified.headers.get("location") ?? "about:blank").searchParams.get("code");
+    const returned = new URL(verified.headers.get("location") ?? "about:blank");
+    // O retorno que o portal aceita (§13): a Redirect URL exata, só com a chave `code` e sem fragmento.
+    expect(`${returned.origin}${returned.pathname}`).toBe(redirectTo);
+    expect([...returned.searchParams.keys()]).toEqual(["code"]);
+    expect(returned.hash).toBe("");
+    const code = returned.searchParams.get("code");
 
     // A forma exata (A1) e o fato da emenda: v4, 36 caracteres, minúsculas.
     expect(AuthCodeSchema.safeParse(code).success).toBe(true);

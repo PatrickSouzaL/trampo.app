@@ -119,7 +119,10 @@ describe("portal no Edge (ADR-027 §7)", () => {
     const browserUrls = tab.urls.join("\n");
     expect(secretsIn(browserUrls, [verifier, access, ...stack.fake.issued.map((pair) => pair.refreshToken), session?.value as string])).toEqual([]);
     expect(tab.urls.some((url) => url.includes("/auth/v1/authorize?") && url.includes("code_challenge="))).toBe(true);
-    expect(tab.urls.some((url) => url.startsWith(`${stack.portal}/auth/retorno?`) && new URL(url).searchParams.has("code"))).toBe(true);
+    // O retorno é a Redirect URL exata com só o `code` (ADR-027 §13): o simulado segue a regra real do GoTrue, e um
+    // `redirect_to` com query levaria o código ao Site URL, nunca ao portal.
+    expect(tab.urls.some((url) => url.startsWith(`${stack.portal}/auth/retorno?`) && [...new URL(url).searchParams.keys()].join() === "code")).toBe(true);
+    expect(tab.urls.some((url) => url.includes("site-url.invalid"))).toBe(false);
   });
 
   it("(a) login pelo Google", async () => {

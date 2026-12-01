@@ -4,14 +4,16 @@
 // - Nenhum destino sai do pedido: só `/`, `/conta` (de `PORTAL_ORIGIN`) e o `authorize` (de `SUPABASE_URL`).
 // - A recusa (do GoTrue, do hook ou do verificador) vira "entre de novo"; o que não chegou ao GoTrue, ou o JWKS fora,
 //   vira "indisponível" e nunca apaga a sessão (T30).
-// - Nada daqui vai a log, e nenhum token, código, verifier ou `state` sai fora dos cookies selados.
+// - Nada daqui vai a log, e nenhum token, código ou verifier sai fora dos cookies selados.
+// - Sem `state` na URL de retorno (ADR-027 §13, a Q6 do HITL-034): o GoTrue casa a Redirect URL exata contra a URL
+//   inteira, com a query. O retorno fica preso ao navegador pelo cookie do fluxo e ao fluxo pelo PKCE do GoTrue (P8).
 import { z } from "zod";
 
 import type { PortalConfig } from "./config";
 import { COOKIE_NAMES, cookieClear, cookieWrite, type CookieWrite } from "./cookies";
-import type { GotrueClient, GotrueTokenResult, GotrueTokens } from "./gotrue";
+import { AUTH_CODE_PATTERN, type GotrueClient, type GotrueTokenResult, type GotrueTokens } from "./gotrue";
 import type { Notice } from "./notices";
-import { createState, createVerifier, s256, safeEqual } from "./pkce";
+import { createVerifier, s256 } from "./pkce";
 import { SEAL_PURPOSES, createSealer } from "./seal";
 import type { AccessTokenVerifier, AccessVerification } from "./verifier";
 
@@ -107,7 +109,6 @@ export interface PortalAuth {
 
 const FlowSchema = z.strictObject({
   v: z.string().regex(/^[\w-]{43}$/),
-  st: z.string().regex(/^[\w-]{22}$/),
   p: z.enum(["google", "github"]),
   iat: z.int(),
 });
@@ -207,9 +208,9 @@ export function createPortalAuth(deps: PortalAuthDeps): PortalAuth {
         return { kind: "redirect", location: home("entrada_recusada"), cookies: [] };
       }
       const verifierValue = createVerifier();
-      const state = createState();
-      const flow = fluxoSealer.seal(JSON.stringify({ v: verifierValue, st: state, p: provider, iat: nowSeconds() })) as string;
-      const redirectTo = `${config.portalOrigin}/auth/retorno?st=${state}`;
+      const flow = fluxoSealer.seal(JSON.stringify({ v: verifierValue, p: provider, iat: nowSeconds() })) as string;
+      // Igual byte a byte à Redirect URL exata do painel: sem query, sem fragmento e sem barra final.
+      const redirectTo = `${config.portalOrigin}/auth/retorno`;
       const query = [
         `provider=${encodeURIComponent(provider)}`,
         `redirect_to=${encodeURIComponent(redirectTo)}`,
@@ -225,13 +226,13 @@ export function createPortalAuth(deps: PortalAuthDeps): PortalAuth {
 
     async completeLogin({ search, flowCookie }) {
       const fail = (notice: Notice): Redirect => ({ kind: "redirect", location: home(notice), cookies: [clearFlow] });
-      const keys = [...search.keys()].sort();
-      const code = search.get("code");
-      const st = search.get("st");
-      if (keys.join(",") !== "code,st" || code === null || st === null) return fail("login_falhou");
+      // Só a chave `code`, uma vez, na forma que o GoTrue emite (o erro do IdP e o `st` antigo caem aqui, sem rede).
+      const keys = [...search.keys()];
+      const code = String(search.get("code"));
+      if (keys.length !== 1 || keys[0] !== "code" || !AUTH_CODE_PATTERN.test(code)) return fail("login_falhou");
       const flow = flowCookie === undefined ? null : parseJson(fluxoSealer.open(flowCookie), FlowSchema);
       const now = nowSeconds();
-      if (flow === null || now - flow.iat > PORTAL_SESSION_POLICY.flowMaxAgeSeconds || !safeEqual(st, flow.st)) return fail("login_falhou");
+      if (flow === null || now - flow.iat > PORTAL_SESSION_POLICY.flowMaxAgeSeconds) return fail("login_falhou");
 
       const exchanged = await gotrue.exchangePkce(code, flow.v);
       if (!exchanged.ok) return fail(exchanged.reason === "recusado" ? "login_falhou" : "servico_indisponivel");
