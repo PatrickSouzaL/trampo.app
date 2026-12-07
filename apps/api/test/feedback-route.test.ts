@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { AnalysisFeedbackService, type AnalysisFeedbackEntry, type AnalysisLogSubject, type FeedbackSaveOutcome } from "../src/application/index.js";
 import { createSupabaseAnalysisFeedbackStore } from "../src/infrastructure/persistence/supabase-analysis-feedback.js";
 import { createPostgrestUserClient } from "../src/infrastructure/supabase/postgrest-user-client.js";
+import { createRedisFeedbackSignalStore } from "../src/infrastructure/feedback/redis-feedback-signal-store.js";
 import { InMemoryTelemetry } from "../src/infrastructure/telemetry/in-memory-telemetry.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
@@ -19,6 +20,7 @@ import { LOG_ALLOWLIST, LOG_MESSAGES } from "../src/presentation/logging/log-pol
 import { createFeedbackHandler, type FeedbackRouteOptions } from "../src/presentation/routes/feedback.js";
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
+import { memoryRedis } from "./infrastructure/fakes/redis-store.js";
 import { type FakeBehavior, fakeLimits } from "./limit-fakes.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "./support/socket-deadlines.js";
 
@@ -250,19 +252,50 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
     postgrest.sessions.set(OTHER_TOKEN, OTHER);
     postgrest.analyses.push({ id: MINE, user_id: TEST_PRINCIPAL.userId }, { id: THEIRS, user_id: OTHER });
     const telemetry = new InMemoryTelemetry();
+    const redis = memoryRedis();
     const service = new AnalysisFeedbackService({
       store: createSupabaseAnalysisFeedbackStore({ client: createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS }) }),
       clock: systemClock,
       telemetry,
+      signals: createRedisFeedbackSignalStore(redis.redis),
     });
-    return { instance: feedbackApp({ service }).app, telemetry };
+    return { instance: feedbackApp({ service }).app, telemetry, redis };
   }
 
-  test("a própria análise: 204, uma linha do dono, e a telemetria conta só o agreement", async () => {
-    const { instance, telemetry } = await realApp();
+  test("a própria análise: 204, uma linha do dono; a linha que a API nunca gravou (plantada no PostgREST) conta `sem_meta` (O1)", async () => {
+    const { instance, telemetry, redis } = await realApp();
     expect((await post(instance, URL_OF(MINE))).statusCode).toBe(204);
     expect(postgrest?.feedback).toEqual([expect.objectContaining({ analysis_id: MINE, user_id: TEST_PRINCIPAL.userId, agreement: "discordo" })]);
-    expect(telemetry.seriesKeys()).toEqual(['analysis_feedback_total[["agreement","discordo"]]']);
+    expect(telemetry.counter("feedback_total", { agreement: "discordo", platform: "sem_meta", prompt: "sem_meta" })).toBe(1);
+    expect(telemetry.counter("analysis_feedback_total", { agreement: "discordo", reason: "nota_alta_demais" })).toBe(1);
+    expect(telemetry.seriesKeys().filter((key) => key.startsWith("feedback_total"))).toHaveLength(1);
+    expect(redis.store.values.has(`fb:voto:${MINE}`)).toBe(true);
+  });
+
+  test("a meta da API no Upstash dá o rótulo; o 2º voto da mesma análise atualiza o banco e não conta de novo (O3)", async () => {
+    const { instance, telemetry, redis } = await realApp();
+    redis.store.values.set(`fb:meta:${MINE}`, '{"platform":"solides","prompt":"p3"}');
+    expect((await post(instance, URL_OF(MINE))).statusCode).toBe(204);
+    expect((await post(instance, URL_OF(MINE), { agreement: "concordo", reason: null })).statusCode).toBe(204);
+    expect(postgrest?.feedback).toEqual([expect.objectContaining({ analysis_id: MINE, agreement: "concordo", reason: null })]);
+    expect(telemetry.counter("feedback_total", { agreement: "discordo", platform: "solides", prompt: "p3" })).toBe(1);
+    expect(telemetry.counter("feedback_total", { agreement: "concordo", platform: "solides", prompt: "p3" })).toBe(0);
+  });
+
+  test("a meta forjada no Upstash (fora da lista fechada) conta `sem_meta` (O2); a análise de outro dono não vota", async () => {
+    const { instance, telemetry, redis } = await realApp();
+    redis.store.values.set(`fb:meta:${MINE}`, '{"platform":"linkedin","prompt":"p9"}');
+    expect((await post(instance, URL_OF(MINE))).statusCode).toBe(204);
+    expect((await post(instance, URL_OF(THEIRS))).statusCode).toBe(404);
+    expect(telemetry.counter("feedback_total", { agreement: "discordo", platform: "sem_meta", prompt: "sem_meta" })).toBe(1);
+    expect(redis.store.values.has(`fb:voto:${THEIRS}`)).toBe(false);
+  });
+
+  test("o Upstash fora do ar: 204 igual, sem telemetria (O6)", async () => {
+    const { instance, telemetry, redis } = await realApp();
+    redis.setMode({ kind: "rejeita" });
+    expect((await post(instance, URL_OF(MINE))).statusCode).toBe(204);
+    expect(telemetry.seriesKeys().some((key) => key.startsWith("feedback_total") || key.startsWith("analysis_feedback_total"))).toBe(false);
   });
 
   test("a análise de outro dono, com e sem avaliação, e um id inexistente: a MESMA resposta, e nada muda", async () => {
@@ -279,6 +312,7 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
           store: createSupabaseAnalysisFeedbackStore({ client: createPostgrestUserClient({ url: postgrest?.url ?? new URL("http://x"), publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS }) }),
           clock: systemClock,
           telemetry: new InMemoryTelemetry(),
+          signals: createRedisFeedbackSignalStore(memoryRedis().redis),
         }),
       },
     });

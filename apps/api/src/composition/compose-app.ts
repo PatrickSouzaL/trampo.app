@@ -73,6 +73,7 @@ import { createRedisDailyQuota } from "../infrastructure/limits/redis-daily-quot
 import { createRedisQuotaLedger } from "../infrastructure/limits/redis-quota-ledger.js";
 import { createRedisRateLimiter } from "../infrastructure/limits/redis-rate-limiter.js";
 import { createSupabaseAccountStore } from "../infrastructure/persistence/supabase-account-store.js";
+import { createRedisFeedbackSignalStore } from "../infrastructure/feedback/redis-feedback-signal-store.js";
 import { createSupabaseAnalysisFeedbackStore } from "../infrastructure/persistence/supabase-analysis-feedback.js";
 import { createSupabaseAnalysisLog } from "../infrastructure/persistence/supabase-analysis-log.js";
 import { createSupabaseCriteriaRepository } from "../infrastructure/persistence/supabase-criteria-repository.js";
@@ -200,10 +201,14 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
   // 900 ms por chamada (a leitura da opção e o insert cabem nos 2.000 ms dele). Sem a opção ligada no banco, nada é
   // gravado: o gravador lê antes, e o gatilho confere de novo (412). O deploy com ele só depois da migration do
   // consentimento no projeto real (HITL; a leitura falha fechada se a tabela não existir).
+  // O sinal de "discordo" (ADR-031 §7.11, F1-OBS-04): a meta e o voto no Upstash, na instância do rate limit (a meta tem
+  // menos de 64 caracteres; um valor forjado maior faz a leitura falhar, e o voto sai `sem_meta`).
+  const signals = createRedisFeedbackSignalStore(limitsRedis);
   const recorder = new AnalysisRecorder({
     log: createSupabaseAnalysisLog({ client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey }) }),
     clock: systemClock,
     telemetry,
+    signals,
   });
 
   const extractorVersion = extractorVersionTag({
@@ -258,6 +263,7 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
         store: createSupabaseAnalysisFeedbackStore({ client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey }) }),
         clock: systemClock,
         telemetry,
+        signals,
       }),
     },
     auth: authRoutes,

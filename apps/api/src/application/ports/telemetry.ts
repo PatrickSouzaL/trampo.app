@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import type { AnalysisMode, InjectionLevel, PreFilterRule } from "../../domain/index.js";
 import type { CacheMissReason } from "../cache/job-facts-cache.js";
+import { FEEDBACK_NO_META, FEEDBACK_PROMPT_VERSIONS } from "../feedback/feedback-signal.js";
 import { ANALYSIS_LOG_OUTCOMES } from "./analysis-log.js";
 import type { ExtractionFailureReason, RouterTrailEntry } from "../llm/llm-provider-router.js";
 import type { LlmOutputRejection, LlmOutputSanitization } from "../llm/llm-output-guard.js";
@@ -131,10 +132,16 @@ export const AnalysisRecordEventSchema = z.strictObject({
 });
 export type AnalysisRecordEvent = z.infer<typeof AnalysisRecordEventSchema>;
 
-/** A avaliação gravada (ADR-031 D7): só o `agreement`. Nenhum motivo, id ou dono (SR-12). */
+/**
+ * O 1º voto de uma análise (ADR-031 D7 e §7.11; F1-OBS-04): o `agreement`, o motivo (o enum, nunca texto), a plataforma
+ * e a versão do prompt que só a API escreveu (`sem_meta` sem a meta). Nenhum id, dono ou `requestId` (SR-12; O5).
+ */
 export const AnalysisFeedbackEventSchema = z.strictObject({
   kind: z.literal("analysis_feedback"),
   agreement: AnalysisFeedbackRequestSchema.shape.agreement,
+  reason: AnalysisFeedbackRequestSchema.shape.reason,
+  platform: z.enum([...PlatformSchema.options, FEEDBACK_NO_META]),
+  prompt: z.enum([...FEEDBACK_PROMPT_VERSIONS, FEEDBACK_NO_META]),
 });
 export type AnalysisFeedbackEvent = z.infer<typeof AnalysisFeedbackEventSchema>;
 

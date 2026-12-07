@@ -271,7 +271,8 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       auth_renovacao_total: { type: "counter", labels: ["resultado"] },
       auth_logout_total: { type: "counter", labels: ["resultado"] },
       analysis_record_total: { type: "counter", labels: ["outcome"] },
-      analysis_feedback_total: { type: "counter", labels: ["agreement"] },
+      analysis_feedback_total: { type: "counter", labels: ["agreement", "reason"] },
+      feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
     });
   });
 
@@ -570,19 +571,65 @@ describe("evento analysis_record (ADR-031 D7; F1-API-06 fatia 3)", () => {
   });
 });
 
-describe("evento analysis_feedback (ADR-031 D7; F1-API-06 fatia 4)", () => {
-  test.each(["concordo", "discordo"] as const)("%s: uma série só, com o agreement", (agreement) => {
-    const event = { kind: "analysis_feedback", agreement } as const;
-    expect(TelemetryEventSchema.parse(event)).toEqual(event);
-    expect(telemetryMetricSamples(event)).toEqual([{ name: "analysis_feedback_total", labels: { agreement }, value: 1 }]);
+describe("evento analysis_feedback (ADR-031 D7 e §7.11; F1-API-06 fatia 4 e F1-OBS-04)", () => {
+  const base = { kind: "analysis_feedback", agreement: "discordo", reason: "veredito_errado", platform: "gupy", prompt: "p3" } as const;
+
+  test("o 1º voto: o feedback_total pela plataforma e pela versão, e o analysis_feedback_total pelo motivo", () => {
+    expect(AnalysisFeedbackEventSchema.parse(base)).toEqual(base);
+    expect(TelemetryEventSchema.parse(base)).toEqual(base);
+    expect(telemetryMetricSamples(base)).toEqual([
+      { name: "feedback_total", labels: { agreement: "discordo", platform: "gupy", prompt: "p3" }, value: 1 },
+      { name: "analysis_feedback_total", labels: { agreement: "discordo", reason: "veredito_errado" }, value: 1 },
+    ]);
   });
 
-  test.each([
-    ["agreement fora do enum", { kind: "analysis_feedback", agreement: "talvez" }],
-    ["o motivo", { kind: "analysis_feedback", agreement: "discordo", reason: "outro" }],
-    ["o id da análise", { kind: "analysis_feedback", agreement: "discordo", analysisId: "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d" }],
-    ["o dono", { kind: "analysis_feedback", agreement: "discordo", userId: "6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f" }],
-  ])("recusa: %s (SR-12)", (_name, event) => {
+  test("sem motivo: o rótulo `sem_motivo`; sem a meta: `sem_meta` nos dois rótulos", () => {
+    const event = { ...base, agreement: "concordo", reason: null, platform: "sem_meta", prompt: "sem_meta" } as const;
+    expect(TelemetryEventSchema.parse(event)).toEqual(event);
+    expect(telemetryMetricSamples(event)).toEqual([
+      { name: "feedback_total", labels: { agreement: "concordo", platform: "sem_meta", prompt: "sem_meta" }, value: 1 },
+      { name: "analysis_feedback_total", labels: { agreement: "concordo", reason: "sem_motivo" }, value: 1 },
+    ]);
+  });
+
+  // As listas esperadas são literais (cuidado 46): o teste não itera sobre a lista do próprio código.
+  test.each(["linkedin", "gupy", "solides", "generico", "texto_colado", "sem_meta"])("plataforma aceita: %s", (platform) => {
+    expect(TelemetryEventSchema.safeParse({ ...base, platform }).success).toBe(true);
+  });
+
+  test.each(["p3", "nenhum", "sem_meta"])("versão aceita: %s", (prompt) => {
+    expect(TelemetryEventSchema.safeParse({ ...base, prompt }).success).toBe(true);
+  });
+
+  test.each(["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro", null])("motivo aceito: %s", (reason) => {
+    expect(TelemetryEventSchema.safeParse({ ...base, reason }).success).toBe(true);
+  });
+
+  test.each<[string, Record<string, unknown>]>([
+    ["agreement fora do enum", { ...base, agreement: "talvez" }],
+    ["motivo em texto livre", { ...base, reason: "achei estranho" }],
+    ["plataforma fora da lista", { ...base, platform: "twitter" }],
+    ["versão fora da lista", { ...base, prompt: "p9" }],
+    ["versão sem LLM com outro nome", { ...base, prompt: "p0" }],
+    ["sem a plataforma", { kind: "analysis_feedback", agreement: "discordo", reason: null, prompt: "p3" }],
+    ["sem a versão", { kind: "analysis_feedback", agreement: "discordo", reason: null, platform: "gupy" }],
+    ["sem o motivo", { kind: "analysis_feedback", agreement: "discordo", platform: "gupy", prompt: "p3" }],
+    ["o id da análise", { ...base, analysisId: "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d" }],
+    ["o dono", { ...base, userId: "6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f" }],
+    ["o requestId", { ...base, requestId: "0c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f" }],
+  ])("recusa: %s (SR-12; O2 e O5)", (_name, event) => {
     expect(TelemetryEventSchema.safeParse(event).success).toBe(false);
+  });
+
+  test("todo rótulo das duas séries cabe na lista fechada do resumo ([A-Za-z0-9_]{1,40})", () => {
+    const label = /^[A-Za-z0-9_]{1,40}$/;
+    for (const platform of ["linkedin", "gupy", "solides", "generico", "texto_colado", "sem_meta"]) {
+      for (const prompt of ["p3", "nenhum", "sem_meta"]) {
+        for (const reason of ["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro", null]) {
+          const samples = telemetryMetricSamples(AnalysisFeedbackEventSchema.parse({ ...base, platform, prompt, reason }));
+          for (const sample of samples) expect(Object.values(sample.labels).every((value) => label.test(value))).toBe(true);
+        }
+      }
+    }
   });
 });

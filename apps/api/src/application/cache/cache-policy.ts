@@ -50,3 +50,13 @@ export function extractorVersionTag(parts: ExtractorVersionParts): string {
   }
   return tag;
 }
+
+const PROMPT_IN_TAG = /^jf-([a-z0-9]+)-s[0-9]+-/;
+
+/**
+ * A versão do prompt dentro de uma `extractorVersionTag` (F1-OBS-04, ADR-031 §7.11): o segmento entre `jf-` e o do
+ * schema. `null` fora da forma; quem usa confere contra a própria lista fechada.
+ */
+export function promptOfExtractorVersion(tag: string): string | null {
+  return PROMPT_IN_TAG.exec(tag)?.[1] ?? null;
+}
