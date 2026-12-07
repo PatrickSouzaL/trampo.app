@@ -182,7 +182,7 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 
 ## Status das entregas
 
-*Conferido em 2026-12-01. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-07. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -195,6 +195,7 @@ A fonte única da verdade fica num cofre Obsidian privado, irmão deste reposit�
 | Portal: login, critérios, sair de todos, exportar e excluir a conta, a opção do histórico e a página do histórico (`/conta/analises`, com a avaliação pelo portal) | ✅ no código, com E2E no Edge, e no ar no Vercel: o login do portal hospedado entra direto na conta (o retorno sem query, conferido no projeto real) |
 | Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no ar: a API no Cloud Run e o portal no Vercel, com a rota de feedback crua, os pedidos espaçados, a exclusão do registro de pedidos, o HSTS, a CSP e os *previews* desligados conferidos; ligar e desligar o histórico conformes. Falta a 1ª análise real (quando os critérios forem configurados) |
 | O código do login na forma exata, o UUID v4 em minúsculas (F1-AUTH-01) | ✅ no código, nos três pontos de entrada; o CI confere o formato com um código real da pilha local |
-| Gate de evals no CI (SR-04) | ✅ no job `test`: o funil inteiro de produção nos 83 casos do golden dataset × 8 perfis × 2 modos, com a IA servida por cassetes (sem segredo, sem rede, sem cota) e a nota de cada par presa numa linha de base. Os cassetes gravados com o Groq e o Workers AI são o próximo passo do humano |
-| Pacote de loja da extensão | 🟡 o `build:loja` (manifesto auditado por lista fechada, artefato varrido, zip reprodutível) no código; a publicação espera a troca do login para o ID da loja (F1-AUTH-02) e o rascunho nas lojas |
+| Gate de evals no CI (SR-04) | ✅ no job `test`: o funil inteiro de produção nos 83 casos do golden dataset × 8 perfis × 2 modos, com a IA servida por cassetes (sem segredo, sem rede, sem cota) e a nota de cada par presa numa linha de base. Os cassetes do Groq e do Workers AI estão gravados (83 de 83 cada, nenhum recusado pela guarda, 0 bloqueios); as 13 omissões do Workers AI nos casos de injection são avisos aceitos e presos caso a caso no teste |
+| Login da extensão independente do Site URL (F1-AUTH-02) | ✅ no código: o `redirect_to` é a Redirect URL exata, sem `state`, e o retorno aceita só `?code=`; o IdP falso do E2E segue a regra real do GoTrue. Cada ID da extensão (desenvolvimento, Chrome Web Store, Edge) precisa só da sua Redirect URL exata. O CI confere a regra com o GoTrue real no próximo PR |
+| Pacote de loja da extensão | 🟡 o `build:loja` (manifesto auditado por lista fechada, artefato varrido, zip reprodutível) no código; a publicação espera o rascunho nas lojas, a página `/privacidade` do portal e os ícones do manifesto |
 | Planos, cobrança, loja, Firefox, busca automática local, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
