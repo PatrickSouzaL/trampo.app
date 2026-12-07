@@ -5,6 +5,8 @@
 // O roteiro (05c-2) torna os falsos mais hostis, nunca mais permissivos: ele só age depois das barreiras de sempre.
 // 04b-3 (ADR-025 §6.5): o `POST /v1/analyze` em SSE, com o Bearer de uma sessão viva e o corpo do contrato da API, e os
 // roteiros da análise e da renovação. O registro de cada análise guarda índice, contagem e hash, nunca token nem texto.
+// F1-AUTH-02 (ADR-004, emenda da sessão 42, A8 e C-A5): o `authorize` falso segue a regra real do GoTrue para o
+// `redirect_to` (ADR-027 §13), sem a do loopback, com o Site URL na raiz do host chromiumapp de outro ID.
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -35,8 +37,40 @@ const PROVIDERS: ReadonlySet<string> = new Set(["github", "google"]);
 const AUTHORIZE_KEYS = ["provider", "redirect_to", "code_challenge", "code_challenge_method"] as const;
 /** S256 de 32 bytes em base64url sem preenchimento. */
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
-/** O `state` de 16 bytes do SW, em base64url. */
-const STATE = /^[A-Za-z0-9_-]{22}$/;
+
+/**
+ * O Site URL do Supabase falso: a raiz do host chromiumapp de OUTRO ID, como o ID da loja ou o do Edge fora do Site URL
+ * (ADR-004, emenda da sessão 41, D-L3). O `--host-resolver-rules` leva o host ao chromiumapp local, e o
+ * `launchWebAuthFlow` desta extensão não o intercepta: um retorno que caia aqui aparece no registro desse servidor.
+ */
+export const FAKE_SITE_URL = "https://ponmlkjihgfedcbaponmlkjihgfedcba.chromiumapp.org/";
+
+/** Por qual regra o GoTrue escolheu o destino: a allow-list, o host do Site URL (regra a), ou o próprio Site URL. */
+export type RedirectRule = "lista" | "host_do_site" | "site_url";
+
+/**
+ * A regra do GoTrue para o `redirect_to` (`IsRedirectURLValid`, v2.199.0; ADR-027 §13), **sem** a do loopback (C-A5):
+ * vale (c) igual a uma entrada da allow-list, comparada à URL inteira sem o fragmento e **com** a query, ou (a) com o
+ * esquema, o host e a porta do Site URL. Fora disso, o destino é o Site URL, sem erro.
+ */
+export function gotrueDestination(redirectTo: string, allowList: readonly string[], siteUrl: string): { readonly rule: RedirectRule; readonly url: string } {
+  const hashAt = redirectTo.indexOf("#");
+  const withoutFragment = hashAt === -1 ? redirectTo : redirectTo.slice(0, hashAt);
+  if (allowList.includes(withoutFragment)) return { rule: "lista", url: redirectTo };
+  if (URL.canParse(redirectTo)) {
+    const target = new URL(redirectTo);
+    const site = new URL(siteUrl);
+    if (target.protocol === site.protocol && target.host === site.host) return { rule: "host_do_site", url: redirectTo };
+  }
+  return { rule: "site_url", url: siteUrl };
+}
+
+/** O destino com os parâmetros na query, como o GoTrue devolve (o fragmento do destino fica onde está). */
+const withQuery = (url: string, params: Readonly<Record<string, string>>): URL => {
+  const target = new URL(url);
+  for (const [key, value] of Object.entries(params)) target.searchParams.append(key, value);
+  return target;
+};
 
 export const s256 = (verifier: string): string => createHash("sha256").update(verifier).digest("base64url");
 /** O hash do texto da vaga no registro da análise: o teste compara com o do texto capturado, sem o falso guardar o texto. */
@@ -114,7 +148,7 @@ export type HttpReply = {
   readonly sse?: readonly string[];
 };
 
-export type AuthorizeRefusal = "parametros" | "provedor" | "metodo" | "challenge" | "redirect_to";
+export type AuthorizeRefusal = "parametros" | "provedor" | "metodo" | "challenge";
 export type ExchangeRefusal = "corpo" | "codigo_desconhecido" | "codigo_vencido" | "verifier_divergente";
 
 export interface FakeAuthCounters {
@@ -170,10 +204,12 @@ export interface FakeAuthSnapshot {
   readonly serverRequestIds: readonly string[];
   /** As avaliações que passaram das barreiras, na ordem. */
   readonly feedbacks: readonly FeedbackRecord[];
+  /** A regra do GoTrue que escolheu o destino de cada `authorize` aceito, na ordem (C-A5). */
+  readonly destinos: readonly RedirectRule[];
 }
 
 export interface FakeAuth {
-  /** `GET /auth/v1/authorize` do Supabase falso: 302 para o chromiumapp com o código, ou 400. */
+  /** `GET /auth/v1/authorize` do Supabase falso: 302 para o destino da regra do GoTrue com o código, ou 400. */
   authorize(query: URLSearchParams): HttpReply;
   /** `POST /v1/auth/exchange`. */
   exchange(body: unknown): HttpReply;
@@ -193,8 +229,10 @@ export interface FakeAuth {
 }
 
 export interface FakeAuthDeps {
-  /** O ID derivado da chave efêmera (P17): o `redirect_to` só vale para ele. */
+  /** O ID derivado da chave efêmera (P17): a allow-list do falso é só a Redirect URL exata dele. */
   readonly extensionId: string;
+  /** O Site URL do falso (padrão: o `FAKE_SITE_URL`). */
+  readonly siteUrl?: string;
   readonly now: () => number;
   readonly newCode?: () => string;
   readonly newAccess?: () => AccessCanary;
@@ -231,6 +269,9 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
   const newError = deps.newError ?? newErrorCanary;
   const host = `https://${deps.extensionId}.chromiumapp.org`;
   const redirectBase = `${host}/auth`;
+  const allowList: readonly string[] = [redirectBase];
+  const siteUrl = deps.siteUrl ?? FAKE_SITE_URL;
+  const destinos: RedirectRule[] = [];
   const counters: FakeAuthCounters = {
     authorize: { ok: 0, recusado: 0 },
     exchange: { ok: 0, recusado: 0 },
@@ -288,15 +329,15 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
     return [...sessions].find(([, access]) => access === token);
   };
 
-  const statePrefix = `${redirectBase}?st=`;
-  /** Depois da 1ª barreira, os 4 parâmetros existem uma vez cada: o `String` só tira o `null` do tipo. */
+  /**
+   * Depois da 1ª barreira, os 4 parâmetros existem uma vez cada: o `String` só tira o `null` do tipo. O `redirect_to`
+   * não é recusado: como o GoTrue, o falso escolhe o destino pela regra (`gotrueDestination`).
+   */
   const authorizeRefusal = (query: URLSearchParams): AuthorizeRefusal | undefined => {
     if ([...query.keys()].length !== AUTHORIZE_KEYS.length || AUTHORIZE_KEYS.some((key) => query.getAll(key).length !== 1)) return "parametros";
     if (!PROVIDERS.has(String(query.get("provider")))) return "provedor";
     if (query.get("code_challenge_method") !== "s256") return "metodo";
     if (!CHALLENGE.test(String(query.get("code_challenge")))) return "challenge";
-    const redirectTo = String(query.get("redirect_to"));
-    if (!redirectTo.startsWith(statePrefix) || !STATE.test(redirectTo.slice(statePrefix.length))) return "redirect_to";
     return undefined;
   };
 
@@ -305,29 +346,32 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
       const motivo = authorizeRefusal(query);
       if (motivo !== undefined) return refuse("authorize", motivo, { status: 400, body: "authorize recusado pelo Supabase falso" });
       counters.authorize.ok += 1;
-      const state = String(query.get("redirect_to")).slice(statePrefix.length);
+      const destination = gotrueDestination(String(query.get("redirect_to")), allowList, siteUrl);
+      destinos.push(destination.rule);
       const script = pendingAuthorize;
       pendingAuthorize = undefined;
       if (script !== undefined) roteiro.push(`authorize:${script}`);
       if (script === "cancelar") {
-        // Como o GoTrue no fluxo PKCE: o erro vai na query do `redirect_to`, que já traz o `st`. Nenhum código nasce.
+        // Como o GoTrue no fluxo PKCE: o erro vai na query do destino. Nenhum código nasce.
         const description = newError();
         canaries.push(description);
-        return { status: 302, location: `${statePrefix}${state}&error=access_denied&error_code=access_denied&error_description=${description}` };
+        return { status: 302, location: withQuery(destination.url, { error: "access_denied", error_code: "access_denied", error_description: description }).toString() };
       }
       const code = newCode();
       // O challenge de outro fluxo: o S256 de um valor que nenhum SW tem.
       const challenge = script === "outro_challenge" ? s256(newCode()) : String(query.get("code_challenge"));
       codes.set(code, { challenge, issuedAt: deps.now() });
       canaries.push(code);
-      const search = `?code=${code}&st=${state}`;
-      if (script === "outro_caminho") return { status: 302, location: `${host}/outro${search}` };
+      // O roteiro hostil põe o código certo noutro caminho do host desta extensão, fora da regra.
+      if (script === "outro_caminho") return { status: 302, location: `${host}/outro?code=${code}` };
+      const location = withQuery(destination.url, { code });
       if (script === "fragmento") {
         const access = newAccess();
         canaries.push(access.token, ...access.segments);
-        return { status: 302, location: `${redirectBase}${search}#access_token=${access.token}&token_type=bearer` };
+        location.hash = `access_token=${access.token}&token_type=bearer`;
+        return { status: 302, location: location.toString() };
       }
-      return { status: 302, location: `${redirectBase}${search}`, ...(script === "segurar" ? { hold: true as const } : {}) };
+      return { status: 302, location: location.toString(), ...(script === "segurar" ? { hold: true as const } : {}) };
     },
 
     exchange(body) {
@@ -467,7 +511,7 @@ export function createFakeAuth(deps: FakeAuthDeps): FakeAuth {
     },
 
     snapshot() {
-      return structuredClone({ counters, refusals, verifiers, accessTokens, canaries, roteiro, analyses, serverRequestIds, feedbacks });
+      return structuredClone({ counters, refusals, verifiers, accessTokens, canaries, roteiro, analyses, serverRequestIds, feedbacks, destinos });
     },
   };
 }

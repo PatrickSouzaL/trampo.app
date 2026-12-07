@@ -3,6 +3,8 @@
 // Relógio, api-client e AuthCodeSource falsos; a sessão vai ao authSessionStore real, sobre o storage falso.
 // F1-EXT-07 (revisão adversarial de auth, E-02 e E-03): o 401 atrasado de outra sessão não renova nem apaga a sessão
 // atual, e a sessão que a troca criou depois de um "Sair" é encerrada no servidor em melhor esforço.
+// F1-AUTH-02 (ADR-004, emenda da sessão 42; C-A2 e C-A4): o retorno bom é só `?code=`, o `?st=` antigo é recusado sem
+// troca, e o código de outro fluxo na nossa janela vai à troca com o verifier deste fluxo (o PKCE recusa).
 import { createHash } from "node:crypto";
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, test, vi } from "vitest";
@@ -116,11 +118,9 @@ function fakeApi() {
   };
 }
 
-const stateOf = (request: AuthCodeRequest): string => {
-  const redirectTo = new URL(request.authorizeUrl).searchParams.get("redirect_to") ?? "";
-  return new URL(redirectTo).searchParams.get("st") ?? "";
-};
-const goodReturn = (request: AuthCodeRequest): string => `${REDIRECT}?code=${CODE}&st=${stateOf(request)}`;
+/** O retorno do GoTrue para a Redirect URL exata: só o código (ADR-004, emenda da sessão 42, A3). */
+const goodReturn = (_request?: AuthCodeRequest): string => `${REDIRECT}?code=${CODE}`;
+const challengeOf = (request: AuthCodeRequest): string => new URL(request.authorizeUrl).searchParams.get("code_challenge") ?? "";
 
 /** AuthCodeSource falso: por padrão devolve o retorno certo do pedido recebido. */
 function fakeSource() {
@@ -306,8 +306,8 @@ describe("D12: cada linha do SW na tabela vira um teste nomeado (CA-14)", () => 
     ["fragmento com token", (r) => `${goodReturn(r)}#access_token=CANARIO.TOKEN.x`],
     ["parâmetro extra", (r) => `${goodReturn(r)}&extra=1`],
     ["parâmetro repetido", (r) => `${goodReturn(r)}&code=${CODE}`],
-    ["st divergente", () => `${REDIRECT}?code=${CODE}&st=outro-state`],
-    ["code fora do formato", (r) => `${REDIRECT}?code=curto&st=${stateOf(r)}`],
+    ["o st antigo junto do code (C-A2)", () => `${REDIRECT}?code=${CODE}&st=q1w2e3r4t5y6u7i8o9p0Aa`],
+    ["code fora do formato", () => `${REDIRECT}?code=curto`],
   ])("D12 | Retorno adulterado (%s) → { false, ERRO_INTERNO } | sem mudança", async (_nome, url) => {
     const { service, idp, api, emitted, logs } = setup();
     idp.answer((request) => ({ ok: true, url: url(request) }));
@@ -458,7 +458,8 @@ describe("login (ADR-004 D3)", () => {
     expect(`${url.origin}${url.pathname}`).toBe(`${SUPABASE}/auth/v1/authorize`);
     expect(url.searchParams.get("provider")).toBe("google");
     expect(url.searchParams.get("code_challenge_method")).toBe("s256");
-    expect(stateOf(request)).toMatch(/^[\w-]{22}$/);
+    // C-A1: o redirect_to é a Redirect URL exata, sem o `?st=`.
+    expect(url.searchParams.get("redirect_to")).toBe(REDIRECT);
     expect(api.calls).toHaveLength(1);
     const call = api.calls[0]!;
     expect(Object.keys(call)).toStrictEqual(["path", "body"]);
@@ -491,13 +492,13 @@ describe("login (ADR-004 D3)", () => {
     expect(emitted).toStrictEqual([AUTENTICADO]);
   });
 
-  test("depois de uma tentativa que falhou, o próximo clique abre outro fluxo com state e verifier novos", async () => {
+  test("depois de uma tentativa que falhou, o próximo clique abre outro fluxo com challenge e verifier novos", async () => {
     const { service, idp, api } = setup();
     api.reply(http(503), OK_SESSION);
     await service.login("github");
     await service.login("github");
     expect(idp.requests).toHaveLength(2);
-    expect(stateOf(idp.requests[0]!)).not.toBe(stateOf(idp.requests[1]!));
+    expect(challengeOf(idp.requests[0]!)).not.toBe(challengeOf(idp.requests[1]!));
     const verifiers = api.calls.map((c) => (c.body as { codeVerifier: string }).codeVerifier);
     expect(verifiers[0]).not.toBe(verifiers[1]);
     expect(await stored()).toMatchObject({ accessToken: TOKEN_2 });
@@ -513,7 +514,7 @@ describe("login (ADR-004 D3)", () => {
     void service.login("github");
     await flush();
     expect(idp.requests).toHaveLength(2);
-    // O 1º retorno chega com o state certo do 1º fluxo, mas o verifier dele já foi apagado.
+    // O 1º retorno chega bem formado, mas o verifier do 1º fluxo já foi apagado: sem o `state`, é o que o descarta (A5).
     late.resolve({ ok: true, url: goodReturn(idp.requests[0]!) });
     await flush();
     expect(api.calls).toStrictEqual([]);
@@ -537,15 +538,28 @@ describe("login (ADR-004 D3)", () => {
     expect(logs).toStrictEqual(["auth_fluxo_cancelado"]);
   });
 
-  test("M-03: segundo retorno com o state do fluxo anterior é recusado sem POST /v1/auth/exchange", async () => {
-    const { service, idp, api, emitted } = setup();
-    api.reply(http(503));
+  test("C-A4 (A7): o código de outro fluxo na janela deste vai à troca com o verifier deste, e a recusa da API fecha sem sessão", async () => {
+    const { service, api, emitted, logs } = setup();
+    api.reply(http(503), UNAUTHORIZED);
     await service.login("github");
-    const first = idp.requests[0]!;
-    idp.answer(() => ({ ok: true, url: goodReturn(first) }));
+    // O 2º fluxo recebe o mesmo código do 1º: sem o `state`, a ligação é o verifier, e o PKCE do GoTrue recusa.
     await service.login("github");
-    expect(api.calls).toHaveLength(1);
+    expect(api.calls).toHaveLength(2);
+    const [first, second] = api.calls.map((c) => (c.body as { authCode: string; codeVerifier: string }));
+    expect(second!.authCode).toBe(first!.authCode);
+    expect(second!.codeVerifier).not.toBe(first!.codeVerifier);
     expect(emitted).toStrictEqual([{ autenticado: false, erro: "SERVICO_INDISPONIVEL" }, ERRO_INTERNO]);
+    expect(logs).toStrictEqual(["auth_indisponivel", "auth_troca_recusada"]);
+    expect(await stored()).toBeUndefined();
+  });
+
+  test("C-A2: o retorno com o `?st=` antigo, mesmo com o código certo, fecha com ERRO_INTERNO e nenhum POST", async () => {
+    const { service, idp, api, emitted, logs } = setup();
+    idp.answer(() => ({ ok: true, url: `${REDIRECT}?st=q1w2e3r4t5y6u7i8o9p0Aa&code=${CODE}` }));
+    await service.login("github");
+    expect(api.calls).toStrictEqual([]);
+    expect(emitted).toStrictEqual([ERRO_INTERNO]);
+    expect(logs).toStrictEqual(["auth_retorno_recusado"]);
   });
 
   test("M-03: o verifier é apagado logo depois do envio: com a troca em voo, o prazo não encerra o fluxo nem libera outro", async () => {

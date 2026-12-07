@@ -3,6 +3,10 @@
 // Supabase falso valida o `authorize` e responde 302 para o chromiumapp, o navegador intercepta o retorno, e o BFF falso
 // confere o PKCE e emite os canários. É a prova em runtime do P3: o login completa com o manifesto do D13, sem
 // `host_permissions` e com o `connect-src` só na API. Cenários 1, 2 e 10 do §4.4, e os itens 2, 8 e 10 do §4.5 neles.
+// F1-AUTH-02 (ADR-004, emenda da sessão 42; C-A1 e C-A5): o IdP falso segue a regra real do GoTrue, com o Site URL na
+// raiz do host de outro ID; o login sai pela allow-list exata, e o `?st=` antigo cairia no Site URL.
+import { randomBytes } from "node:crypto";
+
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 
 import { SESSION_STORAGE_KEY } from "../../src/auth/session-schema";
@@ -10,7 +14,7 @@ import { SESSION_ACTION_LABELS, SESSION_TEXTS, SIGN_IN_LABELS } from "../../src/
 import { browserPath, loadExtension, unload, type Loaded } from "./browser";
 import { bffRequests, chromiumappHits, expectedLines, handshake, handshakeWith, panelDump, sessionButtons, sessionLines, storage } from "./session";
 import { findCanaries } from "./support/canaries";
-import { s256 } from "./support/fake-auth";
+import { FAKE_SITE_URL, s256 } from "./support/fake-auth";
 import { extensionOriginRequests, fakeControl } from "./support/fake-servers";
 import { p20ModeFor } from "./support/p20";
 
@@ -63,6 +67,29 @@ describe("login com o IdP falso no build com as origens e a chave efêmera (ADR-
     await control.reset();
   });
 
+  // C-A5: numa aba comum (fora do launchWebAuthFlow, que só intercepta o host desta extensão), o navegador segue o 302 do
+  // Supabase falso até o chromiumapp local. A forma exata volta ao /auth pela allow-list; a forma antiga, com o `?st=`,
+  // cai no Site URL falso (a raiz do host de outro ID): o login que a mandasse nunca chegaria ao /auth desta extensão.
+  test("C-A5: no navegador, o redirect_to exato volta ao /auth e o com ?st= cai no Site URL falso, a raiz de outro ID", async () => {
+    const challenge = s256(randomBytes(32).toString("base64url"));
+    const authorize = (redirectTo: string): string =>
+      `${cfg.supabaseOrigin}/auth/v1/authorize?${new URLSearchParams({ provider: "github", redirect_to: redirectTo, code_challenge: challenge, code_challenge_method: "s256" }).toString()}`;
+    const exact = `https://${cfg.extensionId}.chromiumapp.org/auth`;
+    try {
+      const page = await l!.ctx.newPage();
+      await page.goto(authorize(exact)).catch(() => undefined);
+      await page.goto(authorize(`${exact}?st=${"s".repeat(22)}`)).catch(() => undefined);
+      await page.close();
+      const state = await control.state();
+      expect(state.auth.destinos).toEqual(["lista", "site_url"]);
+      // O chromiumapp local responde aos dois hosts: o desta extensão no /auth, e o do Site URL falso na raiz.
+      expect(new URL(FAKE_SITE_URL).pathname).toBe("/");
+      expect(state.requests.filter((r) => r.server === "chromiumapp").map((r) => r.path)).toEqual(["/auth", "/"]);
+    } finally {
+      await control.reset();
+    }
+  });
+
   test("cenário 1 e P3: Entrar com GitHub completa o login real, sem janela, com o PKCE conferido no BFF falso", async () => {
     await expect.poll(() => sessionLines(l!)).toEqual(expectedLines(SESSION_TEXTS.desconectado.nenhum));
     const pages = l!.ctx.pages().length;
@@ -82,6 +109,8 @@ describe("login com o IdP falso no build com as origens e a chave efêmera (ADR-
       feedback: { ok: 0, recusado: 0 },
     });
     expect(state.auth.refusals).toEqual([]);
+    // C-A1: o redirect_to do SW é a Redirect URL exata, e o destino saiu pela allow-list (não pelo host do Site URL).
+    expect(state.auth.destinos).toEqual(["lista"]);
     // O BFF falso conferiu S256(verifier) contra o challenge do authorize; o verifier tem a forma do SW (32 bytes).
     expect(state.auth.verifiers).toHaveLength(1);
     expect(state.auth.verifiers[0]).toMatch(/^[\w-]{43}$/);

@@ -16,7 +16,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import { ANALYZE_PATH as SW_ANALYZE_PATH, ANALYZE_STREAM_POLICY } from "../src/api/api-client";
 import { createSseReader } from "../src/api/sse-reader";
 import { buildAuthorizeUrl } from "../src/auth/authorize-url";
-import { createPkcePair, createState } from "../src/auth/pkce";
+import { createPkcePair } from "../src/auth/pkce";
 import { newAccessCanary } from "./e2e/support/canaries";
 import { ANALYZE_SCRIPTS, FAKE_AUTH_POLICY, FakeScriptSchema, type HttpReply, REFRESH_SCRIPTS, createFakeAuth, textDigest } from "./e2e/support/fake-auth";
 import { ANALYZE_PATH, CONTROL_HEADER, type FakeEnvironment, type Handler, createFakeEnvironment, fakeControl } from "./e2e/support/fake-servers";
@@ -47,7 +47,7 @@ interface Login {
 /** Um login inteiro no falso, como o SW faz: o `authorize` com o PKCE de verdade e a troca. */
 async function login(auth: Pick<ReturnType<typeof createFakeAuth>, "authorize" | "exchange">): Promise<Login> {
   const { verifier, challenge } = await createPkcePair();
-  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: "https://localhost:47444", provider: "github", redirectUri: REDIRECT, state: createState(), challenge }));
+  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: "https://localhost:47444", provider: "github", redirectUri: REDIRECT, challenge }));
   const code = String(new URL(String(auth.authorize(url.searchParams).location)).searchParams.get("code"));
   return AuthSessionResponseSchema.parse(auth.exchange({ schemaVersion: 1, authCode: code, codeVerifier: verifier }).body);
 }

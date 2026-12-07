@@ -2,6 +2,8 @@
 // `authorize` aceita exatamente o que o Service Worker monta e nada mais, a troca confere o PKCE de ponta a ponta com
 // código de uso único e 5 min, o BFF falso só fala com a origem exata da extensão, e os coletores acham o canário nas
 // três formas. Todo valor com cara de segredo nasce aqui em tempo de execução (cuidado 14 do next-step).
+// F1-AUTH-02 (ADR-004, emenda da sessão 42; A8 e C-A5): o `authorize` falso segue a regra real do GoTrue para o
+// `redirect_to` (a allow-list exata, com a query; o host do Site URL; senão o Site URL), sem a regra do loopback.
 import { randomBytes } from "node:crypto";
 import { type IncomingHttpHeaders, type Server, createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,7 +13,7 @@ import { AUTH_BODY_MAX_BYTES, AccessTokenSchema, AuthCodeSchema, AuthSessionResp
 import { afterEach, describe, expect, test } from "vitest";
 
 import { buildAuthorizeUrl } from "../src/auth/authorize-url";
-import { createPkcePair, createState } from "../src/auth/pkce";
+import { createPkcePair } from "../src/auth/pkce";
 import { parseAuthRedirect } from "../src/auth/redirect";
 import {
   LONG_TOKEN,
@@ -23,7 +25,7 @@ import {
   newEnvelopeCanary,
   newErrorCanary,
 } from "./e2e/support/canaries";
-import { AUTHORIZE_SCRIPTS, FAKE_AUTH_POLICY, FakeScriptSchema, createFakeAuth, s256 } from "./e2e/support/fake-auth";
+import { AUTHORIZE_SCRIPTS, FAKE_AUTH_POLICY, FAKE_SITE_URL, FakeScriptSchema, createFakeAuth, gotrueDestination, s256 } from "./e2e/support/fake-auth";
 import { CONTROL_HEADER, type FakeEnvironment, type Handler, createFakeEnvironment, extensionOriginRequests, fakeControl } from "./e2e/support/fake-servers";
 import { P20_MODES, browserBrand, p20ModeFor } from "./e2e/support/p20";
 
@@ -32,13 +34,14 @@ const OUTRO_ID = "ponmlkjihgfedcbaponmlkjihgfedcba";
 const SUPABASE = "https://localhost:47444";
 const ORIGIN = `chrome-extension://${ID}`;
 const REDIRECT = `https://${ID}.chromiumapp.org/auth`;
+/** Um terceiro ID, fora da allow-list e do Site URL. */
+const TERCEIRO_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-/** O que o Service Worker manda: a URL do `buildAuthorizeUrl`, com o par PKCE e o `state` de verdade. */
+/** O que o Service Worker manda: a URL do `buildAuthorizeUrl`, com o par PKCE de verdade. */
 async function swAuthorize(provider: "github" | "google" = "github") {
   const { verifier, challenge } = await createPkcePair();
-  const state = createState();
-  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: SUPABASE, provider, redirectUri: REDIRECT, state, challenge }));
-  return { verifier, challenge, state, query: url.searchParams };
+  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: SUPABASE, provider, redirectUri: REDIRECT, challenge }));
+  return { verifier, challenge, query: url.searchParams };
 }
 
 const exchangeBody = (authCode: string, codeVerifier: string) => ({ schemaVersion: 1, authCode, codeVerifier });
@@ -98,18 +101,18 @@ describe("canários (ADR-004 §4.4): nascem em tempo de execução, na forma dos
 describe("fake-auth: authorize do Supabase falso", () => {
   const make = () => createFakeAuth({ extensionId: ID, now: () => 1_000 });
 
-  test.each(["github", "google"] as const)("aceita a URL que o SW monta (%s): 302 para o chromiumapp com o código e o eco do st", async (provider) => {
+  test.each(["github", "google"] as const)("aceita a URL que o SW monta (%s): pela allow-list, 302 para o /auth só com o código", async (provider) => {
     const auth = make();
-    const { state, query } = await swAuthorize(provider);
+    const { query } = await swAuthorize(provider);
     const reply = auth.authorize(query);
     expect(reply.status).toBe(302);
     const location = new URL(String(reply.location));
     expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
-    expect([...location.searchParams.keys()]).toEqual(["code", "st"]);
-    expect(location.searchParams.get("st")).toBe(state);
+    expect([...location.searchParams.keys()]).toEqual(["code"]);
     expect(AuthCodeSchema.safeParse(location.searchParams.get("code")).success).toBe(true);
     expect(auth.snapshot().counters.authorize).toEqual({ ok: 1, recusado: 0 });
     expect(auth.snapshot().canaries).toEqual([location.searchParams.get("code")]);
+    expect(auth.snapshot().destinos).toEqual(["lista"]);
   });
 
   test.each([
@@ -130,17 +133,82 @@ describe("fake-auth: authorize do Supabase falso", () => {
     ["challenge com 42 caracteres", (q: URLSearchParams) => q.set("code_challenge", String(q.get("code_challenge")).slice(1)), "challenge"],
     ["challenge com 44 caracteres", (q: URLSearchParams) => q.set("code_challenge", `${String(q.get("code_challenge"))}a`), "challenge"],
     ["challenge com caractere fora do base64url", (q: URLSearchParams) => q.set("code_challenge", `${String(q.get("code_challenge")).slice(1)}+`), "challenge"],
-    ["redirect_to de outra extensão", (q: URLSearchParams) => q.set("redirect_to", String(q.get("redirect_to")).replace(ID, OUTRO_ID)), "redirect_to"],
-    ["redirect_to com outro caminho", (q: URLSearchParams) => q.set("redirect_to", String(q.get("redirect_to")).replace("/auth?", "/outro?")), "redirect_to"],
-    ["redirect_to sem o st", (q: URLSearchParams) => q.set("redirect_to", REDIRECT), "redirect_to"],
-    ["st com 21 caracteres", (q: URLSearchParams) => q.set("redirect_to", String(q.get("redirect_to")).slice(0, -1)), "redirect_to"],
-    ["st com sufixo", (q: URLSearchParams) => q.set("redirect_to", `${String(q.get("redirect_to"))}&x=1`), "redirect_to"],
   ])("recusa %s com 400, sem código", async (_caso, change, motivo) => {
     const auth = make();
     const { query } = await swAuthorize();
     change(query);
     expect(auth.authorize(query)).toEqual({ status: 400, body: "authorize recusado pelo Supabase falso" });
     expect(auth.snapshot()).toMatchObject({ counters: { authorize: { ok: 0, recusado: 1 } }, refusals: [`authorize:${motivo}`], canaries: [] });
+  });
+});
+
+describe("fake-auth: a regra do GoTrue para o redirect_to (ADR-027 §13; C-A5), sem a do loopback", () => {
+  const SITE_HOST = `https://${OUTRO_ID}.chromiumapp.org`;
+  const destination = (redirectTo: string) => gotrueDestination(redirectTo, [REDIRECT], FAKE_SITE_URL);
+  const make = () => createFakeAuth({ extensionId: ID, now: () => 1_000 });
+
+  test("o Site URL do falso é a raiz do host chromiumapp de outro ID (o D-L3: a loja ou o Edge fora do Site URL)", () => {
+    expect(FAKE_SITE_URL).toBe(`${SITE_HOST}/`);
+  });
+
+  test.each([
+    ["a Redirect URL exata", REDIRECT, "lista", REDIRECT],
+    ["a exata com fragmento (a lista casa sem ele)", `${REDIRECT}#x`, "lista", `${REDIRECT}#x`],
+    ["o host do Site URL, outro caminho e query (regra a)", `${SITE_HOST}/x?y=1`, "host_do_site", `${SITE_HOST}/x?y=1`],
+    ["a raiz do Site URL", `${SITE_HOST}/`, "host_do_site", `${SITE_HOST}/`],
+  ])("%s: aceito", (_caso, redirectTo, rule, url) => {
+    expect(destination(redirectTo)).toEqual({ rule, url });
+  });
+
+  test.each([
+    ["a exata com ?st= (a forma antiga da extensão)", `${REDIRECT}?st=${"s".repeat(22)}`],
+    ["a exata com uma query qualquer", `${REDIRECT}?x=1`],
+    ["a exata com barra final", `${REDIRECT}/`],
+    ["a exata em maiúsculas no caminho", REDIRECT.replace("/auth", "/Auth")],
+    ["outro caminho no host da extensão", `https://${ID}.chromiumapp.org/outro`],
+    ["a raiz do host da extensão", `https://${ID}.chromiumapp.org/`],
+    ["o /auth de um terceiro ID", `https://${TERCEIRO_ID}.chromiumapp.org/auth`],
+    ["o host do Site URL em http", `http://${OUTRO_ID}.chromiumapp.org/`],
+    ["o host do Site URL noutra porta", `${SITE_HOST}:8443/`],
+    ["o host do Site URL como sufixo", `https://x${OUTRO_ID}.chromiumapp.org/`],
+    ["loopback IPv4 com caminho e query (sem a regra b)", "https://127.0.0.1:3000/auth?code=x"],
+    ["loopback http", "http://127.0.0.1/"],
+    ["loopback IPv6", "http://[::1]:8080/auth"],
+    ["localhost", "https://localhost/auth"],
+    ["não é URL", "nada"],
+    ["vazio", ""],
+  ])("%s: cai no Site URL", (_caso, redirectTo) => {
+    expect(destination(redirectTo)).toEqual({ rule: "site_url", url: FAKE_SITE_URL });
+  });
+
+  test("no authorize: a forma antiga com ?st= volta 302 para o Site URL com o código, e o destino fica registrado", async () => {
+    const auth = make();
+    const { query } = await swAuthorize();
+    query.set("redirect_to", `${REDIRECT}?st=${"s".repeat(22)}`);
+    const reply = auth.authorize(query);
+    const location = new URL(String(reply.location));
+    expect(`${location.origin}${location.pathname}`).toBe(FAKE_SITE_URL);
+    expect([...location.searchParams.keys()]).toEqual(["code"]);
+    // O SW recusaria esse retorno pelo caminho; mas o launchWebAuthFlow nem o veria, porque o host não é o desta extensão.
+    expect(parseAuthRedirect(String(reply.location), REDIRECT)).toEqual({ ok: false, motivo: "recusado" });
+    expect(auth.snapshot()).toMatchObject({ counters: { authorize: { ok: 1, recusado: 0 } }, destinos: ["site_url"] });
+  });
+
+  test("no authorize: o host do Site URL com query recebe o código junto da query (a regra a)", async () => {
+    const auth = make();
+    const { query } = await swAuthorize();
+    query.set("redirect_to", `https://${OUTRO_ID}.chromiumapp.org/x?y=1`);
+    const location = new URL(String(auth.authorize(query).location));
+    expect(`${location.origin}${location.pathname}`).toBe(`https://${OUTRO_ID}.chromiumapp.org/x`);
+    expect([...location.searchParams.keys()]).toEqual(["y", "code"]);
+    expect(auth.snapshot().destinos).toEqual(["host_do_site"]);
+  });
+
+  test("um Site URL dado no deps vale no lugar do padrão", async () => {
+    const auth = createFakeAuth({ extensionId: ID, now: () => 1_000, siteUrl: "https://site.exemplo.test/" });
+    const { query } = await swAuthorize();
+    query.set("redirect_to", `${REDIRECT}?st=x`);
+    expect(String(auth.authorize(query).location)).toMatch(/^https:\/\/site\.exemplo\.test\/\?code=/);
   });
 });
 
@@ -428,7 +496,7 @@ describe("fake-servers: Supabase falso e chromiumapp", () => {
     const flow = await swAuthorize();
     const ok = await call(port, { path: `/auth/v1/authorize?${flow.query.toString()}`, headers: { "sec-fetch-mode": "navigate" } });
     expect(ok.status).toBe(302);
-    expect(String(ok.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}&st=${flow.state}$`));
+    expect(String(ok.headers.location)).toMatch(new RegExp(`^${REDIRECT.replaceAll(".", "\\.")}\\?code=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`));
     flow.query.set("code_challenge_method", "plain");
     expect((await call(port, { path: `/auth/v1/authorize?${flow.query.toString()}` })).status).toBe(400);
     expect((await call(port, { path: "/auth/v1/token?grant_type=pkce", method: "POST", headers: { origin: ORIGIN, authorization: "Bearer x" } })).status).toBe(404);
@@ -436,7 +504,7 @@ describe("fake-servers: Supabase falso e chromiumapp", () => {
     expect((await call(port, { path: "/rest/v1/criteria", headers: { origin: "https://localhost:47443" } })).status).toBe(404);
     const state = env.state();
     expect(state.requests.map((r) => r.path)).toEqual(["/auth/v1/authorize", "/auth/v1/authorize", "/auth/v1/token", "/auth/v1/authorize", "/rest/v1/criteria"]);
-    expect(JSON.stringify(state.requests)).not.toContain(flow.state);
+    expect(JSON.stringify(state.requests)).not.toContain(flow.challenge);
     // O SR-02 do E2E: só o pedido com Origin de extensão conta, em qualquer caminho.
     expect(extensionOriginRequests(state, "supabase")).toEqual([
       { server: "supabase", method: "POST", path: "/auth/v1/token", origin: ORIGIN, authorization: true, cookie: false },
@@ -538,7 +606,7 @@ describe("fake-auth: roteiro do 05c-2 (ADR-004 §4.4, cenários 7, 8, 13 e 14): 
     const flow = await swAuthorize();
     const reply = auth.authorize(flow.query);
     const location = String(reply.location);
-    return { auth, flow, reply, location, parsed: parseAuthRedirect(location, REDIRECT, flow.state) };
+    return { auth, flow, reply, location, parsed: parseAuthRedirect(location, REDIRECT) };
   }
   const codeFrom = (location: string) => String(new URL(location).searchParams.get("code"));
 
@@ -560,22 +628,22 @@ describe("fake-auth: roteiro do 05c-2 (ADR-004 §4.4, cenários 7, 8, 13 e 14): 
     expect(auth.snapshot().roteiro).toEqual(["authorize:segurar"]);
   });
 
-  test("cancelar: o erro do IdP na query, com o st e o CANARIO-ERR; nenhum código nasce, e o SW lê cancelamento", async () => {
+  test("cancelar: o erro do IdP na query do destino, com o CANARIO-ERR; nenhum código nasce, e o SW lê cancelamento", async () => {
     const auth = createFakeAuth({ extensionId: ID, now: () => 0, newError: () => "CANARIO-ERR-fixo" });
     auth.script({ authorize: "cancelar" });
     const flow = await swAuthorize();
     const reply = auth.authorize(flow.query);
     expect(reply).toEqual({
       status: 302,
-      location: `${REDIRECT}?st=${flow.state}&error=access_denied&error_code=access_denied&error_description=CANARIO-ERR-fixo`,
+      location: `${REDIRECT}?error=access_denied&error_code=access_denied&error_description=CANARIO-ERR-fixo`,
     });
-    expect(parseAuthRedirect(String(reply.location), REDIRECT, flow.state)).toEqual({ ok: false, motivo: "cancelado" });
+    expect(parseAuthRedirect(String(reply.location), REDIRECT)).toEqual({ ok: false, motivo: "cancelado" });
     expect(auth.snapshot()).toMatchObject({ counters: { authorize: { ok: 1, recusado: 0 } }, canaries: ["CANARIO-ERR-fixo"], roteiro: ["authorize:cancelar"] });
   });
 
   test("outro_caminho: o código certo em /outro; o SW recusa pelo caminho, e o código valeria na troca", async () => {
     const { auth, flow, location, parsed } = await scripted("outro_caminho");
-    expect(location).toBe(`https://${ID}.chromiumapp.org/outro?code=${codeFrom(location)}&st=${flow.state}`);
+    expect(location).toBe(`https://${ID}.chromiumapp.org/outro?code=${codeFrom(location)}`);
     expect(parsed).toEqual({ ok: false, motivo: "recusado" });
     expect(auth.exchange(exchangeBody(codeFrom(location), flow.verifier)).status).toBe(200);
   });
@@ -583,7 +651,7 @@ describe("fake-auth: roteiro do 05c-2 (ADR-004 §4.4, cenários 7, 8, 13 e 14): 
   test("fragmento: o código certo e um #access_token= canário; o SW recusa pelo fragmento, e o token entra nos canários", async () => {
     const { auth, flow, location, parsed } = await scripted("fragmento");
     const url = new URL(location);
-    expect(`${url.origin}${url.pathname}${url.search}`).toBe(`${REDIRECT}?code=${codeFrom(location)}&st=${flow.state}`);
+    expect(`${url.origin}${url.pathname}${url.search}`).toBe(`${REDIRECT}?code=${codeFrom(location)}`);
     const fragment = new URLSearchParams(url.hash.slice(1));
     expect([...fragment.keys()]).toEqual(["access_token", "token_type"]);
     const token = String(fragment.get("access_token"));
@@ -612,7 +680,7 @@ describe("fake-auth: roteiro do 05c-2 (ADR-004 §4.4, cenários 7, 8, 13 e 14): 
     expect(new URL(String(first.location)).searchParams.get("error")).toBe("access_denied");
     const second = await swAuthorize();
     const normal = auth.authorize(second.query);
-    expect(normal).toEqual({ status: 302, location: `${REDIRECT}?code=${codeFrom(String(normal.location))}&st=${second.state}` });
+    expect(normal).toEqual({ status: 302, location: `${REDIRECT}?code=${codeFrom(String(normal.location))}` });
     expect(auth.snapshot()).toMatchObject({ refusals: ["authorize:metodo"], roteiro: ["authorize:cancelar"] });
   });
 

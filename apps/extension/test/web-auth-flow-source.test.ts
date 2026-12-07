@@ -9,7 +9,7 @@ import { webAuthFlowSource } from "../src/auth/web-auth-flow-source";
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const REDIRECT = `https://${ID}.chromiumapp.org/auth`;
 const AUTHORIZE = "https://projeto.supabase.test/auth/v1/authorize?provider=github";
-const RETURNED = `${REDIRECT}?code=ca7a110c-0de0-4c0d-8e12-000000001234&st=estado`;
+const RETURNED = `${REDIRECT}?code=ca7a110c-0de0-4c0d-8e12-000000001234`;
 
 afterEach(() => {
   vi.restoreAllMocks();
