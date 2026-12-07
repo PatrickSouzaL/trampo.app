@@ -75,7 +75,8 @@ describe("a leitura com o Bearer do próprio usuário (P-1)", () => {
     expect(GOTRUE_USER_READER_POLICY.outboundHeaders).toEqual(["apikey", "authorization", "accept"]);
   });
 
-  test.each(["sb_secret_nunca-123", "eyJhbGciOiJIUzI1NiJ9.legada", ""])("chave que não é publishable (%j) lança no boot", (publishableKey) => {
+  // Montadas em tempo de execução (cuidado 14): o gitleaks varre o patch de cada commit.
+  test.each([["sb", "secret", "nunca-123"].join("_"), [["eyJhbGciOiJIUzI1NiJ9"].join(""), "legada"].join("."), ""])("chave que não é publishable (%j) lança no boot", (publishableKey) => {
     expect(() => createGotrueUserReader({ url: new URL("http://127.0.0.1:9"), publishableKey })).toThrow(/publishable/);
   });
 });

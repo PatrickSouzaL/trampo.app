@@ -18,6 +18,9 @@ regexes = [
   '''^eyJhbGciOiJIUzI1NiJ9$''',
   '''^sb_secret_AbC123-teste_xyz$''',
   '''^sb_secret_vazada-123$''',
+  # Chave legada fictícia do teste da leitura da identidade (apps/api/test/infrastructure/gotrue-user-reader.test.ts,
+  # commit d3d8132, sessão 43): publicada antes de ir para o tempo de execução; a liberação cobre o histórico.
+  '''^eyJhbGciOiJIUzI1NiJ9\.legada$''',
   '''^6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f$''',
   # Canário da extensão (apps/extension/test/manifest.test.ts, commit cd141d2): base64 de "CANARIO-nao-e-chave", que o
   # build recusa como chave SPKI. Hoje o teste o monta em tempo de execução; a liberação cobre o histórico.
