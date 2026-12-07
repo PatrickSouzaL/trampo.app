@@ -80,6 +80,7 @@ import { createSupabaseCriteriaRepository } from "../infrastructure/persistence/
 import { assertNoSupabaseSecretKey } from "../infrastructure/supabase/secret-key-env.js";
 import { cryptoRandom } from "../infrastructure/random/crypto-random.js";
 import { createUpstashRestClient, type RedisTransactions } from "../infrastructure/redis/upstash-rest-client.js";
+import { createGotrueUserReader } from "../infrastructure/supabase/gotrue-user-reader.js";
 import { createGotrueTokenClient } from "../infrastructure/supabase/gotrue-token-client.js";
 import { createPostgrestUserClient } from "../infrastructure/supabase/postgrest-user-client.js";
 import { InMemoryTelemetry } from "../infrastructure/telemetry/in-memory-telemetry.js";
@@ -177,13 +178,18 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
 
   // Conta (ADR-029 D3 e D4): outro cliente de usuário, com a mesma publishable e sem chave de alto privilégio, só com o
   // prazo e o teto de leitura da exportação e da exclusão. Os critérios da exportação saem do mesmo guarda de cima.
+  // Uma telemetria só por processo: a análise, o BFF de autenticação e a conta contam no mesmo lugar (ADR-010 D6; 07i).
+  const telemetry = options.telemetry ?? new InMemoryTelemetry();
   const account = new AccountService({
     store: createSupabaseAccountStore({
       client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey, ...ACCOUNT_POSTGREST_CLIENT }),
     }),
     criteria,
+    // A identidade da exportação (F1-PORTAL-05, ADR-029 §7 P2): o GoTrue com o Bearer do próprio usuário, nunca a secret.
+    identity: createGotrueUserReader({ url: supabaseOrigin, publishableKey }),
     clock: systemClock,
     now,
+    telemetry,
   });
 
   // Instâncias de limite criadas uma vez e compartilhadas por todas as requisições (ADR-014 D8; T39).
@@ -193,8 +199,6 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
 
   // Um verificador só: o das rotas protegidas é o mesmo que confere o token do GoTrue antes de repassar (ADR-004 D6).
   const verifier = createJoseAccessTokenVerifier({ ...auth, allowedAmr });
-  // Uma telemetria só por processo: a análise e o BFF de autenticação contam no mesmo lugar (ADR-010 D6; 07i).
-  const telemetry = options.telemetry ?? new InMemoryTelemetry();
   const authRoutes = composeAuth({ verifier, supabaseOrigin, publishableKey, authSession, pseudonymizer, telemetry, now });
 
   // O histórico das análises (ADR-031 D1 e §7.2 D6.4): o gravador com um cliente de usuário próprio, no prazo padrão de

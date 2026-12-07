@@ -180,6 +180,7 @@ export type {
   AccountSubject,
   AnalysisHistoryChange,
 } from "./ports/account-store.js";
+export type { AccountIdentityRead, AccountIdentityReader } from "./ports/account-identity.js";
 export type {
   CriteriaLookup,
   CriteriaReader,
@@ -193,6 +194,9 @@ export type { RateLimitClass, RateLimitDecision, RateLimiter, RateLimitSubject }
 export {
   AUTH_OPERATIONS,
   AUTH_RESULTS,
+  ACCOUNT_OPERATIONS,
+  ACCOUNT_RESULTS,
+  AccountEventSchema,
   AnalysisCacheStatusSchema,
   AnalysisEventSchema,
   AnalysisFeedbackEventSchema,
@@ -203,6 +207,7 @@ export {
   TELEMETRY_GUARD_NORMALIZATION_MAX,
   TELEMETRY_STEPS_MAX,
   TelemetryEventSchema,
+  type AccountEvent,
   type AnalysisCacheStatus,
   type AnalysisEvent,
   type AnalysisFeedbackEvent,

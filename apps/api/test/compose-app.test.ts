@@ -48,7 +48,7 @@ import { CLEAN_RAW, CLEAN_TEXT, GROQ_MODEL, REQUEST_ID } from "./application/fak
 import { ScriptedExtractor } from "./application/fakes/scripted-extractor.js";
 import { criteria, weighted } from "./domain/fakes/scoring-fixtures.js";
 import { completion, startFakeGroq } from "./infrastructure/fakes/fake-groq.js";
-import { startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
+import { FAKE_USER_EMAIL, FAKE_USER_IDP_NAME, startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
 import { startFakeUpstash, type FakeUpstash } from "./infrastructure/fakes/fake-upstash.js";
 import { envelope, startFakeWorkersAi } from "./infrastructure/fakes/fake-workers-ai.js";
 import { nowSeconds, signToken, signingKey, supabaseClaims, type SigningKey } from "./infrastructure/jwks-fixture.js";
@@ -606,6 +606,23 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
   test("o cliente da conta fica logo abaixo do prazo da exclusão e lê até 256 KiB por página (ADR-031 D5)", () => {
     expect(ACCOUNT_POSTGREST_CLIENT).toEqual({ timeoutMs: 1_800, maxResponseBytes: 262_144 });
     expect(Object.isFrozen(ACCOUNT_POSTGREST_CLIENT)).toBe(true);
+  });
+
+  test("F1-PORTAL-05: a exportação traz a identidade do GoTrue (Bearer do dono, nada do nome do IdP); o GoTrue fora derruba tudo (P-2, P-3)", async () => {
+    const token = await ownerToken();
+    const instance = boot();
+    const res = await exportData(instance, { authorization: `Bearer ${token}` });
+    expect(res.statusCode).toBe(200);
+    const document = AccountExportSchema.parse(res.json());
+    expect(document.schemaVersion).toBe(2);
+    expect(document.identity).toEqual({ email: FAKE_USER_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" });
+    expect(res.body).not.toContain(FAKE_USER_IDP_NAME);
+    const userRead = postgrest.requests.find((request) => request.url === "/auth/v1/user");
+    expect(userRead).toEqual(expect.objectContaining({ method: "GET", authorization: `Bearer ${token}` }));
+    postgrest.users.set(OWNER, null);
+    const failed = await exportData(instance, { authorization: `Bearer ${token}` });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.body).not.toContain(FAKE_USER_EMAIL);
   });
 
   test("o boot monta as duas rotas: 401 com no-store sem token, sem tocar o banco nem o Redis", async () => {

@@ -810,6 +810,9 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("location")).toBeNull();
     const document = AccountExportSchema.parse(JSON.parse(await response.text()));
+    // F1-PORTAL-05: a versão 2, com a identidade (o e-mail e os provedores) que a API leu do GoTrue.
+    expect(document.schemaVersion).toBe(2);
+    expect(document.identity.providers).toEqual(["github"]);
     expect(document.criteria).toEqual(fullCriteria());
     expect(document.criteria?.salary?.minimum).toBe(SALARY_CANARY);
     expect(document.analyses).toEqual([ANALYSIS]);

@@ -5,6 +5,7 @@ import { describe, expect, expectTypeOf, test } from 'vitest';
 import type { z } from 'zod';
 import {
   ACCOUNT_DELETE_CONFIRMATION,
+  ACCOUNT_EXPORT_SCHEMA_VERSION,
   ACCOUNT_ROUTES,
   ACCOUNT_SCHEMA_VERSION,
   AccountDeleteRequestSchema,
@@ -15,6 +16,8 @@ import {
   AnalysisHistoryResultSchema,
   ExportedAnalysisSchema,
   ExportedFeedbackSchema,
+  ExportedIdentitySchema,
+  ExportedProviderSchema,
   type AccountDeleteRequest,
   type AccountExport,
   type AccountSettings,
@@ -30,7 +33,19 @@ const ID = '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b';
 const WHEN = '2026-11-15T12:00:00.000Z';
 const analysis = { id: ID, createdAt: WHEN, decisionPath: 'extracao_llm', verdict: 'neutro', score: 50 } as const;
 const feedback = { analysisId: ID, agreement: 'discordo', reason: 'nota_alta_demais', updatedAt: WHEN } as const;
-const empty = { schemaVersion: 1, exportedAt: WHEN, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false } as const;
+// Montado em tempo de execução (cuidado 35): a varredura pública do repositório não vê um e-mail.
+const EMAIL = ['pessoa', 'exemplo.invalid'].join('@');
+const identity = { email: EMAIL, providers: ['github', 'google'], createdAt: WHEN } as const;
+const empty = {
+  schemaVersion: 2,
+  exportedAt: WHEN,
+  identity,
+  criteria: null,
+  analyses: [],
+  analysesTruncated: false,
+  feedback: [],
+  feedbackTruncated: false,
+} as const;
 
 /** Critérios válidos mínimos, pelo próprio schema (os padrões do contrato). */
 const criteria = UserCriteriaSchema.parse({
@@ -192,6 +207,37 @@ describe('ExportedAnalysisSchema e ExportedFeedbackSchema (ADR-029 D4)', () => {
   });
 });
 
+describe('ExportedIdentitySchema (F1-PORTAL-05, ADR-029 §7 P1)', () => {
+  test('a versão própria do arquivo é a 2; as outras rotas da conta seguem na 1', () => {
+    expect(ACCOUNT_EXPORT_SCHEMA_VERSION).toBe(2);
+    expect(ACCOUNT_SCHEMA_VERSION).toBe(1);
+    expect(ExportedProviderSchema.options).toEqual(['github', 'google', 'outro']);
+  });
+
+  test.each([
+    ['e-mail e dois provedores', identity],
+    ['sem e-mail (o IdP não deu)', { ...identity, email: null }],
+    ['sem provedor (a lista vazia)', { ...identity, providers: [] }],
+    ['um provedor desconhecido, já como outro', { ...identity, providers: ['outro'] }],
+  ])('aceita: %s', (_caso, value) => {
+    expect(ExportedIdentitySchema.parse(value)).toEqual(value);
+  });
+
+  test.each([
+    ['e-mail fora da forma', { ...identity, email: 'nao-e-email' }],
+    ['e-mail acima de 254 caracteres', { ...identity, email: `${'a'.repeat(250)}@x.invalid` }],
+    ['provedor fora da lista (o nome cru)', { ...identity, providers: ['gitlab'] }],
+    ['provedor repetido', { ...identity, providers: ['github', 'github'] }],
+    ['data sem fuso', { ...identity, createdAt: '2026-11-15T12:00:00' }],
+    ['o nome que o IdP deu (chave a mais)', { ...identity, name: 'Pessoa' }],
+    ['a foto (chave a mais)', { ...identity, avatarUrl: 'https://exemplo.test/f.png' }],
+    ['o id do usuário (chave a mais)', { ...identity, id: ID }],
+    ['sem a data', (({ createdAt: _omit, ...rest }) => rest)(identity)],
+  ])('recusa: %s', (_caso, value) => {
+    expect(ExportedIdentitySchema.safeParse(value).success).toBe(false);
+  });
+});
+
 describe('AccountExportSchema (ADR-029 D4)', () => {
   test('quem nunca salvou nada: critérios nulos e listas vazias', () => {
     expect(AccountExportSchema.parse(empty)).toEqual(empty);
@@ -216,7 +262,8 @@ describe('AccountExportSchema (ADR-029 D4)', () => {
   });
 
   test.each([
-    ['versão 2', { ...empty, schemaVersion: 2 }],
+    ['a versão 1 (o arquivo sem a identidade)', { ...empty, schemaVersion: 1 }],
+    ['sem a identidade', (({ identity: _omit, ...rest }) => rest)(empty)],
     ['sem a data', (({ exportedAt: _omit, ...rest }) => rest)(empty)],
     ['data sem fuso', { ...empty, exportedAt: '2026-11-15T12:00:00' }],
     ['critérios fora do contrato', { ...empty, criteria: { schemaVersion: 1 } }],

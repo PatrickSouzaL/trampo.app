@@ -145,6 +145,19 @@ export const AnalysisFeedbackEventSchema = z.strictObject({
 });
 export type AnalysisFeedbackEvent = z.infer<typeof AnalysisFeedbackEventSchema>;
 
+/** As operações da conta que a telemetria conta (F1-PORTAL-05 P4; ADR-029 §7). As leituras curtas ficam fora. */
+export const ACCOUNT_OPERATIONS = ["exportar", "excluir", "historico_ligar", "historico_desligar"] as const;
+/** O resultado de cada uma. `limitado` fica fora: o limitador recusa antes do serviço. */
+export const ACCOUNT_RESULTS = ["ok", "recusado", "indisponivel"] as const;
+
+/** Uma operação da conta (ADR-029 §7 P4): só os dois enums. Nenhum id, e-mail, provedor ou token (SR-12; P-6). */
+export const AccountEventSchema = z.strictObject({
+  kind: z.literal("account"),
+  operation: z.enum(ACCOUNT_OPERATIONS),
+  result: z.enum(ACCOUNT_RESULTS),
+});
+export type AccountEvent = z.infer<typeof AccountEventSchema>;
+
 /**
  * União fechada: um tipo novo de evento entra por ADR (ADR-010 D5; `analysis` pelo ADR-017 D5; `auth` pelo ADR-004 D8;
  * `analysis_record` e `analysis_feedback` pelo ADR-031 D7).
@@ -155,8 +168,9 @@ export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   AuthEventSchema,
   AnalysisRecordEventSchema,
   AnalysisFeedbackEventSchema,
+  AccountEventSchema,
 ]);
-export type TelemetryEvent = LlmExtractionEvent | AnalysisEvent | AuthEvent | AnalysisRecordEvent | AnalysisFeedbackEvent;
+export type TelemetryEvent = LlmExtractionEvent | AnalysisEvent | AuthEvent | AnalysisRecordEvent | AnalysisFeedbackEvent | AccountEvent;
 
 export interface Telemetry {
   /** Nunca lança: a contabilidade não pode derrubar uma análise. */

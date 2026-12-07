@@ -4,6 +4,7 @@
 // de cada rota, o `Cache-Control: no-store` em toda resposta, o SR-12 com o log capturado e o CORS (a extensão não
 // alcança nenhuma das duas). O fluxo com as peças reais (JWT, PostgREST simulado e cifra) está no teste de boot.
 import { randomUUID } from "node:crypto";
+import { fakeIdentity } from "./support/fake-identity.js";
 
 import { ApiErrorSchema } from "@trampo/contracts";
 import { ACCOUNT_ROUTES, AccountExportSchema } from "@trampo/contracts/account";
@@ -101,7 +102,7 @@ function accountApp(options: AppOptions = {}) {
     },
   };
   const counts = { parser: 0 };
-  const service = options.service ?? new AccountService({ store, criteria: new CriteriaGuard(repository, systemClock), clock: systemClock, now: () => NOW });
+  const service = options.service ?? new AccountService({ store, criteria: new CriteriaGuard(repository, systemClock), identity: fakeIdentity(), clock: systemClock, now: () => NOW });
   const instance = buildApp({
     accessTokenVerifier: fakeVerifier().verifier,
     limits: fakes.limits,
@@ -332,7 +333,7 @@ describe("GET /v1/account/export", () => {
     expect(document.criteria?.salary?.minimum).toBe(SALARY_CANARY);
     expect(document.analyses).toEqual([analysis]);
     expect(document.feedback).toEqual([feedback]);
-    expect(Object.keys(res.json() as object).sort()).toEqual(["analyses", "analysesTruncated", "criteria", "exportedAt", "feedback", "feedbackTruncated", "schemaVersion"]);
+    expect(Object.keys(res.json() as object).sort()).toEqual(["analyses", "analysesTruncated", "criteria", "exportedAt", "feedback", "feedbackTruncated", "identity", "schemaVersion"]);
     expect(store.reads).toEqual([{ userId: TEST_PRINCIPAL.userId, accessToken: TEST_TOKEN }]);
     expect(repository.loads).toEqual([TEST_PRINCIPAL.userId]);
     expect(repository.tokens).toEqual([TEST_TOKEN]);

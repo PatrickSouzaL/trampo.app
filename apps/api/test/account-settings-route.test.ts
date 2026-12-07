@@ -5,6 +5,7 @@
 // `Cache-Control: no-store` em toda resposta, o SR-12 com o log capturado e o CORS (a extensão não alcança nenhuma das
 // duas). O fluxo com as peças reais (JWT, PostgREST simulado) está no teste de boot.
 import { randomUUID } from "node:crypto";
+import { fakeIdentity } from "./support/fake-identity.js";
 
 import { ApiErrorSchema } from "@trampo/contracts";
 import { AccountSettingsSchema } from "@trampo/contracts/account";
@@ -93,7 +94,7 @@ function settingsApp(options: AppOptions = {}) {
   };
   const counts = { parser: 0 };
   const service =
-    options.service ?? new AccountService({ store, criteria: new CriteriaGuard(new FakeCriteriaRepository(), systemClock), clock: systemClock, now: () => Date.now() });
+    options.service ?? new AccountService({ store, criteria: new CriteriaGuard(new FakeCriteriaRepository(), systemClock), identity: fakeIdentity(), clock: systemClock, now: () => Date.now() });
   const instance = buildApp({
     accessTokenVerifier: fakeVerifier().verifier,
     limits: fakes.limits,

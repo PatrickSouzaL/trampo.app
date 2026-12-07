@@ -66,7 +66,8 @@ const store = () =>
   createSupabaseAccountStore({
     client: createPostgrestUserClient({ url: new URL("/", stack.apiUrl), publishableKey: stack.publishableKey, ...ACCOUNT_POSTGREST_CLIENT }),
   });
-const service = () => new AccountService({ store: store(), criteria: { load: async () => ({ found: false }) }, clock: systemClock, now: () => Date.now() });
+const service = () =>
+  new AccountService({ store: store(), criteria: { load: async () => ({ found: false }) }, identity: { read: async () => ({ ok: false }) }, clock: systemClock, now: () => Date.now() });
 const subjectOf = (user: StackUser) => ({ userId: user.userId, accessToken: user.accessToken });
 
 /** Todas as páginas do usuário pelo serviço, seguindo o `nextCursor`. */

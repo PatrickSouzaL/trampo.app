@@ -1076,6 +1076,7 @@ export * from './account.js';
 import { z } from 'zod';
 import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
 import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
+import { uniqueArray } from './primitives.js';
 import { UserCriteriaSchema } from './user-criteria.js';
 
 /**
@@ -1151,14 +1152,35 @@ export const ExportedFeedbackSchema = z.strictObject({
 });
 export type ExportedFeedback = z.infer<typeof ExportedFeedbackSchema>;
 
+/** A versão do arquivo da exportação (F1-PORTAL-05, ADR-029 §7): a 2 traz a identidade. As outras rotas da conta seguem na 1. */
+export const ACCOUNT_EXPORT_SCHEMA_VERSION = 2 as const;
+
+/** Os provedores de login que a exportação nomeia; qualquer outro vira `outro` (ADR-029 §7 P1). */
+export const ExportedProviderSchema = z.enum(['github', 'google', 'outro']);
+export type ExportedProvider = z.infer<typeof ExportedProviderSchema>;
+
+/**
+ * A identidade na exportação (ADR-029 §7 P1): o e-mail que o provedor deu (ou `null`), os provedores de login, sem
+ * repetição, e a data da conta, lidos do serviço de autenticação com o Bearer do próprio usuário. Nada mais: nem o nome
+ * nem a foto que o IdP deu, nem o id, nem o telefone.
+ */
+export const ExportedIdentitySchema = z.strictObject({
+  email: z.email().max(254).nullable(),
+  providers: uniqueArray(ExportedProviderSchema, ExportedProviderSchema.options.length),
+  createdAt: z.iso.datetime(),
+});
+export type ExportedIdentity = z.infer<typeof ExportedIdentitySchema>;
+
 /**
  * GET /v1/account/export, validado na saída. `criteria` traz a pretensão em claro, só para o dono; `null` é quem
- * nunca salvou. As listas vêm da mais nova para a mais velha, com corte declarado em ACCOUNT_EXPORT_MAX_ROWS. Fora
- * daqui, por desenho: o cifrado, o dono, o e-mail, o provedor de login, tokens e logs.
+ * nunca salvou. As listas vêm da mais nova para a mais velha, com corte declarado em ACCOUNT_EXPORT_MAX_ROWS. A
+ * identidade (versão 2, F1-PORTAL-05) vem do serviço de autenticação. Fora daqui, por desenho: o cifrado, o dono, o
+ * nome e a foto do IdP, tokens e logs.
  */
 export const AccountExportSchema = z.strictObject({
-  schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+  schemaVersion: z.literal(ACCOUNT_EXPORT_SCHEMA_VERSION),
   exportedAt: z.iso.datetime(),
+  identity: ExportedIdentitySchema,
   criteria: UserCriteriaSchema.nullable(),
   analyses: z.array(ExportedAnalysisSchema).max(ACCOUNT_EXPORT_MAX_ROWS),
   analysesTruncated: z.boolean(),

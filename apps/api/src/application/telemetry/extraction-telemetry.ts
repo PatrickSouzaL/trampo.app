@@ -95,6 +95,8 @@ export const METRIC_CATALOG = {
   // ADR-031 §7.11 (F1-OBS-04): o 1º voto pela plataforma e pela versão do prompt que só a API escreveu (`sem_meta` fora
   // da taxa). A taxa de discordo de um rótulo é discordo / (concordo + discordo) nas linhas do resumo.
   feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
+  // ADR-029 §7 P4 (F1-PORTAL-05): cada operação da conta com o resultado (no máximo 12 séries).
+  account_total: { type: "counter", labels: ["operation", "result"] },
 } as const;
 export type MetricName = keyof typeof METRIC_CATALOG;
 
@@ -124,6 +126,8 @@ export function telemetryMetricSamples(event: TelemetryEvent): MetricSample[] {
       return analysisRecordSamples(event);
     case "analysis_feedback":
       return analysisFeedbackSamples(event);
+    case "account":
+      return [{ name: "account_total", labels: { operation: event.operation, result: event.result }, value: 1 }];
   }
 }
 

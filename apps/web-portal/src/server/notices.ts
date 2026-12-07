@@ -61,8 +61,8 @@ export function parseAccountNotice(value: unknown): AccountNotice | null {
 /** Os textos fixos das páginas de dados (ADR-029 D9). Dizem o que a exportação traz e o que a exclusão apaga, sem prometer além disso. */
 export const ACCOUNT_PAGE_TEXTS = Object.freeze({
   titulo: "Seus dados",
-  exportar: "O arquivo traz os seus critérios (com a pretensão salarial), o registro das suas análises e as suas avaliações, em JSON.",
-  exportarFora: "O seu e-mail e o provedor de login ficam no serviço de autenticação e não entram no arquivo.",
+  exportar: "O arquivo traz o seu e-mail, os provedores de login e a data da conta, os seus critérios (com a pretensão salarial), o registro das suas análises e as suas avaliações, em JSON.",
+  exportarFora: "O nome e a foto que o provedor de login informou ficam só no serviço de autenticação, não entram no arquivo e são apagados com a conta.",
   baixar: "Baixar meus dados",
   excluirLink: "Excluir minha conta",
   excluirTitulo: "Excluir minha conta",

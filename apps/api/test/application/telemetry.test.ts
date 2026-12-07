@@ -6,8 +6,11 @@ import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import {
+  ACCOUNT_OPERATIONS,
+  ACCOUNT_RESULTS,
   AUTH_OPERATIONS,
   AUTH_RESULTS,
+  AccountEventSchema,
   AnalysisEventSchema,
   AnalysisFeedbackEventSchema,
   AnalysisRecordEventSchema,
@@ -167,6 +170,7 @@ describe("TelemetryEventSchema (estrito)", () => {
       AuthEventSchema,
       AnalysisRecordEventSchema,
       AnalysisFeedbackEventSchema,
+      AccountEventSchema,
     ]);
   });
 
@@ -273,7 +277,27 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       analysis_record_total: { type: "counter", labels: ["outcome"] },
       analysis_feedback_total: { type: "counter", labels: ["agreement", "reason"] },
       feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
+      account_total: { type: "counter", labels: ["operation", "result"] },
     });
+  });
+
+  test("evento account (F1-PORTAL-05 P4): as listas literais e uma série por operação e resultado", () => {
+    expect(ACCOUNT_OPERATIONS).toEqual(["exportar", "excluir", "historico_ligar", "historico_desligar"]);
+    expect(ACCOUNT_RESULTS).toEqual(["ok", "recusado", "indisponivel"]);
+    for (const operation of ["exportar", "excluir", "historico_ligar", "historico_desligar"] as const) {
+      for (const result of ["ok", "recusado", "indisponivel"] as const) {
+        const event = { kind: "account", operation, result } as const;
+        expect(AccountEventSchema.parse(event)).toEqual(event);
+        expect(telemetryMetricSamples(event)).toEqual([{ name: "account_total", labels: { operation, result }, value: 1 }]);
+      }
+    }
+    for (const bad of [
+      { kind: "account", operation: "ler", result: "ok" },
+      { kind: "account", operation: "exportar", result: "limitado" },
+      { kind: "account", operation: "exportar", result: "ok", sub: "6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f" },
+    ]) {
+      expect(TelemetryEventSchema.safeParse(bad).success).toBe(false);
+    }
   });
 
   test("ok: extração, latência, chamadas, passos, rejeição da guarda e tokens", () => {
