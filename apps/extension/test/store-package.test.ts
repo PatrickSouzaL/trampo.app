@@ -11,9 +11,11 @@ import { afterAll, describe, expect, test } from "vitest";
 
 import {
   FORBIDDEN_MANIFEST_KEYS,
+  STORE_ICONS,
   STORE_PERMISSIONS,
   apiOriginOf,
   auditStoreManifest,
+  checkStoreIcons,
   deterministicZip,
   runStorePackage,
   scanStoreArtifact,
@@ -31,8 +33,12 @@ const MANIFEST = {
   key: "MIIB-chave-publica-de-dev",
   externally_connectable: { ids: [], matches: [] },
   content_security_policy: { extension_pages: `script-src 'self'; object-src 'self'; default-src 'self'; connect-src ${API}` },
+  icons: { "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" },
 };
 const file = (path: string, text: string): PackageFile => ({ path, bytes: Buffer.from(text, "utf8") });
+/** Só a assinatura do PNG e um byte: o bastante para a conferência do pacote (os pixels são do store-icons.test.ts). */
+const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+const ICON_FILES: PackageFile[] = ["16", "32", "48", "128"].map((size) => ({ path: `icon/${size}.png`, bytes: PNG }));
 
 const work = mkdtempSync(join(tmpdir(), "trampo-loja-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -55,6 +61,9 @@ describe("auditStoreManifest: a lista fechada do manifesto de loja", () => {
     ["a CSP com duas origens", { content_security_policy: { extension_pages: `script-src 'self'; object-src 'self'; default-src 'self'; connect-src ${API} https://x.test` } }, "csp"],
     ["a CSP ausente", { content_security_policy: undefined }, "csp"],
     ["o Chrome mínimo trocado", { minimum_chrome_version: "100" }, "minimum_chrome_version"],
+    ["sem os ícones", { icons: undefined }, "icons"],
+    ["um tamanho a menos", { icons: { "16": "icon/16.png", "48": "icon/48.png", "128": "icon/128.png" } }, "icons"],
+    ["um ícone noutro caminho", { icons: { ...MANIFEST.icons, "128": "https://cdn.trampo.test/128.png" } }, "icons"],
   ])("recusa %s", (_label, over, rule) => {
     expect(auditStoreManifest({ ...storeManifest(MANIFEST), ...over })).toEqual([rule]);
   });
@@ -80,6 +89,11 @@ describe("auditStoreManifest: a lista fechada do manifesto de loja", () => {
 
   test.each(FORBIDDEN)("recusa a chave %s", (key) => {
     expect(auditStoreManifest({ ...storeManifest(MANIFEST), [key]: [] })).toEqual([`chave_proibida:${key}`]);
+  });
+
+  test("os ícones são exatamente os quatro tamanhos, nos PNGs de public/icon (a lista literal)", () => {
+    expect(STORE_ICONS).toEqual({ "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" });
+    expect(Object.isFrozen(STORE_ICONS)).toBe(true);
   });
 
   test("um documento que não é objeto", () => {
@@ -148,6 +162,17 @@ describe("deterministicZip: o zip reprodutível", () => {
   });
 });
 
+describe("checkStoreIcons: cada ícone existe no pacote e é PNG", () => {
+  test("os quatro presentes passam", () => {
+    expect(checkStoreIcons(ICON_FILES)).toEqual([]);
+  });
+
+  test("ausente e não-PNG, cada um pelo caminho", () => {
+    const files = ICON_FILES.filter((f) => f.path !== "icon/48.png").map((f) => (f.path === "icon/16.png" ? file(f.path, "não sou png") : f));
+    expect(checkStoreIcons(files)).toEqual(["icone_invalido:icon/16.png", "icone_ausente:icon/48.png"]);
+  });
+});
+
 describe("runStorePackage e o executável", () => {
   function build(name: string, manifest: unknown, extra: Record<string, string> = {}): string {
     const dir = join(work, name);
@@ -155,6 +180,8 @@ describe("runStorePackage e o executável", () => {
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
     writeFileSync(join(dir, "background.js"), `fetch("${API}/v1/analyze")`);
     writeFileSync(join(dir, "chunks", "painel.js"), "export {}");
+    mkdirSync(join(dir, "icon"), { recursive: true });
+    for (const icon of ICON_FILES) writeFileSync(join(dir, icon.path), icon.bytes);
     for (const [path, text] of Object.entries(extra)) writeFileSync(join(dir, path), text);
     return dir;
   }
@@ -167,7 +194,7 @@ describe("runStorePackage e o executável", () => {
     const zipPath = join(work, "ok.zip");
     const result = run([build("ok", MANIFEST), zipPath]);
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 3 arquivos, sha256 [0-9a-f]{64}$/)]);
+    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}$/)]);
     const manifest = JSON.parse(readZip(readFileSync(zipPath)).get("manifest.json")?.bytes.toString("utf8") ?? "") as Record<string, unknown>;
     expect(manifest).toEqual(storeManifest(MANIFEST));
   });
@@ -186,11 +213,19 @@ describe("runStorePackage e o executável", () => {
     expect(run([build("lista2", []), zipPath])).toEqual({ code: 1, lines: ["VIOLAÇÃO manifesto_invalido"] });
   });
 
+  test("um ícone do manifesto faltando no build: violação pelo caminho, e nada é gravado (I-02)", () => {
+    const zipPath = join(work, "sem-icone.zip");
+    const dir = build("sem-icone", MANIFEST);
+    rmSync(join(dir, "icon", "128.png"));
+    expect(run([dir, zipPath])).toEqual({ code: 1, lines: ["VIOLAÇÃO icone_ausente:icon/128.png"] });
+    expect(() => readFileSync(zipPath)).toThrow();
+  });
+
   test("o executável roda direto no Node, como na publicação", () => {
     const script = fileURLToPath(new URL("../store/build-loja.ts", import.meta.url));
     const zipPath = join(work, "cli.zip");
     const output = execFileSync(process.execPath, [script, build("cli", MANIFEST), zipPath], { encoding: "utf8" });
-    expect(output).toMatch(/^pacote da loja: 3 arquivos, sha256 [0-9a-f]{64}\n$/);
-    expect(readZip(readFileSync(zipPath)).size).toBe(3);
+    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}\n$/);
+    expect(readZip(readFileSync(zipPath)).size).toBe(7);
   });
 });

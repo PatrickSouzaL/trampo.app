@@ -8,6 +8,7 @@
     "dev": "wxt",
     "build": "wxt build",
     "build:loja": "wxt build && node store/build-loja.ts .output/chrome-mv3 .output/trampo-loja.zip",
+    "icons": "node store/make-icons.ts public/icon",
     "typecheck": "wxt prepare && tsc --noEmit && tsc --noEmit -p test/tsconfig.json && tsc --noEmit -p store/tsconfig.json",
     "lint": "wxt prepare && eslint",
     "test": "vitest run --coverage",

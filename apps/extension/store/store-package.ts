@@ -10,6 +10,9 @@ import { crc32, deflateRawSync } from "node:zlib";
 /** As permissões do manifesto de loja, exatas (AGENTS §1.3; ADR-004 D13): nenhuma a mais, nenhuma a menos. */
 export const STORE_PERMISSIONS: readonly string[] = ["activeTab", "identity", "scripting", "sidePanel", "storage"];
 
+/** Os ícones do manifesto de loja, exatos (sessão 43): os quatro tamanhos, nos PNGs versionados em public/icon. */
+export const STORE_ICONS: Readonly<Record<string, string>> = Object.freeze({ "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" });
+
 /** Chaves que nunca vão para a loja: privilégio amplo, conteúdo injetado, ID fixo ou atualização fora da loja. */
 export const FORBIDDEN_MANIFEST_KEYS: readonly string[] = [
   "host_permissions",
@@ -59,7 +62,19 @@ export function auditStoreManifest(manifest: unknown): string[] {
   if (JSON.stringify(manifest["externally_connectable"]) !== JSON.stringify({ ids: [], matches: [] })) out.push("externally_connectable");
   if (apiOriginOf(manifest) === null) out.push("csp");
   if (manifest["minimum_chrome_version"] !== "116") out.push("minimum_chrome_version");
+  if (JSON.stringify(manifest["icons"]) !== JSON.stringify(STORE_ICONS)) out.push("icons");
   return out;
+}
+
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/** Cada ícone do manifesto de loja existe no pacote e é um PNG (a loja recusa o pacote sem ele). */
+export function checkStoreIcons(files: readonly PackageFile[]): string[] {
+  return Object.values(STORE_ICONS).flatMap((path) => {
+    const icon = files.find((f) => f.path === path);
+    if (icon === undefined) return [`icone_ausente:${path}`];
+    return Buffer.from(icon.bytes.subarray(0, 8)).equals(PNG_SIGNATURE) ? [] : [`icone_invalido:${path}`];
+  });
 }
 
 const TEXT_FILE = /\.(?:js|mjs|html|json|css|txt|svg)$/;
@@ -184,7 +199,7 @@ export function runStorePackage(args: readonly string[], write: (line: string) =
   const manifest = isRecord(parsed) ? storeManifest(parsed) : parsed;
   const files = built.map((f) => (f === manifestFile ? { path: f.path, bytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8") } : f));
   const apiOrigin = apiOriginOf(manifest) ?? "";
-  const violations = [...auditStoreManifest(manifest), ...scanStoreArtifact(files, apiOrigin)];
+  const violations = [...auditStoreManifest(manifest), ...checkStoreIcons(files), ...scanStoreArtifact(files, apiOrigin)];
   for (const violation of violations) write(`VIOLAÇÃO ${violation}`);
   if (violations.length > 0) return 1;
   const zip = deterministicZip(files);

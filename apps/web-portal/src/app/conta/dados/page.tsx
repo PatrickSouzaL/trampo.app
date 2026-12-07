@@ -11,6 +11,7 @@ import { COOKIE_NAMES, readCookie } from "../../../server/cookies";
 import { SESSION_STATE_HEADER } from "../../../server/edge";
 import { ACCOUNT_NOTICES, ACCOUNT_PAGE_TEXTS, HISTORY_PAGE_TEXTS } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
+import { PRIVACY_LINK_TEXT } from "../../../server/privacy";
 import { getPortalAccount } from "../../../server/runtime";
 
 export default async function Dados({ searchParams }: PageProps<"/conta/dados">) {
@@ -71,6 +72,9 @@ export default async function Dados({ searchParams }: PageProps<"/conta/dados">)
       </section>
       <a href="/conta/dados/excluir" className="underline">
         {ACCOUNT_PAGE_TEXTS.excluirLink}
+      </a>
+      <a href="/privacidade" className="underline" data-dados="privacidade">
+        {PRIVACY_LINK_TEXT}
       </a>
       <a href="/conta" className="underline">
         {ACCOUNT_PAGE_TEXTS.voltarConta}
