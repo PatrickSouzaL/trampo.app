@@ -465,7 +465,7 @@ describe("pacote da loja (store/store-package.ts) sobre o build de produção", 
     const first = pack("completo", "loja-1.zip");
     const second = pack("completo", "loja-2.zip");
     expect(first).toMatchObject({ code: 0 });
-    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}$/)]);
+    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}, listagem l1$/)]);
     expect(second.lines).toEqual(first.lines);
     expect(readFileSync(join(work, "loja-1.zip")).equals(readFileSync(join(work, "loja-2.zip")))).toBe(true);
     // O manifesto de origem tem a key (o ID de dev); o da loja não.

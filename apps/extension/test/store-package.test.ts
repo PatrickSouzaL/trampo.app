@@ -11,12 +11,16 @@ import { afterAll, describe, expect, test } from "vitest";
 
 import {
   FORBIDDEN_MANIFEST_KEYS,
+  LISTING_KEYS,
+  LISTING_TEXT_MAX,
   STORE_ICONS,
   STORE_PERMISSIONS,
   apiOriginOf,
+  auditStoreListing,
   auditStoreManifest,
   checkStoreIcons,
   deterministicZip,
+  readStoreListing,
   runStorePackage,
   scanStoreArtifact,
   storeManifest,
@@ -173,6 +177,72 @@ describe("checkStoreIcons: cada ícone existe no pacote e é PNG", () => {
   });
 });
 
+// ADR-031 §7.12 D1 e P-1 (SR-29): a listagem da loja é conferida contra o manifesto de loja; o texto é o que vai aos
+// dois painéis e à página de privacidade do portal.
+describe("auditStoreListing: a listagem da loja contra o manifesto", () => {
+  const LISTING = readStoreListing() as Record<string, unknown>;
+  const listing = (): Record<string, unknown> => JSON.parse(JSON.stringify(readStoreListing())) as Record<string, unknown>;
+  const justifications = (value: Record<string, unknown>): Record<string, unknown> => value["permissoes"] as Record<string, unknown>;
+
+  test("a listagem versionada do repositório é conforme e cobre as 5 permissões, na ordem da página", () => {
+    const real = listing();
+    expect(auditStoreListing(real, MANIFEST)).toEqual([]);
+    expect(real["versao"]).toBe("l1");
+    expect(Object.keys(justifications(real))).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
+    expect(Object.keys(real)).toEqual([...LISTING_KEYS]);
+    expect(LISTING_TEXT_MAX).toBe(1_000);
+  });
+
+  test("uma permissão do manifesto sem justificativa e uma justificativa sem permissão derrubam a listagem", () => {
+    const missing = listing();
+    delete justifications(missing)["identity"];
+    expect(auditStoreListing(missing, MANIFEST)).toEqual(["listagem_justificativa_ausente:identity"]);
+    const extra = listing();
+    justifications(extra)["tabs"] = "ler as abas.";
+    expect(auditStoreListing(extra, MANIFEST)).toEqual(["listagem_justificativa_sobrando:tabs"]);
+    expect(auditStoreListing(listing(), { ...MANIFEST, permissions: [...MANIFEST.permissions, "tabs"] })).toEqual([
+      "listagem_justificativa_ausente:tabs",
+    ]);
+    // O manifesto sem lista de permissões: toda justificativa sobra.
+    expect(auditStoreListing(listing(), { ...MANIFEST, permissions: "activeTab" })).toHaveLength(5);
+  });
+
+  test.each([
+    ["não é objeto", []],
+    ["nulo", null],
+    ["chave a mais", { ...LISTING, extra: "x" }],
+    ["chave a menos", Object.fromEntries(Object.entries(LISTING).filter(([key]) => key !== "codigoRemoto"))],
+    ["versão fora da forma", { ...LISTING, versao: "v1" }],
+    ["permissões que não são objeto", { ...LISTING, permissoes: ["activeTab"] }],
+  ])("a listagem fora da forma (%s) é inválida", (_label, value) => {
+    expect(auditStoreListing(value, MANIFEST)).toEqual(["listagem_invalida"]);
+  });
+
+  test.each([
+    ["URL", "veja em https://exemplo.test"],
+    ["www", "veja www.exemplo"],
+    ["HTML", "<b>forte</b>"],
+    ["arroba", ["fale com alguem", "exemplo.test"].join("@")],
+    ["link de markdown", "[aqui](x)"],
+    ["espaço no início", " texto"],
+    ["espaço no fim", "texto "],
+    ["vazio", ""],
+    ["número", 42],
+    ["acima do teto", "a".repeat(1_001)],
+  ])("um texto com %s derruba o campo", (_label, text) => {
+    const bad = listing();
+    bad["usoLimitado"] = text;
+    justifications(bad)["storage"] = text;
+    expect(auditStoreListing(bad, MANIFEST)).toEqual(["listagem_texto:usoLimitado", "listagem_texto:permissoes.storage"]);
+  });
+
+  test("no teto exato o texto passa", () => {
+    const edge = listing();
+    edge["propositoUnico"] = "a".repeat(1_000);
+    expect(auditStoreListing(edge, MANIFEST)).toEqual([]);
+  });
+});
+
 describe("runStorePackage e o executável", () => {
   function build(name: string, manifest: unknown, extra: Record<string, string> = {}): string {
     const dir = join(work, name);
@@ -185,16 +255,16 @@ describe("runStorePackage e o executável", () => {
     for (const [path, text] of Object.entries(extra)) writeFileSync(join(dir, path), text);
     return dir;
   }
-  const run = (args: string[]) => {
+  const run = (args: string[], listing?: unknown) => {
     const lines: string[] = [];
-    return { code: runStorePackage(args, (line) => lines.push(line)), lines };
+    return { code: runStorePackage(args, (line) => lines.push(line), listing), lines };
   };
 
   test("grava o zip sem a key e imprime o sha256", () => {
     const zipPath = join(work, "ok.zip");
     const result = run([build("ok", MANIFEST), zipPath]);
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}$/)]);
+    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l1$/)]);
     const manifest = JSON.parse(readZip(readFileSync(zipPath)).get("manifest.json")?.bytes.toString("utf8") ?? "") as Record<string, unknown>;
     expect(manifest).toEqual(storeManifest(MANIFEST));
   });
@@ -203,7 +273,12 @@ describe("runStorePackage e o executável", () => {
     const zipPath = join(work, "ruim.zip");
     expect(run([build("ruim", { ...MANIFEST, permissions: ["tabs"] }, { "x.js.map": "{}" }), zipPath])).toEqual({
       code: 1,
-      lines: ["VIOLAÇÃO permissoes", "VIOLAÇÃO arquivo_proibido:x.js.map"],
+      lines: [
+        "VIOLAÇÃO permissoes",
+        "VIOLAÇÃO arquivo_proibido:x.js.map",
+        ...["activeTab", "scripting", "sidePanel", "storage", "identity"].map((name) => `VIOLAÇÃO listagem_justificativa_sobrando:${name}`),
+        "VIOLAÇÃO listagem_justificativa_ausente:tabs",
+      ],
     });
     expect(() => readFileSync(zipPath)).toThrow();
     const empty = join(work, "vazio");
@@ -211,6 +286,14 @@ describe("runStorePackage e o executável", () => {
     expect(run([empty, zipPath])).toEqual({ code: 1, lines: ["VIOLAÇÃO manifesto_ausente manifest.json"] });
     expect(run([build("lista", [])])).toMatchObject({ code: 2 });
     expect(run([build("lista2", []), zipPath])).toEqual({ code: 1, lines: ["VIOLAÇÃO manifesto_invalido"] });
+  });
+
+  test("a listagem que não cobre o manifesto derruba o pacote, e nada é gravado (P-1)", () => {
+    const zipPath = join(work, "listagem.zip");
+    const listing = JSON.parse(JSON.stringify(readStoreListing())) as { permissoes: Record<string, string> };
+    delete listing.permissoes["scripting"];
+    expect(run([build("listagem", MANIFEST), zipPath], listing)).toEqual({ code: 1, lines: ["VIOLAÇÃO listagem_justificativa_ausente:scripting"] });
+    expect(() => readFileSync(zipPath)).toThrow();
   });
 
   test("um ícone do manifesto faltando no build: violação pelo caminho, e nada é gravado (I-02)", () => {
@@ -225,7 +308,7 @@ describe("runStorePackage e o executável", () => {
     const script = fileURLToPath(new URL("../store/build-loja.ts", import.meta.url));
     const zipPath = join(work, "cli.zip");
     const output = execFileSync(process.execPath, [script, build("cli", MANIFEST), zipPath], { encoding: "utf8" });
-    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}\n$/);
+    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l1\n$/);
     expect(readZip(readFileSync(zipPath)).size).toBe(7);
   });
 });

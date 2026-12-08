@@ -83,6 +83,65 @@ describe("parsePortalConfig (ADR-027 D9)", () => {
   });
 });
 
+// ADR-031 §7.12 D4 e P-3: o controlador e o contato da política de privacidade são dados de implantação, nunca do
+// repositório. Opcionais (o deploy de hoje não quebra), as duas ou nenhuma, por lista positiva.
+describe("parsePortalConfig: o controlador e o contato da política de privacidade", () => {
+  // Montado em tempo de execução: nenhum e-mail literal no repositório (cuidado 48).
+  const contact = ["privacidade", "exemplo.test"].join("@");
+
+  it("sem as duas variáveis, o contato é nulo", () => {
+    expect(parsePortalConfig(env()).privacyContact).toBeNull();
+    expect(parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: "", PRIVACY_CONTACT_EMAIL: "" })).privacyContact).toBeNull();
+  });
+
+  it("com as duas, o nome e o e-mail", () => {
+    const config = parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: "Maria da Silva", PRIVACY_CONTACT_EMAIL: contact }));
+    expect(config.privacyContact).toEqual({ name: "Maria da Silva", email: contact });
+    const accents = parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: "José D'Ávila-Conceição Jr.", PRIVACY_CONTACT_EMAIL: contact }));
+    expect(accents.privacyContact?.name).toBe("José D'Ávila-Conceição Jr.");
+  });
+
+  it.each([
+    ["só o nome", { PRIVACY_CONTROLLER_NAME: "Maria da Silva" }, "PRIVACY_CONTACT_EMAIL"],
+    ["só o e-mail", { PRIVACY_CONTACT_EMAIL: ["a", "exemplo.test"].join("@") }, "PRIVACY_CONTROLLER_NAME"],
+  ])("recusa %s", (_label, overrides, field) => {
+    expect(() => parsePortalConfig(env(overrides))).toThrow(new PortalConfigError(field));
+  });
+
+  it.each([
+    ["uma letra", "M"],
+    ["com espaço nas pontas", " Maria"],
+    ["com HTML", "<b>Maria</b>"],
+    ["com arroba", ["maria", "x"].join("@")],
+    ["com quebra de linha", "Maria\nSilva"],
+    ["longo demais", "M".repeat(121)],
+  ])("recusa o nome %s", (_label, name) => {
+    expect(() => parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: name, PRIVACY_CONTACT_EMAIL: contact }))).toThrow(
+      new PortalConfigError("PRIVACY_CONTROLLER_NAME"),
+    );
+  });
+
+  it.each([
+    ["sem arroba", "privacidade.exemplo.test"],
+    ["sem domínio com ponto", ["privacidade", "exemplo"].join("@")],
+    ["com maiúsculas", ["Privacidade", "exemplo.test"].join("@")],
+    ["com mailto", "mailto:" + ["privacidade", "exemplo.test"].join("@")],
+    ["com espaço", ["priv acidade", "exemplo.test"].join("@")],
+    ["com duas arrobas", ["a", "b", "exemplo.test"].join("@")],
+    ["longo demais (domínio com muitos rótulos)", ["a", [..."bcde"].map((letter) => letter.repeat(63)).join(".") + ".test"].join("@")],
+  ])("recusa o e-mail %s", (_label, email) => {
+    expect(() => parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: "Maria da Silva", PRIVACY_CONTACT_EMAIL: email }))).toThrow(
+      new PortalConfigError("PRIVACY_CONTACT_EMAIL"),
+    );
+  });
+
+  it("a mensagem do erro diz só o campo, nunca o valor", () => {
+    expect(() => parsePortalConfig(env({ PRIVACY_CONTROLLER_NAME: "Maria da Silva", PRIVACY_CONTACT_EMAIL: "x" }))).toThrow(
+      /^configuração do portal inválida: PRIVACY_CONTACT_EMAIL$/,
+    );
+  });
+});
+
 describe("readPortalConfig", () => {
   it("lê o process.env uma vez e guarda", () => {
     for (const [key, value] of Object.entries(env())) vi.stubEnv(key, value as string);

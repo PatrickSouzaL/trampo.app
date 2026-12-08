@@ -1,25 +1,42 @@
-// A política de privacidade (PRE-LOJA-01; ADR-004 emenda da sessão 41, D-L5; runbook loja-extensao §4). O texto é um
-// catálogo em src/server, e nenhum número entra sem a fonte: a retenção e o teto do texto vêm do contrato; o TTL do
-// cache e os provedores são lidos do código da API (o portal não importa a API: o teste lê o texto, como o gotrue.test.ts
-// faz com o contrato). Só texto simples: nenhuma URL, HTML, link de markdown ou e-mail (o repositório é público).
+// A política de privacidade (PRE-LOJA-01; ADR-004 emenda da sessão 41, D-L5; runbook loja-extensao §4; a política
+// completa da trilha B0a, ADR-031 §7.12). O texto é um catálogo em src/server, e nenhum número entra sem a fonte: a
+// retenção e o teto do texto vêm do contrato; o TTL do cache e os provedores são lidos do código da API; os operadores, da
+// evidência no repositório; as permissões e o Uso Limitado, da listagem da loja (o portal não importa a API nem a
+// extensão: o teste lê o texto, como o gotrue.test.ts faz com o contrato). Só texto simples: nenhuma URL, HTML, link de
+// markdown ou e-mail no catálogo (o repositório é público); o contato vem da configuração.
 import { readFileSync } from "node:fs";
 
 import { ANALYSES_RETENTION_DAYS, JOB_TEXT_MAX_CHARS } from "@trampo/contracts/limits";
 import { describe, expect, it } from "vitest";
 
-import { PRIVACY_FACTS, PRIVACY_LINK_TEXT, PRIVACY_PAGE } from "../../src/server/privacy";
+import {
+  CONTROLLER_PENDING,
+  PRIVACY_FACTS,
+  PRIVACY_LINK_TEXT,
+  PRIVACY_PAGE,
+  controllerSection,
+  privacySections,
+} from "../../src/server/privacy";
 import { PORTAL_SESSION_POLICY } from "../../src/server/session";
 
-const apiSource = (relative: string): string => readFileSync(new URL(`../../../api/src/${relative}`, import.meta.url), "utf8");
+const repoFile = (relative: string): string => readFileSync(new URL(`../../../../${relative}`, import.meta.url), "utf8");
+const apiSource = (relative: string): string => repoFile(`apps/api/src/${relative}`);
+const listing = JSON.parse(repoFile("apps/extension/store/listing.json")) as {
+  permissoes: Record<string, string>;
+  usoLimitado: string;
+};
 const allTexts = (): string[] => [
   PRIVACY_PAGE.titulo,
   PRIVACY_PAGE.atualizado,
   PRIVACY_PAGE.introducao,
   PRIVACY_PAGE.voltar,
   PRIVACY_LINK_TEXT,
-  ...PRIVACY_PAGE.secoes.flatMap((section) => [section.titulo, ...section.itens]),
+  ...privacySections(null).flatMap((section) => [section.titulo, ...section.itens]),
 ];
-const sectionText = (id: string): string => PRIVACY_PAGE.secoes.find((section) => section.id === id)?.itens.join(" ") ?? "";
+const items = (id: string): readonly string[] => PRIVACY_PAGE.secoes.find((section) => section.id === id)?.itens ?? [];
+const sectionText = (id: string): string => items(id).join(" ");
+// Montado em tempo de execução: nenhum e-mail literal no repositório (cuidado 48).
+const CONTACT = { name: "Maria da Silva", email: ["privacidade", "exemplo.test"].join("@") };
 
 describe("os números vêm das fontes (nenhum número sem a fonte)", () => {
   it("a retenção do histórico e o teto do texto da vaga: as constantes do contrato", () => {
@@ -46,11 +63,46 @@ describe("os números vêm das fontes (nenhum número sem a fonte)", () => {
   it("a sessão do portal: o teto de 24 horas do cookie selado (a idade máxima da sessão, ADR-027)", () => {
     expect(PRIVACY_FACTS.sessaoPortalHoras * 3_600).toBe(PORTAL_SESSION_POLICY.maxAgeSeconds);
   });
+
+  it("os operadores: a lista literal, cada um com a evidência no repositório (o Vercel pelo ADR-030, fora do código)", () => {
+    expect(PRIVACY_FACTS.operadores).toEqual(["Google Cloud", "Vercel", "Supabase", "Upstash", "Groq", "Cloudflare Workers AI"]);
+    const apiEnv = repoFile("apps/api/.env.example").split(/\r?\n/);
+    for (const name of ["SUPABASE_URL=", "UPSTASH_REDIS_REST_URL=", "GROQ_API_KEY=", "CLOUDFLARE_ACCOUNT_ID="]) {
+      expect(apiEnv.some((line) => line.startsWith(name)), name).toBe(true);
+    }
+    const ci = repoFile(".github/workflows/ci.yml");
+    expect(ci).toContain("docker.pkg.dev");
+    expect(ci).toContain("gcloud run deploy trampo-api");
+  });
 });
 
 describe("o texto diz os números e os fatos certos, na seção certa", () => {
-  it("as seções, nesta ordem", () => {
-    expect(PRIVACY_PAGE.secoes.map((section) => section.id)).toEqual(["proposito", "coleta", "guarda", "login", "nunca", "direitos", "permissoes"]);
+  it("as seções do catálogo, nesta ordem, e o controlador entre os direitos e o Uso Limitado", () => {
+    expect(PRIVACY_PAGE.secoes.map((section) => section.id)).toEqual([
+      "proposito",
+      "coleta",
+      "guarda",
+      "operadores",
+      "transferencia",
+      "login",
+      "nunca",
+      "direitos",
+      "uso-limitado",
+      "permissoes",
+    ]);
+    expect(privacySections(null).map((section) => section.id)).toEqual([
+      "proposito",
+      "coleta",
+      "guarda",
+      "operadores",
+      "transferencia",
+      "login",
+      "nunca",
+      "direitos",
+      "controlador",
+      "uso-limitado",
+      "permissoes",
+    ]);
   });
 
   it("o que sai do navegador: só com o clique, o teto do texto, a máscara e os dois provedores; o perfil nunca vai ao modelo", () => {
@@ -73,15 +125,57 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(guarda).toMatch(/sem dado seu/);
   });
 
-  it("as permissões: exatamente as cinco do manifesto de loja, cada uma com a justificativa", () => {
-    const itens = PRIVACY_PAGE.secoes.find((section) => section.id === "permissoes")?.itens ?? [];
-    expect(itens.map((item) => /^([A-Za-z]+)/.exec(item)?.[1])).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
+  it("os operadores (Res. CD/ANPD 19/2024, art. 17 §2, II e IV): um item por operador, na ordem, com o país e a finalidade", () => {
+    const operators = items("operadores");
+    expect(operators.map((item) => PRIVACY_FACTS.operadores.find((name) => item.startsWith(`${name} `) || item.startsWith(`${name},`)))).toEqual([
+      ...PRIVACY_FACTS.operadores,
+    ]);
+    for (const item of operators.slice(0, 5)) expect(item).toContain("nos Estados Unidos:");
+    expect(operators[5]).toContain("na rede global da Cloudflare:");
+    expect(operators[0]).toContain("30 dias");
   });
 
-  it("os direitos apontam para a página Seus dados (exportar e excluir)", () => {
+  it("o \"sem treino\" só onde a fonte confirma: o Groq e a Cloudflare Workers AI (P-5)", () => {
+    const training = allTexts().filter((text) => /trein/.test(text));
+    expect(training).toEqual([items("operadores")[4], items("operadores")[5]]);
+    expect(training[0]).toMatch(/^Groq, /);
+    expect(training[1]).toMatch(/^Cloudflare Workers AI, /);
+  });
+
+  it("a transferência (art. 33): o país, as medidas, a ANPD e o mecanismo ainda em revisão, nunca dado como decidido (P-6)", () => {
+    const transfer = sectionText("transferencia");
+    expect(transfer).toContain("fora do Brasil, nos Estados Unidos");
+    expect(transfer).toMatch(/pretensão salarial cifrada/);
+    expect(transfer).toContain("Autoridade Nacional de Proteção de Dados (ANPD)");
+    expect(transfer).toContain("está em revisão");
+    expect(allTexts().filter((text) => /cláusulas-padrão|consentimento específico|adequação/i.test(text))).toEqual([]);
+  });
+
+  it("as permissões e o Uso Limitado: iguais à listagem da loja, na mesma ordem (P-2)", () => {
+    expect(items("permissoes")).toEqual(Object.entries(listing.permissoes).map(([name, why]) => `${name}: ${why}`));
+    expect(items("permissoes").map((item) => /^([A-Za-z]+)/.exec(item)?.[1])).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
+    expect(items("uso-limitado")).toEqual([listing.usoLimitado]);
+  });
+
+  it("os direitos apontam para a página Seus dados (exportar e excluir) e para a ANPD", () => {
     expect(sectionText("direitos")).toMatch(/Seus dados/);
     expect(sectionText("direitos")).toMatch(/exportar/);
     expect(sectionText("direitos")).toMatch(/excluir/);
+    expect(sectionText("direitos")).toMatch(/ANPD/);
+  });
+});
+
+describe("o controlador e o contato (ADR-031 §7.12 D4, P-3)", () => {
+  it("sem a configuração, a seção diz que o contato ainda não foi publicado", () => {
+    expect(controllerSection(null)).toEqual({ id: "controlador", titulo: "Controlador e contato", itens: [CONTROLLER_PENDING] });
+  });
+
+  it("com a configuração, o nome e o e-mail como texto, nunca um link", () => {
+    const filled = controllerSection(CONTACT);
+    expect(filled.itens).toEqual([`Controlador: ${CONTACT.name}.`, `Contato para assuntos de privacidade: ${CONTACT.email}.`]);
+    expect(filled.itens.join(" ")).not.toMatch(/mailto|href/);
+    expect(privacySections(CONTACT).find((section) => section.id === "controlador")).toEqual(filled);
+    expect(Object.isFrozen(filled) && Object.isFrozen(filled.itens)).toBe(true);
   });
 });
 
@@ -90,7 +184,7 @@ describe("só texto simples (o repositório e a página são públicos)", () => 
     ["URL", /https?:|www\.|\.com\b|\.app\b|\.dev\b/],
     ["HTML", /[<>]/],
     ["link de markdown", /\]\(/],
-    // Qualquer arroba: nenhum texto da política tem uma (e a regex fica linear).
+    // Qualquer arroba: nenhum texto do catálogo tem uma (e a regex fica linear).
     ["e-mail", /@/],
     ["espaço nas pontas", /^\s|\s$/],
   ])("nenhum texto com %s", (_name, pattern) => {
@@ -111,5 +205,7 @@ describe("só texto simples (o repositório e a página são públicos)", () => 
     expect(PRIVACY_PAGE.secoes.every((section) => Object.isFrozen(section) && Object.isFrozen(section.itens))).toBe(true);
     expect(Object.isFrozen(PRIVACY_FACTS)).toBe(true);
     expect(Object.isFrozen(PRIVACY_FACTS.provedores)).toBe(true);
+    expect(Object.isFrozen(PRIVACY_FACTS.operadores)).toBe(true);
+    expect(Object.isFrozen(privacySections(null))).toBe(true);
   });
 });

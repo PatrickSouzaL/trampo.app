@@ -13,7 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { COOKIE_NAMES } from "../../src/server/cookies";
 import { criteriaToForm, formPairs, type FormValues } from "../../src/server/criteria-form";
 import { SECURITY_HEADERS } from "../../src/server/headers";
-import { PRIVACY_PAGE } from "../../src/server/privacy";
+import { PRIVACY_PAGE, privacySections } from "../../src/server/privacy";
 import { SALARY_CANARY, SALARY_CANARY_TEXT, fullCriteria } from "../support/criteria-fixtures";
 import { startFakeApi, type FakeApi } from "../support/fake-api";
 import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "../support/fake-gotrue";
@@ -21,6 +21,8 @@ import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "../support/fa
 const APP = join(import.meta.dirname, "..", "..");
 const NEXT_BIN = join(APP, "node_modules", "next", "dist", "bin", "next");
 const PUBLISHABLE = ["sb", "publishable", "p".repeat(24)].join("_");
+// O controlador e o contato da política (ADR-031 §7.12 D4): o e-mail montado em tempo de execução (cuidado 48).
+const PRIVACY_CONTACT = { name: "Maria da Silva", email: ["privacidade", "exemplo.test"].join("@") };
 
 let fake: FakeGotrue;
 let api: FakeApi;
@@ -58,6 +60,8 @@ beforeAll(async () => {
       API_ORIGIN: api.url.origin,
       PORTAL_SEAL_KEYS: `a1:${randomBytes(32).toString("base64url")}`,
       PORTAL_SEAL_ACTIVE_KEY: "a1",
+      PRIVACY_CONTROLLER_NAME: PRIVACY_CONTACT.name,
+      PRIVACY_CONTACT_EMAIL: PRIVACY_CONTACT.email,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -173,11 +177,15 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
     expect(nonceOf(again)).not.toBe(nonceOf(page));
     const html = await page.text();
     expect(html).toContain(`<h1 class="text-2xl font-semibold">${PRIVACY_PAGE.titulo}</h1>`);
-    for (const section of PRIVACY_PAGE.secoes) {
+    // O catálogo inteiro, com o controlador e o contato da configuração, só como texto (P-3).
+    for (const section of privacySections(PRIVACY_CONTACT)) {
       expect(html, section.id).toContain(`data-privacidade="${section.id}"`);
       for (const item of section.itens) expect(html, section.id).toContain(item.replaceAll("&", "&amp;"));
     }
     expect(html).not.toMatch(/<form\b/);
+    expect(html).toContain(`Contato para assuntos de privacidade: ${PRIVACY_CONTACT.email}.`);
+    expect(html).not.toContain("mailto:");
+    expect(output).not.toContain(PRIVACY_CONTACT.email);
     expect(page.headers.get("set-cookie")).toBeNull();
     for (const path of ["/", "/privacidade", "/nao-existe", "/conta/dados"]) {
       const response = await get(path, path === "/conta/dados" ? { headers: { cookie: `${COOKIE_NAMES.sessao}=${await login()}` } } : {});
