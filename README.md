@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.332-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.490-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -98,6 +98,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 | **Banco que se defende sozinho** | RLS habilitada **e forçada** em todas as tabelas; a API só fala com o banco com o token do próprio usuário. Um hook de token recusa sessões com mais de 24 h. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), [ADR-026](./docs/arquitetura/ADRs/ADR-026-custom-access-token-hook.md) |
 | **Um fato errado da IA não fica preso no cache** | Quando três pessoas diferentes dizem que um fato daquela vaga veio errado, a entrada compartilhada é apagada e a próxima análise extrai de novo, guardando só pseudônimos. | [ADR-015](./docs/arquitetura/ADRs/ADR-015-job-facts-cache.md) |
 | **Telemetria sem dado pessoal** | Logs e métricas aceitam só uma lista fechada de campos e rótulos; nenhum id, e-mail, IP ou texto de vaga sai da API. | [ADR-010](./docs/arquitetura/ADRs/ADR-010-log-allowlist-and-telemetry.md) |
+| **A política de privacidade não pode mentir** | Cada número da página `/privacidade` (retenções, teto do texto, operadores, países) é conferido contra o código por teste; o texto da loja (propósito único, permissões, Uso Limitado) é um arquivo versionado que o empacotador confere contra o manifesto e que a página repete palavra por palavra; "não treina com seus dados" só aparece onde os termos do provedor confirmam. | [ADR-031 §7.12](./docs/arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) |
 
 <details>
 <summary><b>Mais detalhes de segurança (sessões, cadeia de suprimentos, repositório público)</b></summary>
@@ -106,9 +107,9 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 
 - **Sessões:** na extensão, login PKCE com um BFF na API, o refresh selado (só a API abre) e o token de acesso de no máximo 15 minutos em `storage.session`. No portal, PKCE no servidor e cookies `__Host-` `HttpOnly; Secure; SameSite=Lax` selados, com CSP de *nonce* por pedido.
 - **Cadeia de suprimentos:** actions fixadas por SHA, versões exatas no catálogo do pnpm, `--frozen-lockfile`, binários (gitleaks, CLI do Supabase) conferidos por sha256 e uma política do próprio CI provada por teste (`@trampo/ci-policy`).
-- **Deploy sem chave guardada (Fase 2, desenhado):** os segredos da API no Secret Manager por versão fixa, lidos só por uma conta de serviço da própria API; o GitHub implanta por Workload Identity Federation, sem nenhuma chave guardada, num job único do `master` que espera a aprovação humana e só troca a imagem já conferida ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md)).
+- **Deploy sem chave guardada (Fase 2, no código):** os segredos da API no Secret Manager por versão fixa, lidos só por uma conta de serviço da própria API; o GitHub implanta por Workload Identity Federation, sem nenhuma chave guardada, num job único do `master` que espera a aprovação humana, constrói e confere a imagem antes de pegar a credencial, só troca a imagem por digest e confere a revisão servida e o `/health`; a política do CI prova a exceção comando a comando ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9). A ativação no Google Cloud é um passo humano.
 - **Repositório público:** gitleaks no histórico inteiro a cada PR, Secret Scanning e Push Protection ligados, e uma varredura própria de caminhos, hosts e identificadores antes de todo push.
-- O modelo de ameaças completo (T1 a T59 e requisitos SR-01 a SR-28, mais a versão 3 da Fase 2 proposta, com as fronteiras da cobrança, das lojas e dos outros navegadores e as ameaças T60 a T71) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
+- O modelo de ameaças completo (T1 a T71 e requisitos SR-01 a SR-33, com a versão 3 da Fase 2 aceita: as fronteiras da cobrança, das lojas e dos outros navegadores) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
 
 </details>
 
@@ -159,7 +160,7 @@ flowchart TB
 | `presentation` | Fastify: borda, rotas, SSE e log de lista fechada | `/v1/analyze`, `/v1/criteria`, `/v1/auth/*`, `/v1/account/*`, `/health` |
 | `composition` | monta tudo a partir do ambiente, falhando no boot | `compose-app.ts`, `production-app.ts` |
 
-O catálogo arquivo por arquivo (245 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
+O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
 
 </details>
 
@@ -169,13 +170,13 @@ O catálogo arquivo por arquivo (245 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.332** (API 4.807 · extensão 2.435 · contratos 820 · portal 777 · ci-policy 352 · evals 111 · sonda 30) |
+| Testes automatizados | **9.490** (API 4.807 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 466 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
 | Banco de verdade | 249 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
-| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida) |
+| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida); e o `deploy`, só no push ao `master`, atrás da aprovação humana |
 
 <details>
 <summary><b>Status do roadmap (MVP e Fase 2)</b></summary>
@@ -188,14 +189,14 @@ O catálogo arquivo por arquivo (245 arquivos de código e migrations) está em 
 |---|---|
 | Funil da API (domínio, borda, cache, cadeia de LLM, nota e relatório por SSE) | ✅ concluído |
 | Extensão: captura, extratores por plataforma, painel lateral, login e avaliação | ✅ no código, com E2E no Edge |
-| Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel |
+| Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel; a política completa (operadores, transferência internacional, Uso Limitado) no código desde 2026-12-08 |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
-| Diagnóstico das omissões da Workers AI | 🟡 a parte sem cota feita (cassete v2, diagnóstico offline e o modo de variantes provado contra a Workers AI simulada); as rodadas com cota esperam autorização |
+| Diagnóstico das omissões da Workers AI | 🟡 a 1ª rodada com cota medida (a hipótese da guarda descartada: a omissão é do modelo); as variantes esperam a 2ª rodada |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
-| Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta no papel ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3); o código espera as decisões de negócio |
-| Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 desenhado ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md)); a execução é um passo humano |
+| Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3 aceitos): B0a (privacidade e listagem da loja) ✅ no código; B3 (deploy sem chave) ✅ no código; B4 (custo e falha) desenhada; B2 (lojas) espera o rascunho; B1 (cobrança) depois do beta fechado gratuito |
+| Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 no código ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9: o job `deploy` e a exceção da política); a ativação no Google Cloud é um passo humano |
 | Busca automática, carta e currículo (Fase 2, depois do beta) e Firefox (Fase 3) | 🧊 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
 
 </details>

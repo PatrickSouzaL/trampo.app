@@ -2,8 +2,8 @@
 tipo: adr
 id: ADR-034
 titulo: "A abertura da Fase 2 (beta público e expansão): o escopo, a ordem das trilhas atrás do portão do threat model §8, as quatro tensões que pedem decisão do humano antes de código, e o que muda na hospedagem e nos custos"
-status: proposto
-aprovacao: "O humano abriu a Fase 2 no prompt da sessão 45 ('abrir a Fase 2: sim'). Este ADR fixa o escopo e a ordem; as decisões D-F2-1 a D-F2-8 (o modelo de monetização, o gateway, o Supabase Pro, as três tensões do Bloco E, o escritor da cobrança e o Vercel com cobrança) são do humano no HITL-057. Nenhum código da Fase 2 começa antes do aval."
+status: aceito
+aprovacao: "O humano abriu a Fase 2 no prompt da sessão 45 ('abrir a Fase 2: sim') e deu o aval no prompt da sessão 46 (HITL-057: aval_adr034 sim, aval_tm_v3 sim; D-F2-1 C, D-F2-2 depois, D-F2-3 A, D-F2-4 A, D-F2-5 A, D-F2-6 A, D-F2-7 A, D-F2-8 C; todas as recomendações da equipe). A §6 registra o aceite e o que cada escolha fixa."
 data: 2026-12-08
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[ORCHESTRATOR]", "humano (HITL-057)"]
 escopo: "Fase 2 inteira: o portão de segurança e privacidade, a cobrança, a publicação nas lojas, o deploy sem chave guardada, a observabilidade de custo e falha, e os épicos de expansão do roadmap (coleta local, carta, currículo)"
@@ -91,3 +91,16 @@ Nenhum código, contrato, migration, prompt, peça versionada ou política do CI
 - [roadmap-fase2-expansao](../roadmap-fase2-expansao.md): deixa de ser a única referência da Fase 2; as ameaças provisórias T56 a T63 passam a ser **T60 a T67** no [threat-model](../threat-model.md) v3 (a T56 virou a do gate de evals e as T57 a T59 as do [ADR-033-secret-manager-and-wif](ADR-033-secret-manager-and-wif.md)).
 - [threat-model](../threat-model.md): a versão 3 (proposta): TB19 a TB22 e T60 a T71.
 - *BACKLOG*: o F2-EXP-00 revisto e as trilhas B0 a B4.
+
+## 6. Aceite (sessão 46, 2026-12-08, *HITL-QUEUE §HITL-057*)
+**Aceito pelo humano**, com o [threat-model](../threat-model.md) v3 (a §10 passa a valer; os SR-29 a SR-33 viram requisitos da §7). As escolhas, todas pela recomendação da equipe, e o que cada uma fixa:
+- **D-F2-1 = C (gratuito no beta fechado, a cobrança depois):** o B1 fica para depois; a trilha **B4** (o custo por análise e a falha por extrator no resumo de telemetria, com o alerta do Cloud Logging) vem **antes** do B1, para o preço sair do custo medido. A ordem do D2 passa a ser **B0a → B3 → B2 → B4 → B1 → B0b → Bloco E**. Sem cobrança no ar, o beta fechado não tem plano: a `cota_diaria` de 50 do [ADR-014-rate-limit-and-quota](ADR-014-rate-limit-and-quota.md) continua a única.
+- **D-F2-2 = depois:** o gateway se decide quando o B1 abrir (o ADR-035 nasce com essa escolha). Nenhuma conta de gateway antes.
+- **D-F2-3 = A:** o Supabase Free no beta fechado e o **Pro antes do beta aberto** (o item do §8 do [threat-model](../threat-model.md) se marca com a troca de plano, um HITL próprio no B0b).
+- **D-F2-4 = A:** a desduplicação e os metadados da vaga **no worker local**; o servidor continua sem URL, título, empresa nem `textHash` (A9, T19, T38).
+- **D-F2-5 = A:** a geração com PII **no worker local, com LLM local**; a regra do AGENTS §1.3 não muda.
+- **D-F2-6 = A:** a coleta automática só depois da revisão jurídica, só local, iniciada pelo usuário e sem login; a 2B fora deste repositório público.
+- **D-F2-7 = A:** o escritor da cobrança é a assinatura do gateway conferida **dentro do banco** (função `SECURITY DEFINER` com o segredo do webhook no Vault), sem chave privilegiada na API; o ADR-035 confirma a viabilidade no plano escolhido.
+- **D-F2-8 = C:** o portal com cobrança se decide depois de conferir os termos do Vercel Hobby na fonte (o B0a confere e registra no [threat-model](../threat-model.md) §8); a escolha vira emenda do [ADR-030-hosting](ADR-030-hosting.md) antes do B1 ir ao ar.
+
+**O que abre:** o código da trilha **B0a** (a política de privacidade completa, a declaração *Limited Use* com a justificativa por permissão conferida pelo `build:loja`, o ZDR e o "sem treino" conferidos na fonte), com a emenda do [ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) §7 antes do código; o **B3** pelo [ADR-033-secret-manager-and-wif](ADR-033-secret-manager-and-wif.md) (aceito na mesma sessão, *HITL-QUEUE §HITL-056*). O Bloco E continua fechado até o Bloco B.
