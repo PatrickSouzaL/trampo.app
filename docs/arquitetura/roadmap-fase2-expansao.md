@@ -1,7 +1,7 @@
 ---
 tipo: planejamento
 data: 2026-11-29
-status: rascunho (Fase 2, congelado; não é ADR)
+status: "planejamento do Bloco E; a Fase 2 aberta na sessão 45 pelo [ADR-034-phase2-opening](ADRs/ADR-034-phase2-opening.md) (proposto); não é ADR"
 autores: ["[ARCHITECT]", "[APPSEC]", "[SCRIBE]"]
 escopo: "Três capacidades pós-MVP: busca automática local (2A JobSpy, 2B conectores BR), carta de apresentação e currículo adaptado em LaTeX"
 relacionados: ["*BACKLOG*", "[threat-model](threat-model.md)", "[ADR-001-hybrid-engine-and-monorepo](ADRs/ADR-001-hybrid-engine-and-monorepo.md)", "[ADR-014-rate-limit-and-quota](ADRs/ADR-014-rate-limit-and-quota.md)", "[ADR-015-job-facts-cache](ADRs/ADR-015-job-facts-cache.md)", "[ADR-031-analysis-history-and-feedback](ADRs/ADR-031-analysis-history-and-feedback.md)", "[contratos-zod](contratos-zod.md)"]
@@ -13,6 +13,9 @@ relacionados: ["*BACKLOG*", "[threat-model](threat-model.md)", "[ADR-001-hybrid-
 > - **É** o registro de uma pausa de planejamento (sessão 37, 2026-11-29): três capacidades de produto para depois do MVP, com a análise preliminar do `[ARCHITECT]` e do `[APPSEC]`. Os épicos estão no *BACKLOG §Fase 2 pós-MVP: expansão*.
 > - **Não é** ADR nem decisão. Nenhum código, contrato, migration, prompt ou versão de peça muda por causa dela. O escopo do MVP (S-5a, S-5b, F1-EXT-10 e o que o `next-step.md` lista) continua igual.
 > - As afirmações sobre bibliotecas e portais de terceiros (JobSpy, Gupy, Sólides, GeekHunter, TeX Live) vêm do conhecimento da equipe, **sem chamada de rede nesta sessão**. Cada uma está marcada como "a conferir" e é conferida na fonte antes do ADR da Fase 2.
+
+> [!note] Sessão 45 (2026-12-08): a Fase 2 foi aberta
+> O humano abriu a Fase 2. O escopo e a ordem estão no [ADR-034-phase2-opening](ADRs/ADR-034-phase2-opening.md) (proposto): o **beta público** (o portão, as lojas, o deploy sem chave guardada, a cobrança e a observabilidade de custo) vem **antes** dos três épicos desta nota, que viram o Bloco E. As ameaças provisórias T56 a T63 do §3 passam a ser **T60 a T67** no [threat-model](threat-model.md) v3 (§10), na mesma ordem.
 
 ## 0. Veredito em uma tela
 
