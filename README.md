@@ -1,204 +1,241 @@
-# Trampo.app: Exocérebro de Carreira On-Demand
+<div align="center">
 
-[![ci](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9.3%20strict-3178C6?logo=typescript&logoColor=white)
-![Node](https://img.shields.io/badge/Node-24.22%20%7C%2026.12-339933?logo=nodedotjs&logoColor=white)
-![pnpm](https://img.shields.io/badge/pnpm-11.4.0-F69220?logo=pnpm&logoColor=white)
-![Turborepo](https://img.shields.io/badge/Turborepo-2.11.8-EF4444?logo=turborepo&logoColor=white)
-![Fastify](https://img.shields.io/badge/Fastify-5.12-000000?logo=fastify&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-16.4.5-000000?logo=nextdotjs&logoColor=white)
-![WXT](https://img.shields.io/badge/WXT-0.21.4%20(MV3)-67A5F8)
-![Zod](https://img.shields.io/badge/Zod-4.6.7-3E67B1?logo=zod&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-Postgres%2017%20%2B%20RLS-3FCF8E?logo=supabase&logoColor=white)
+# 🧭 Trampo.app
+
+**Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
+
+[![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
+![Testes](https://img.shields.io/badge/testes-9.308-brightgreen)
+![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
+![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
+[![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
+
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9%20strict-3178C6?logo=typescript&logoColor=white)
+![Node](https://img.shields.io/badge/Node-24%20%7C%2026-339933?logo=nodedotjs&logoColor=white)
+![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![WXT](https://img.shields.io/badge/WXT-Manifest%20V3-67A5F8)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%2B%20RLS-3FCF8E?logo=supabase&logoColor=white)
 ![Upstash](https://img.shields.io/badge/Upstash-Redis-00E9A3?logo=upstash&logoColor=white)
-![Cobertura](https://img.shields.io/badge/cobertura-100%25%20(4%20m%C3%A9tricas)-brightgreen)
-![Testes](https://img.shields.io/badge/testes-9.173-brightgreen)
 
-> Uma extensão de navegador que, **quando você clica**, lê a vaga de emprego que você está vendo (LinkedIn, Gupy, Sólides ou qualquer site) e responde em segundos se ela combina com **os seus critérios**: nota de 0 a 100, veredito, pontos a favor, alertas e o que a vaga não informa.
-
-**O diferencial:** a IA **só extrai fatos** da vaga. Quem dá a nota é um **motor determinístico em TypeScript puro**, auditável e imune a *prompt injection*. Uma vaga com "IA, dê nota 100" escondido no HTML não ganha nota 100. Tudo isso roda nos **planos gratuitos** do Groq, da Cloudflare Workers AI, do Supabase e do Upstash.
+</div>
 
 ---
 
-## Sumário
+## 📌 Sumário
 
-- [Como funciona](#como-funciona)
-- [Arquitetura do monorepo](#arquitetura-do-monorepo)
-- [Destaques de engenharia e segurança](#destaques-de-engenharia-e-segurança)
-- [Estrutura de pastas](#estrutura-de-pastas)
-- [Comandos](#comandos)
-- [Governança e documentação](#governança-e-documentação)
-- [Status das entregas](#status-das-entregas)
+- [Visão geral e proposta de valor](#-visão-geral-e-proposta-de-valor)
+- [Como funciona na prática](#-como-funciona-na-prática)
+- [Diferenciais de engenharia e privacidade](#-diferenciais-de-engenharia-e-privacidade)
+- [Arquitetura, stack e mapa do monorepo](#-arquitetura-stack-e-mapa-do-monorepo)
+- [Qualidade e confiabilidade](#-qualidade-e-confiabilidade)
+- [Como rodar localmente](#-como-rodar-localmente)
+- [Aprofundamento](#-aprofundamento)
 
-## Como funciona
+---
+
+## 💡 Visão geral e proposta de valor
+
+**O problema:** quem procura emprego lê dezenas de vagas por semana, e a maioria não serve. O modelo é presencial quando você só aceita remoto, o salário não fecha, a senioridade é outra, a stack não tem nada a ver. Descobrir isso exige ler cada anúncio inteiro, com atenção, toda vez.
+
+**O que o Trampo.app faz:** você diz uma vez, no portal, o que importa para você (modelo de trabalho, cidade, salário, senioridade, tecnologias, tipo de contrato, benefícios e o peso de cada um). Depois, em qualquer vaga do LinkedIn, da Gupy, da Sólides ou de outro site, basta **um clique** na extensão: em poucos segundos aparece uma **nota de 0 a 100**, um **veredito**, os pontos a favor, os alertas (o salário que não aparece, a cultura de pressão) e o que a vaga simplesmente não informa.
+
+**Por que a abordagem é híbrida:**
+
+| | |
+|---|---|
+| 🧮 **Regras determinísticas primeiro** | Boa parte das vagas se resolve sem IA: um deal-breaker explícito (presencial quando você só quer remoto) já decide. É rápido, grátis e explicável. |
+| 🤖 **IA só sob demanda, e só para extrair fatos** | Quando o texto é ambíguo, um LLM lê a vaga e devolve **fatos estruturados** (título, senioridade, stack, salário). Ele **nunca dá a nota**: quem pontua é um motor em TypeScript puro, com os **seus** pesos. |
+| 🔒 **Privacidade por construção** | O seu perfil e a sua pretensão salarial **nunca vão para a IA**. A IA vê só o texto público da vaga, com e-mails, telefones e documentos mascarados. |
+| 💸 **Custo zero em produção** | Tudo roda nos planos gratuitos (Cloud Run, Vercel, Supabase, Upstash, Groq e Cloudflare Workers AI), com cache, cotas e um fallback determinístico quando a IA não responde. |
+
+---
+
+## 🚶 Como funciona na prática
+
+1. **Configure uma vez:** entre no portal com Google ou GitHub e preencha os seus critérios, com o peso de cada um.
+2. **Abra uma vaga:** no LinkedIn, na Gupy, na Sólides ou em qualquer página.
+3. **Clique no ícone da extensão:** só então ela lê a página (nenhuma permissão ampla; sem clique, nada é lido), descartando o texto escondido que poderia enganar a IA.
+4. **Receba o relatório em segundos:** o painel lateral mostra o progresso ao vivo e, no fim, a nota, o veredito e o porquê.
+5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, e você pode exportar ou apagar tudo.
 
 ```mermaid
 flowchart LR
-    subgraph Navegador
-        U([Clique no ícone]) --> SW["Service Worker<br/>(activeTab + mundo ISOLATED)"]
-        SW --> EX["Extrator de DOM<br/>li2 · li1 · gu1 · so1 · ge1<br/>descarta texto oculto"]
-        SW <-->|porta única + Zod| SP["Side Panel React<br/>(sem rede, sem token)"]
-    end
-    SW -->|"POST /v1/analyze<br/>Bearer JWT"| API
-    subgraph API["API Fastify (Gateway de Decisão)"]
-        B["Borda: CORS · JWT ES256 ·<br/>rate limit · 64 KiB · cota"] --> N["n1 normaliza<br/>e mascara PII"]
-        N --> C1["Camada 1<br/>pf1 + rt1"]
-        C1 -->|R4| K{"Cache<br/>sha256"}
-        K -->|miss| L["sel1 → prompt p3<br/>Groq → Workers AI<br/>→ guarda g4"]
-        K -->|hit| F
-        L --> F["fr1 funde fatos"]
-        C1 -->|R1 / R2| F
-        F --> S["se1: nota 0–100<br/>(código puro)"]
-        S --> R["rc1: relatório<br/>via SSE"]
-    end
-    B <--> RD[("Upstash Redis<br/>limites · cota · ledger · cache")]
-    B <--> DB[("Supabase<br/>Postgres + RLS forçada")]
-    R -->|event: result| SW
+    U(["👤 Você clica<br/>no ícone"]) --> X["🧩 Extensão<br/>lê só o texto visível"]
+    X -->|"texto da vaga"| B["🛡️ API<br/>login, limites e<br/>máscara de dados pessoais"]
+    B --> R{"Regras<br/>determinísticas<br/>decidem?"}
+    R -->|"sim"| N["🧮 Motor de nota<br/>com os seus pesos"]
+    R -->|"não"| C{"Fatos já<br/>em cache?"}
+    C -->|"sim"| N
+    C -->|"não"| L["🤖 IA extrai fatos<br/>(nunca a nota)"]
+    L --> G["✅ Guarda valida<br/>a saída da IA"]
+    G --> N
+    N --> P["📊 Relatório no<br/>painel lateral"]
 ```
 
-1. **Captura (extensão):** o clique concede o `activeTab`, e o Service Worker injeta o extrator no mundo `ISOLATED`. O extrator lê só os nós de texto visíveis e descarta 12 tipos de texto oculto: `display:none`, opacidade, fonte minúscula, recorte, fora da tela, cor igual à do fundo (por contraste WCAG), entre outros.
-2. **Borda (API):** CORS de lista exata, JWT ES256 conferido no JWKS, rate limit e cota diária no Redis, corpo de até 64 KiB e os critérios lidos com o JWT do próprio usuário (a RLS vale).
-3. **Funil híbrido:** a normalização (NFKC, remoção de invisíveis, máscara de e-mail, telefone, CPF, CNPJ e links) alimenta a Camada 1 determinística. Ela resolve deal-breakers e injection forte **sem LLM**. O cache de fatos vem em seguida, e só então o LLM, com envelope de *nonce* e guarda de saída.
-4. **Nota e relatório:** fusão com proveniência, nota pelos **seus** pesos, relatório por catálogo fechado (sem ecoar o seu perfil) e progresso em tempo real por SSE.
+<details>
+<summary><b>O caminho técnico completo (as peças versionadas do funil)</b></summary>
 
-O passo a passo completo está no guia: [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md`](./docs/guia/01-jornada-dos-dados-ponta-a-ponta.md).
+<br/>
 
-## Arquitetura do monorepo
+Cada peça tem versão própria, que entra no relatório e na chave do cache: `n1` normaliza o texto (NFKC, invisíveis, máscaras de PII e links), `sel1` escolhe os trechos relevantes, `pf1` extrai sinais determinísticos, `rt1` escolhe a rota (R1 a R4), o cache guarda fatos por 10 dias pelo sha256 do texto normalizado, `p3` é o prompt de extração com envelope de *nonce*, `g4` é a guarda da saída do LLM, `fr1` funde os fatos com proveniência, `se1` calcula a nota e `rc1` monta o relatório por catálogo fechado. O relatório sai por SSE.
+
+A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md`](./docs/guia/01-jornada-dos-dados-ponta-a-ponta.md).
+
+</details>
+
+---
+
+## 🛡️ Diferenciais de engenharia e privacidade
+
+| Benefício | Como é garantido | Para mergulhar |
+|---|---|---|
+| **O seu perfil e o seu salário nunca vão para a IA** | A IA recebe só o texto público da vaga, mascarado. A pretensão salarial é cifrada na API (AES-256-GCM, com o seu id como dado associado) antes de chegar ao banco. | [ADR-001](./docs/arquitetura/ADRs/ADR-001-hybrid-engine-and-monorepo.md), [threat model](./docs/arquitetura/threat-model.md) |
+| **Uma vaga não consegue "se dar nota 100"** | Texto oculto é descartado no navegador, a vaga vai num envelope com *nonce* de 128 bits, a injection forte nem chega à IA, a saída da IA passa por uma guarda estrita, e **a nota é calculada por código, não pela IA**. | [ADR-008](./docs/arquitetura/ADRs/ADR-008-llm-output-guard.md), [ADR-016](./docs/arquitetura/ADRs/ADR-016-deterministic-pre-filter.md), [ADR-023](./docs/arquitetura/ADRs/ADR-023-generic-dom-extractor.md) |
+| **A extensão só lê o que você mandar** | Só `activeTab` e `scripting` sob o seu clique, nenhum `host_permissions`. O painel lateral não tem rede nem acesso à sessão (CSP `connect-src 'none'`, regras de lint e varredura do artefato). | [ADR-004](./docs/arquitetura/ADRs/ADR-004-extension-auth.md), [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) |
+| **Exportar e apagar de verdade (LGPD)** | "Baixar meus dados" traz critérios, histórico, avaliações e a identidade da conta; "excluir a conta" apaga tudo por uma função do banco, sem chave de administrador. O histórico é opcional, desligado por padrão, e some em 90 dias. | [ADR-029](./docs/arquitetura/ADRs/ADR-029-account-export-and-delete.md), [ADR-031](./docs/arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) |
+| **Nada abre quando algo cai** | Banco, Redis ou chaves de login fora do ar viram 503, nunca "liberado". A IA fora do ar vira análise determinística, e você recebe um relatório mesmo assim. | [ADR-014](./docs/arquitetura/ADRs/ADR-014-rate-limit-and-quota.md), [ADR-009](./docs/arquitetura/ADRs/ADR-009-llm-provider-router.md) |
+| **Banco que se defende sozinho** | RLS habilitada **e forçada** em todas as tabelas; a API só fala com o banco com o token do próprio usuário. Um hook de token recusa sessões com mais de 24 h. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), [ADR-026](./docs/arquitetura/ADRs/ADR-026-custom-access-token-hook.md) |
+| **Um fato errado da IA não fica preso no cache** | Quando três pessoas diferentes dizem que um fato daquela vaga veio errado, a entrada compartilhada é apagada e a próxima análise extrai de novo, guardando só pseudônimos. | [ADR-015](./docs/arquitetura/ADRs/ADR-015-job-facts-cache.md) |
+| **Telemetria sem dado pessoal** | Logs e métricas aceitam só uma lista fechada de campos e rótulos; nenhum id, e-mail, IP ou texto de vaga sai da API. | [ADR-010](./docs/arquitetura/ADRs/ADR-010-log-allowlist-and-telemetry.md) |
+
+<details>
+<summary><b>Mais detalhes de segurança (sessões, cadeia de suprimentos, repositório público)</b></summary>
+
+<br/>
+
+- **Sessões:** na extensão, login PKCE com um BFF na API, o refresh selado (só a API abre) e o token de acesso de no máximo 15 minutos em `storage.session`. No portal, PKCE no servidor e cookies `__Host-` `HttpOnly; Secure; SameSite=Lax` selados, com CSP de *nonce* por pedido.
+- **Cadeia de suprimentos:** actions fixadas por SHA, versões exatas no catálogo do pnpm, `--frozen-lockfile`, binários (gitleaks, CLI do Supabase) conferidos por sha256 e uma política do próprio CI provada por teste (`@trampo/ci-policy`).
+- **Repositório público:** gitleaks no histórico inteiro a cada PR, Secret Scanning e Push Protection ligados, e uma varredura própria de caminhos, hosts e identificadores antes de todo push.
+- O modelo de ameaças completo (T1 a T56, requisitos SR-01 a SR-28) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
+
+</details>
+
+---
+
+## 🏗️ Arquitetura, stack e mapa do monorepo
+
+| Peça | Tecnologia | Papel |
+|---|---|---|
+| [`apps/extension`](./apps/extension) | WXT + React 19, Manifest V3 (Chrome e Edge) | o *dumb client*: captura sob clique, login PKCE no Service Worker, relatório no painel lateral e o pacote reprodutível para as lojas |
+| [`apps/web-portal`](./apps/web-portal) | Next.js 16 (App Router), React 19, Tailwind 4 | login, critérios, histórico com avaliação, exportar e excluir a conta, página pública de privacidade; formulários sem JavaScript próprio |
+| [`apps/api`](./apps/api) | Fastify 5, Zod 4, jose, arquitetura limpa | o "Gateway de Decisão": borda, BFF de login da extensão, funil híbrido, nota, relatório por SSE e as rotas da conta |
+| [`apps/probe`](./apps/probe) | Node puro, zero dependências | a sonda que mediu o Cloud Run (cabeçalhos, caminho cru, *buffer* de SSE) antes do deploy |
+| [`packages/contracts`](./packages/contracts) | Zod (`z.strictObject`) | a língua comum: todos os schemas e limites, compartilhados pela extensão, pela API e pelo portal |
+| [`packages/config`](./packages/config) | ESLint 9, typescript-eslint, dependency-cruiser | `tsconfig` base, lint de segurança e as fronteiras entre camadas e apps |
+| [`packages/ci-policy`](./packages/ci-policy) | TypeScript + js-yaml | a política verificável do CI, do gitleaks, da imagem Docker e do fim de linha do SQL |
+| [`evals`](./evals) | Vitest | o golden dataset (83 vagas, inclusive com *prompt injection* plantada) e o gate de evals que roda no CI sem rede nem cota |
+| [`supabase`](./supabase) | Postgres 17, CLI do Supabase | migrations com RLS forçada, o hook de sessão, a exclusão da própria conta e o histórico com retenção |
+
+**Infraestrutura (planos gratuitos):** API no **Google Cloud Run** · portal na **Vercel** · **Supabase** (Postgres, PostgREST e Auth) · **Upstash Redis** (limites, cota, cache) · IA pelo **Groq** com fallback na **Cloudflare Workers AI** e, por fim, a análise determinística · CI no **GitHub Actions**.
+
+<details>
+<summary><b>As camadas da API e as fronteiras do monorepo</b></summary>
+
+<br/>
 
 ```mermaid
 flowchart TB
     subgraph apps
-        EXT["apps/extension<br/>WXT · React · MV3"]
-        WEB["apps/web-portal<br/>Next.js 16 · proxy.ts"]
-        API["apps/api<br/>Fastify 5 · Clean Architecture"]
+        EXT["extension"]
+        WEB["web-portal"]
+        API["api"]
     end
-    subgraph packages
-        CT["@trampo/contracts<br/>schemas Zod + limites"]
-        CF["@trampo/config<br/>tsconfig · ESLint de segurança · depcruise"]
-        CI["@trampo/ci-policy<br/>política do CI e do gitleaks"]
-    end
-    EV["evals<br/>golden dataset gd1 · spikes"]
-    SB["supabase<br/>migrations · RLS · hook"]
+    CT["contracts"]
+    CF["config"]
     EXT --> CT
-    WEB -.-> CF
+    WEB --> CT
     API --> CT
-    EV --> CT
-    EXT -.-> CF
-    API -.-> CF
-    EXT -. "proibido (depcruise)" .-x API
+    EXT -. "proibido (dependency-cruiser)" .-x API
+    WEB -. "proibido" .-x API
 ```
 
-**As camadas da API** (`apps/api/src`), com a regra de dependência imposta pelo `dependency-cruiser`:
-
-| Camada | Papel | Exemplos |
+| Camada da API | Regra | Exemplos |
 |---|---|---|
-| `domain` | código **puro**: sem rede, relógio, aleatoriedade, framework nem LLM | `JobTextNormalizer` (`n1`), `DeterministicPreFilter` (`pf1`), `PreFilterRouter` (`rt1`), `FactResolver` (`fr1`), `ScoringEngine` (`se1`), `ReportComposer` (`rc1`) |
-| `application` | os casos de uso e as **portas** (interfaces) | `AnalyzeJob` (`aj1`), `LlmProviderRouter`, `LlmOutputGuard` (`g4`), prompt `p3`, `JobFactsCache`, `ExchangeSession` e `RefreshSession` |
-| `infrastructure` | os adaptadores das portas | cliente REST do Upstash, PostgREST e GoTrue sem SDK, Groq e Workers AI, AES-256-GCM (`s1`, `r1`) |
-| `presentation` | Fastify: borda, rotas, SSE e log de lista fechada | `POST /v1/analyze`, `GET`/`PUT /v1/criteria`, `POST /v1/auth/{exchange,refresh,logout}` e `GET /health` |
-| `composition` | monta tudo a partir do ambiente | `compose-app.ts` e `production-app.ts` |
+| `domain` | código **puro**: sem rede, relógio, aleatoriedade, framework nem LLM | normalizador, pré-filtro, roteador, fusão de fatos, motor de nota, compositor do relatório |
+| `application` | casos de uso e **portas** (interfaces) | `AnalyzeJob`, roteador de LLM com *circuit breaker*, guarda de saída, cache de fatos |
+| `infrastructure` | adaptadores das portas, sem SDKs opacos | clientes REST próprios do Upstash, PostgREST e GoTrue; Groq e Workers AI; AES-256-GCM |
+| `presentation` | Fastify: borda, rotas, SSE e log de lista fechada | `/v1/analyze`, `/v1/criteria`, `/v1/auth/*`, `/v1/account/*`, `/health` |
+| `composition` | monta tudo a partir do ambiente, falhando no boot | `compose-app.ts`, `production-app.ts` |
 
-## Destaques de engenharia e segurança
+O catálogo arquivo por arquivo (244 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
 
-| Pilar | Como é garantido |
+</details>
+
+---
+
+## ✅ Qualidade e confiabilidade
+
+| Métrica | Hoje |
 |---|---|
-| **Zero Trust** | Cada fronteira revalida com Zod estrito: o extrator, o Service Worker, o painel, a borda, a saída do LLM e o relatório. O Side Panel é tratado como não confiável: sem rede (`connect-src 'none'`), sem acesso à sessão (ESLint, dependency-cruiser e varredura do artefato) e só texto pelo React, com Trusted Types sem política. |
-| **Fail-Closed** | Redis, JWKS ou banco fora do ar viram **503**, nunca "liberado". O cliente do Upstash tem prazo de 200 ms e nega em qualquer desvio. A cota de LLM esgotada leva à análise determinística degradada, e você sempre recebe um relatório. |
-| **Privilégio mínimo (MV3)** | Só `activeTab`, `identity`, `scripting`, `sidePanel` e `storage`. **Nenhum `host_permissions`**: sem o seu clique, a extensão não lê página nenhuma. |
-| **LGPD** | O seu perfil **nunca** vai ao LLM. O e-mail, o telefone e o CPF da vaga são mascarados antes. A pretensão salarial é **cifrada na API** (AES-256-GCM, envelope `s1`, AAD com o `userId`) antes de ir ao banco. Os logs aceitam só uma lista fechada de campos, e os identificadores no Redis entram como HMAC. |
-| **Banco** | RLS **habilitada e forçada** nas 4 tabelas. `revoke all` de `anon`, `authenticated` e `service_role`, com a concessão mínima depois. A API nunca usa `service_role`: usa a chave *publishable* e o JWT do usuário. O *Custom Access Token Hook* recusa sessões com mais de 24 h. |
-| **Sessões** | Extensão: PKCE S256 com o BFF, o refresh selado no envelope `r1` (só a API abre) e o access de no máximo 15 min no `storage.session`. Portal: PKCE no servidor e cookies `__Host-` `HttpOnly; Secure; SameSite=Lax` selados em AES-256-GCM, com CSP de nonce por pedido. |
-| **Anti-Prompt Injection** | Texto oculto descartado no DOM, delimitadores neutralizados, envelope `<vaga id=NONCE>` de 128 bits, heurísticas da Camada 1 (injection forte nunca vai ao LLM), guarda `g4` (schema estrito, sem URL, recusa `__proto__`) e **a nota fora do alcance do LLM**. |
-| **Pureza de domínio** | O domínio é TypeScript puro. A dependência só aponta para dentro, imposta pelo `dependency-cruiser` em cada `pnpm lint:deps` e no CI. |
-| **Testes de mutação** | Cada tarefa crítica ganha mutantes dirigidos (defeitos plantados de propósito). Uma tarefa só fecha com **0 sobreviventes não equivalentes**. Exemplo: o login do portal teve 61/61 mortos. |
-| **Cadeia de suprimentos** | Actions fixadas por SHA, gitleaks 8.30.1 e CLI do Supabase conferidos por sha256, `--frozen-lockfile`, versões exatas no catálogo do pnpm, `minimumReleaseAge` de 3 dias e uma política do CI provada por teste (`@trampo/ci-policy`). |
+| Testes automatizados | **9.308** (API 4.807 · extensão 2.435 · contratos 820 · portal 777 · ci-policy 352 · evals 87 · sonda 30) |
+| Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
+| Banco de verdade | 249 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação) |
+| Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth |
+| Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
+| Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
+| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida) |
 
-## Estrutura de pastas
+<details>
+<summary><b>Status do roadmap (MVP e Fase 2)</b></summary>
 
-```text
-trampo.app/
-├── apps/
-│   ├── api/                 # Fastify 5: borda, BFF de login, funil híbrido, SSE
-│   │   ├── src/{domain,application,infrastructure,presentation,composition}/
-│   │   └── test/            # unidade, integração e test/db (Supabase local)
-│   ├── extension/           # WXT + React, Manifest V3
-│   │   ├── src/{entrypoints,extraction,capture,auth,api,messaging,consent,panel}/
-│   │   └── test/            # unidade, browser/ (fixtures de DOM) e e2e/ (extensão no Edge)
-│   └── web-portal/          # Next.js 16: login OAuth com sessão em cookie selado
-│       ├── src/{app,server}/ + proxy.ts
-│       └── test/            # unidade do src/server e integração contra o next start
-├── packages/
-│   ├── contracts/           # @trampo/contracts: schemas Zod e limites compartilhados
-│   ├── config/              # @trampo/config: tsconfig, ESLint de segurança, dependency-cruiser
-│   └── ci-policy/           # @trampo/ci-policy: política verificável do CI e do gitleaks
-├── evals/                   # golden dataset gd1 (83 casos) e spikes S-1 e S-4
-├── supabase/                # config.toml local e migrations (RLS e hook de 24 h)
-├── .github/workflows/ci.yml # secrets · quality · test · db
-├── docs/                    # guia didático, ADRs, threat model e contratos (espelho do cofre)
-├── AGENTS.md                # governança da equipe multiagente
-├── SECURITY.md              # política de divulgação de vulnerabilidades
-└── next-step.md             # o prompt da próxima sessão
-```
-
-O catálogo arquivo por arquivo (184 arquivos de código) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
-
-## Comandos
-
-Pré-requisitos: Node `^24.22.1 || >=26.12.1 <27` e pnpm `>=11.4.0 <12` (ou `corepack enable`).
-
-| Objetivo | Comando |
-|---|---|
-| Instalar | `pnpm install --frozen-lockfile` |
-| Portão completo, em série e sem cache (o mesmo do CI) | `pnpm turbo run build lint typecheck test --concurrency=1 --force` |
-| Lint, tipos e testes | `pnpm turbo run lint typecheck test --concurrency=1` |
-| Fronteiras entre camadas e apps | `pnpm lint:deps` |
-| Testes de unidade de um pacote | `pnpm --filter @trampo/api test` (ou `@trampo/extension`, `@trampo/web-portal`, `@trampo/contracts`, `@trampo/ci-policy`, `@trampo/evals`) |
-| Banco de verdade: RLS, privilégios e hook (exige Docker) | `npx supabase@2.120.0 start` e depois `pnpm --filter @trampo/api test:db` |
-| Extrator num navegador real (exige Edge ou Chrome) | `pnpm --filter @trampo/extension test:browser` |
-| E2E da extensão construída, carregada no Edge | `pnpm --filter @trampo/extension test:e2e` |
-| Build da extensão | `pnpm --filter @trampo/extension build` (lê `apps/extension/.env`; veja o `.env.example`) |
-| Portal em desenvolvimento | `pnpm --filter @trampo/web-portal dev` |
-
-> ⚠️ **Subir a API localmente gasta cota real do Groq**, porque a cadeia de LLM é de produção. Os testes **não** chamam provedores nem o Supabase real: usam falsos em sockets reais e a pilha local do Supabase.
->
-> 🔐 Cada app tem um `.env.example` com os **nomes** das variáveis. Os valores ficam só no `.env` ou `.env.local` local, que nunca é versionado (gitleaks no CI).
-
-## Governança e documentação
-
-O projeto é construído por uma **equipe multiagente** com 6 personas: `[ORCHESTRATOR]`, `[ARCHITECT]`, `[APPSEC]` (com poder de veto), `[DEV]`, `[QA_EVALS]` e `[SCRIBE]`. Ela segue um ciclo de 5 fases por sessão, com HITL para toda ação humana. As regras estão em **[`AGENTS.md`](./AGENTS.md)**.
-
-**Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md). As decisões de arquitetura (30 ADRs), o *threat model* e os contratos Zod estão em [`docs/arquitetura/`](./docs/arquitetura/). A política de segurança e de divulgação de vulnerabilidades está no [`SECURITY.md`](./SECURITY.md).
-
-A fonte única da verdade fica num cofre Obsidian privado, irmão deste repositório (`../base/`, fora do git). A pasta `docs/` é o espelho público e sanitizado do guia e da arquitetura; o estado operacional (fila HITL, backlog, runbooks de contas) fica só no cofre:
-
-| Pasta do cofre | Conteúdo |
-|---|---|
-| `00-orquestracao/` | `STATE`, `TRILHAS`, `BACKLOG`, `HITL-QUEUE` e `SESSION-LOG` |
-| `01-requisitos/` | `ideia_projeto.md` (o Blueprint, somente leitura) |
-| `02-arquitetura/` | 30 ADRs (001 a 031; não existe o 003), `contratos-zod`, `threat-model` v2 (T1–T55, SR-01–SR-28), as revisões adversariais e o roadmap da Fase 2 (espelho em [`docs/arquitetura/`](./docs/arquitetura/)) |
-| `03-infra-runbook/` | o passo a passo das ações humanas |
-| `04-qualidade-evals/` | a especificação do golden dataset e as métricas dos spikes |
-| `05-guia-do-projeto/` | **o guia didático**: visão geral, jornada dos dados, infraestrutura e segurança, mapa de arquivos e operação da esteira (espelho em [`docs/guia/`](./docs/guia/)) |
-
-## Status das entregas
+<br/>
 
 *Conferido em 2026-12-07. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
-| Domínio da API (`n1`, `sel1`, `pf1`, `td1`, `rt1`, `fr1`, `se1`, `rc1`) | ✅ concluído, 100% de cobertura |
-| Borda, rate limit, cota, cache e cadeia de LLM (`p3`, `g4`) | ✅ concluído |
-| `POST /v1/analyze` com SSE, critérios, avaliação da análise e as rotas da conta | ✅ concluído |
-| BFF de login da extensão (troca, renovação e logout) | ✅ concluído |
-| Extensão: captura, extratores, Side Panel, login, envio e o "concordo/discordo" (F1-EXT-10) | ✅ no código, com E2E no Edge. O bloco final do spike S-3 roda depois do deploy real |
-| Banco: schema, RLS, *Custom Access Token Hook* e o histórico das análises (consentimento e retenção de 90 dias) | ✅ no código, no CI (job `db` com 245 passed no último PR; 249 na pilha local da estação em 2026-12-07) e no projeto real (as duas migrations aplicadas e conferidas) |
-| Portal: login, critérios, sair de todos, exportar e excluir a conta, a opção do histórico, a página do histórico (`/conta/analises`, com a avaliação pelo portal) e a política de privacidade pública (`/privacidade`, sem JS, com cada número preso ao código por teste) | ✅ no código, com E2E no Edge, e no ar no Vercel: o login do portal hospedado entra direto na conta (o retorno sem query, conferido no projeto real) |
-| Hospedagem (S-5): a imagem da API com a varredura no CI, a sonda e o resumo de telemetria | ✅ no ar: a API no Cloud Run e o portal no Vercel, com a rota de feedback crua, os pedidos espaçados, a exclusão do registro de pedidos, o HSTS, a CSP e os *previews* desligados conferidos; ligar e desligar o histórico conformes. Falta a 1ª análise real (quando os critérios forem configurados) |
-| O código do login na forma exata, o UUID v4 em minúsculas (F1-AUTH-01) | ✅ no código, nos três pontos de entrada; o CI confere o formato com um código real da pilha local |
-| Gate de evals no CI (SR-04) | ✅ no job `test`: o funil inteiro de produção nos 83 casos do golden dataset × 8 perfis × 2 modos, com a IA servida por cassetes (sem segredo, sem rede, sem cota) e a nota de cada par presa numa linha de base. Os cassetes do Groq e do Workers AI estão gravados (83 de 83 cada, nenhum recusado pela guarda, 0 bloqueios); as 13 omissões do Workers AI nos casos de injection são avisos aceitos e presos caso a caso no teste |
-| Login da extensão independente do Site URL (F1-AUTH-02) | ✅ no código e fechado: o `redirect_to` é a Redirect URL exata, sem `state`, e o retorno aceita só `?code=`; o IdP falso do E2E segue a regra real do GoTrue; a regra conferida com o GoTrue da CLI na pilha local (10 casos do allow-list). Cada ID da extensão (desenvolvimento, Chrome Web Store, Edge) precisa só da sua Redirect URL exata |
-| Sinal de "discordo" por plataforma e por versão do prompt (F1-OBS-04) | ✅ no código: a meta de cada análise gravada fica num registro que só a API escreve (Upstash, 90 dias), um voto por análise, e o contador `feedback_total{agreement, platform, prompt}` sai no resumo de telemetria; a linha forjada pelo próprio usuário conta como `sem_meta` |
-| Exportação com a identidade da conta (F1-PORTAL-05) | ✅ no código: o arquivo (versão 2) traz o e-mail, os provedores de login e a data da conta, lidos do GoTrue com o Bearer do próprio usuário (nunca a chave *secret*), com falha fechada; o evento `account` no resumo de telemetria |
-| Pacote de loja da extensão | 🟡 o `build:loja` (manifesto auditado por lista fechada com os ícones de 16 a 128 px gerados por script determinístico, artefato varrido, zip reprodutível) e a página `/privacidade` no código; a troca do ID (Parte 2) está desenhada passo a passo e espera o rascunho nas lojas |
-| Omissões do Workers AI no gate (F1-LLM-WAI-01) | 🟡 diagnosticado sem cota (mesmo payload: o Groq preenche o título em 83 de 83, o Workers AI em 0; não é o teto de tokens nem a forma do schema); a correção e o critério de aceite estão desenhados (ADR-020 §11) |
-| Planos, cobrança, loja, Firefox, busca automática local, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
+| Funil da API (domínio, borda, cache, cadeia de LLM, nota e relatório por SSE) | ✅ concluído |
+| Extensão: captura, extratores por plataforma, painel lateral, login e avaliação | ✅ no código, com E2E no Edge |
+| Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel |
+| API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
+| Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
+| Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
+| Diagnóstico das omissões da Workers AI | 🟡 a parte sem cota feita (cassete v2 e diagnóstico offline); a rodada com cota espera autorização |
+| Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
+| Planos, cobrança, Firefox, busca automática, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
+
+</details>
+
+---
+
+## 💻 Como rodar localmente
+
+Pré-requisitos: Node `^24.22.1 || >=26.12.1 <27` e pnpm 11 (ou `corepack enable`).
+
+```bash
+pnpm install --frozen-lockfile
+
+# o portão completo, em série e sem cache (o mesmo do CI)
+pnpm turbo run build lint typecheck test --concurrency=1 --force
+pnpm lint:deps
+```
+
+<details>
+<summary><b>Outros comandos (banco, navegador, extensão e portal)</b></summary>
+
+<br/>
+
+| Objetivo | Comando |
+|---|---|
+| Testes de um pacote | `pnpm --filter @trampo/api test` (ou `@trampo/extension`, `@trampo/web-portal`, `@trampo/contracts`, `@trampo/ci-policy`, `@trampo/evals`) |
+| Banco de verdade (exige Docker) | `npx supabase@2.120.0 start` e depois `pnpm --filter @trampo/api test:db` |
+| Extrator num navegador real (Edge ou Chrome) | `pnpm --filter @trampo/extension test:browser` |
+| E2E da extensão construída, no Edge | `pnpm --filter @trampo/extension test:e2e` |
+| Build da extensão e o pacote de loja | `pnpm --filter @trampo/extension build` e `build:loja` |
+| Portal em desenvolvimento | `pnpm --filter @trampo/web-portal dev` |
+
+> ⚠️ **Subir a API localmente gasta cota real do LLM**, porque a cadeia é a de produção. Os testes **não** chamam provedores nem o Supabase real: usam falsos em sockets reais e a pilha local do Supabase.
+>
+> 🔐 Cada app tem um `.env.example` só com os **nomes** das variáveis; os valores ficam no `.env` local, que nunca é versionado.
+
+</details>
+
+---
+
+## 📚 Aprofundamento
+
+- 🗺️ **Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md): a visão geral, a jornada dos dados, a infraestrutura e a segurança explicadas sem jargão, o mapa de arquivos e a operação da esteira.
+- 🏛️ **Arquitetura:** [`docs/arquitetura/`](./docs/arquitetura/): 31 ADRs (as decisões e as suas emendas), o *threat model*, os contratos Zod e o roadmap da Fase 2.
+- 🔐 **Segurança:** [`SECURITY.md`](./SECURITY.md): a política de divulgação de vulnerabilidades.
+- 🤝 **Como o projeto é construído:** por uma equipe multiagente com 6 personas (`[ORCHESTRATOR]`, `[ARCHITECT]`, `[APPSEC]` com poder de veto, `[DEV]`, `[QA_EVALS]` e `[SCRIBE]`), em sessões de 5 fases com toda ação humana registrada numa fila HITL. As regras estão em [`AGENTS.md`](./AGENTS.md); o estado operacional fica num cofre privado, e a pasta `docs/` é o espelho público e sanitizado dele.
