@@ -50,6 +50,15 @@ module.exports = {
       to: { path: "^apps/", pathNot: "^apps/api/(src|dist)/evals(/|\\.)" },
     },
     {
+      name: "apps-and-packages-not-to-evals",
+      severity: "error",
+      // ADR-020 §11, emenda da sessão 45 (V-1): as variantes do diagnóstico da Workers AI e o gate vivem no evals; nada
+      // do produto (adapter, prompt, cache) as importa.
+      comment: "Apps e pacotes nunca dependem do evals.",
+      from: { path: "^(apps|packages)/" },
+      to: { path: "^evals/" },
+    },
+    {
       name: "extension-no-user-criteria",
       severity: "error",
       comment: "A extensão não vê critérios do usuário nem a raiz do pacote, que os reexporta (revisão M1.6, F-02).",
