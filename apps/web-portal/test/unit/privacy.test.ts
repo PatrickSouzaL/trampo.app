@@ -90,7 +90,8 @@ describe("só texto simples (o repositório e a página são públicos)", () => 
     ["URL", /https?:|www\.|\.com\b|\.app\b|\.dev\b/],
     ["HTML", /[<>]/],
     ["link de markdown", /\]\(/],
-    ["e-mail", /[A-Za-z0-9._-]+@[A-Za-z0-9.-]+/],
+    // Qualquer arroba: nenhum texto da política tem uma (e a regex fica linear).
+    ["e-mail", /@/],
     ["espaço nas pontas", /^\s|\s$/],
   ])("nenhum texto com %s", (_name, pattern) => {
     expect(allTexts().filter((text) => pattern.test(text))).toEqual([]);
@@ -99,7 +100,7 @@ describe("só texto simples (o repositório e a página são públicos)", () => 
   it("controle positivo: os detectores acham o que foi plantado", () => {
     expect(/https?:|www\.|\.com\b|\.app\b|\.dev\b/.test("veja exemplo.com")).toBe(true);
     // Montado em tempo de execução, para a varredura pública do repositório não ver um e-mail (cuidado 35).
-    expect(/[A-Za-z0-9._-]+@[A-Za-z0-9.-]+/.test(["fale com alguem", "exemplo.test"].join("@"))).toBe(true);
+    expect(/@/.test(["fale com alguem", "exemplo.test"].join("@"))).toBe(true);
     expect(/[<>]/.test("<b>x</b>")).toBe(true);
   });
 

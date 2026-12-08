@@ -1,6 +1,7 @@
 // A política de privacidade (PRE-LOJA-01; a URL que a listagem da loja aponta). Server Component, sem JS próprio, sem
 // sessão e sem leitura de pedido: só o catálogo de src/server/privacy.ts, como texto. Dinâmica de propósito: página
 // estática não recebe o nonce da CSP (o mesmo motivo do 404; `cacheComponents` desligado, cuidado 33).
+import Link from "next/link";
 import { connection } from "next/server";
 
 import { PRIVACY_PAGE } from "../../server/privacy";
@@ -22,9 +23,9 @@ export default async function Privacidade() {
           </ul>
         </section>
       ))}
-      <a href="/" className="underline">
+      <Link href="/" prefetch={false} className="underline">
         {PRIVACY_PAGE.voltar}
-      </a>
+      </Link>
     </main>
   );
 }
