@@ -23,7 +23,7 @@ import { PRODUCTION_PROVIDERS } from "../llm/provider-chain.js";
 import type { Clock } from "../ports/clock.js";
 import type { JobFactsCacheStore } from "../ports/job-facts-cache-store.js";
 import { withDeadline } from "../shared/with-deadline.js";
-import { CACHE_KEY_PREFIX, CACHE_POLICY, CacheConfigError } from "./cache-policy.js";
+import { CACHE_POLICY, CacheConfigError, jobFactsCacheKey } from "./cache-policy.js";
 
 export interface AcceptedModel {
   readonly provider: LlmProviderId;
@@ -120,7 +120,7 @@ export class JobFactsCache {
 
   /** `jobfacts:v1:{extractorVersion}:{textHash}`: só versão e hash, nada do usuário. */
   keyFor(textHash: string): string {
-    return `${CACHE_KEY_PREFIX}:${this.#extractorVersion}:${textHash}`;
+    return jobFactsCacheKey(this.#extractorVersion, textHash);
   }
 
   lookup(textHash: string): Promise<CacheLookup> {

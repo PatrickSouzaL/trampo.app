@@ -48,6 +48,13 @@ interface ConsentRead {
   readonly signal: AbortSignal | undefined;
 }
 
+interface LinkWrite {
+  readonly analysisId: string;
+  readonly textHash: string;
+  readonly ttlSeconds: number;
+  readonly signal: AbortSignal;
+}
+
 interface MetaWrite {
   readonly analysisId: string;
   readonly value: string;
@@ -60,9 +67,11 @@ function harness(
   telemetry?: Telemetry,
   consent: AnalysisLog["consent"] = async () => "ligado",
   writeMeta: FeedbackSignalStore["writeMeta"] = async () => "gravada",
+  linkCache: FeedbackSignalStore["linkCache"] = async () => "gravada",
 ) {
   const calls: Appended[] = [];
   const metas: MetaWrite[] = [];
+  const links: LinkWrite[] = [];
   const reads: ConsentRead[] = [];
   const order: string[] = [];
   const events: TelemetryEvent[] = [];
@@ -86,9 +95,16 @@ function harness(
       return writeMeta(analysisId, value, ttlSeconds, signal);
     },
     vote: () => Promise.reject(new Error("o gravador nunca vota")),
+    linkCache(analysisId, textHash, ttlSeconds, signal) {
+      links.push({ analysisId, textHash, ttlSeconds, signal });
+      order.push("link");
+      return linkCache(analysisId, textHash, ttlSeconds, signal);
+    },
+    flagCachedFacts: () => Promise.reject(new Error("o gravador nunca marca")),
+    invalidateCachedFacts: () => Promise.reject(new Error("o gravador nunca invalida")),
   };
   const recorder = new AnalysisRecorder({ log, clock, signals, telemetry: telemetry ?? { record: (event) => events.push(event) } });
-  return { recorder, calls, reads, metas, order, events, clock };
+  return { recorder, calls, reads, metas, links, order, events, clock };
 }
 
 describe("política (ADR-031 D1 e D2)", () => {
@@ -331,5 +347,102 @@ describe("a meta do sinal de discordo depois do insert aceito (F1-OBS-04; ADR-03
     await expect(clock.run(recorder.record(SUBJECT, hostile))).resolves.toBe("gravada");
     expect(reads).toBe(1);
     expect(metas).toEqual([]);
+  });
+});
+
+// F1-OBS-02 (ADR-015, emenda da sessão 43; I-1 e I-2): a ligação análise → vaga (o sha256 do texto normalizado) por
+// 24 h, só da análise gravada (com o consentimento) e só nos caminhos com fatos de LLM. A falha nunca muda nada.
+describe("a ligação análise → vaga para a invalidação do cache (F1-OBS-02; I-1 e I-2)", () => {
+  const HASH = "9f".repeat(32);
+  const extraction = (): AnalysisReport => ({ ...report, decisionPath: "extracao_llm" });
+
+  test.each(["extracao_llm", "cache_jobfacts"] as const)("%s gravada: o SET NX do sha256 por 24 h, depois da meta", async (path) => {
+    const { recorder, links, order, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, { ...report, decisionPath: path }, HASH))).resolves.toBe("gravada");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ analysisId: report.analysisId, textHash: HASH, ttlSeconds: 86_400 });
+    expect(FEEDBACK_SIGNAL_POLICY.cacheLinkTtlSeconds).toBe(86_400);
+    expect(links[0]?.signal.aborted).toBe(true);
+    expect(order).toEqual(["consent", "append", "meta", "link"]);
+  });
+
+  test.each(["triagem_deterministica", "fallback_deterministico"] as const)("%s: nenhuma ligação, mesmo com o hash (I-1)", async (path) => {
+    const { recorder, links, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, { ...report, decisionPath: path }, HASH))).resolves.toBe("gravada");
+    expect(links).toEqual([]);
+  });
+
+  test.each([
+    ["sem o hash", null],
+    ["o hash em maiúsculas", "9F".repeat(32)],
+    ["o hash curto", "9f".repeat(31)],
+    ["a chave inteira do cache", `jobfacts:v1:jf-p3-s1-n1-sel1-g4-b6000:${HASH}`],
+  ])("%s: nenhuma ligação", async (_name, hash) => {
+    const { recorder, links, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, extraction(), hash))).resolves.toBe("gravada");
+    expect(links).toEqual([]);
+  });
+
+  test("sem o 3º argumento (as chamadas de antes): nenhuma ligação", async () => {
+    const { recorder, links, clock } = harness();
+    await clock.run(recorder.record(SUBJECT, extraction()));
+    expect(links).toEqual([]);
+  });
+
+  test.each(["recusada", "limite", "sem_consentimento", "indisponivel"] as const)("%s: nenhuma ligação (I-1)", async (outcome) => {
+    const { recorder, links, clock } = harness(async () => outcome);
+    await clock.run(recorder.record(SUBJECT, extraction(), HASH));
+    expect(links).toEqual([]);
+  });
+
+  test("a opção desligada na leitura: nenhuma ligação (I-1)", async () => {
+    const { recorder, links, clock } = harness(undefined, undefined, async () => "desligado");
+    await clock.run(recorder.record(SUBJECT, extraction(), HASH));
+    expect(links).toEqual([]);
+  });
+
+  test("a meta que falha não impede a ligação", async () => {
+    const { recorder, links, clock } = harness(undefined, undefined, undefined, () => Promise.reject(new Error("x")));
+    await expect(clock.run(recorder.record(SUBJECT, extraction(), HASH))).resolves.toBe("gravada");
+    expect(links).toHaveLength(1);
+  });
+
+  test.each<[string, FeedbackSignalStore["linkCache"]]>([
+    ["o Upstash indisponível", async () => "indisponivel"],
+    ["a porta que lança de forma síncrona", () => {
+      throw new Error("x");
+    }],
+    ["a porta que rejeita", () => Promise.reject(new Error("x"))],
+    ["a porta que devolve lixo", async () => 42 as unknown as "gravada"],
+  ])("%s: o resultado continua `gravada`, e a telemetria igual", async (_name, linkCache) => {
+    const { recorder, events, clock } = harness(undefined, undefined, undefined, undefined, linkCache);
+    await expect(clock.run(recorder.record(SUBJECT, extraction(), HASH))).resolves.toBe("gravada");
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "gravada" }]);
+  });
+
+  test("a porta que trava: `gravada` no prazo próprio de 250 ms, com o signal abortado e nenhum timer pendente", async () => {
+    const { recorder, links, clock } = harness(undefined, undefined, undefined, undefined, () => new Promise<"gravada">(() => undefined));
+    const start = clock.nowMs();
+    await expect(clock.run(recorder.record(SUBJECT, extraction(), HASH))).resolves.toBe("gravada");
+    expect(clock.nowMs() - start).toBe(FEEDBACK_SIGNAL_POLICY.timeoutMs);
+    expect(links[0]?.signal.aborted).toBe(true);
+    expect(clock.pendingTimers).toBe(0);
+  });
+
+  test("relatório hostil no caminho (a leitura que lança): `gravada`, sem ligação", async () => {
+    let reads = 0;
+    const throwing = new Proxy(extraction(), {
+      get(target, key, receiver) {
+        if (key === "decisionPath") {
+          reads += 1;
+          // A linha mínima lê o caminho uma vez; a ligação lê de novo, e ali o relatório lança.
+          if (reads > 1) throw new Error("hostil");
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const { recorder, links, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, throwing, HASH))).resolves.toBe("gravada");
+    expect(links).toEqual([]);
   });
 });

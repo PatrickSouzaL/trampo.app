@@ -176,6 +176,8 @@ export interface JobHarnessOptions {
 export interface Captured {
   readonly stages: { readonly stage: AnalysisStage; readonly elapsedMs: number }[];
   readonly alerts: AnalysisAlert[];
+  /** O sha256 que o AnalyzeJob entregou para a ligação análise → vaga (F1-OBS-02). */
+  readonly cacheLinks: string[];
 }
 
 export class JobHarness {
@@ -224,7 +226,7 @@ export class JobHarness {
   }
 
   async analyze(req: AnalyzeJobRequest, criteria: UserCriteria): Promise<{ report: AnalysisReport } & Captured> {
-    const captured: Captured = { stages: [], alerts: [] };
+    const captured: Captured = { stages: [], alerts: [], cacheLinks: [] };
     // Assenta antes do relógio: uma rejeição esperada não pode ficar sem handler entre dois setImmediate.
     const settled = this.job
       .run({
@@ -232,6 +234,7 @@ export class JobHarness {
         criteria,
         onStage: (stage, elapsedMs) => captured.stages.push({ stage, elapsedMs }),
         onAlert: (alert) => captured.alerts.push(alert),
+        onCacheLink: (textHash) => captured.cacheLinks.push(textHash),
       })
       .then(
         (report) => ({ ok: true as const, report }),

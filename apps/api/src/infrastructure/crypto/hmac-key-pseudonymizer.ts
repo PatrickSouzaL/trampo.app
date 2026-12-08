@@ -1,9 +1,10 @@
 // Pseudônimo das chaves do Redis (ADR-014 D7; threat-model T23 item 6, SR-17). IP e `sub` nunca entram em
 // claro numa chave: `HMAC-SHA256(pepper, "<domínio>:<valor>")` truncado em 32 hex (128 bits). Sem o pepper,
-// nem o espaço IPv4 inteiro (2^32) se reverte por força bruta. Os domínios separam `sub` de `ip`.
+// nem o espaço IPv4 inteiro (2^32) se reverte por força bruta. Os domínios separam `sub` de `ip`, e o `voto` (F1-OBS-02:
+// o conjunto de quem disse que o fato da vaga veio errado) não se cruza com os baldes do rate limit do mesmo usuário.
 import { createHmac } from "node:crypto";
 
-export type PseudonymDomain = "sub" | "ip";
+export type PseudonymDomain = "sub" | "ip" | "voto";
 
 /** 32 hex = 128 bits: sem colisão prática entre usuários e curto o bastante para a chave. */
 export const PSEUDONYM_HEX_CHARS = 32;

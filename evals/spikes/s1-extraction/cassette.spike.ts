@@ -4,9 +4,10 @@
 // Retomável: o progresso fica em out/cassette.<fonte>.parcial.json (ignorado pelo git); uma falha que não é a recusa
 // do g4 (prazo, 429, erro do provedor) para a rodada sem gravar nada no caso, e a próxima rodada continua dali.
 // O cassete só sai em evals/gate/cassettes/ com os 83 casos. Nada de texto de vaga, saída bruta ou chave no terminal.
+// Versão 2 do cassete (F1-LLM-WAI-01 W1, ADR-020 §11): cada saída aceita leva os três contadores da guarda e os tokens
+// de saída (só inteiros, pelo recordedResultOf); um parcial de outra versão do cassete recomeça do zero.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { JobFactsSchema } from "@trampo/contracts";
 import { describe, expect, it } from "vitest";
 import { InMemoryProviderStateStore, LlmProviderRouter, ROUTER_POLICY, deadlineAfter, type AttemptTimeoutMaxMs, type JobFactsExtractor, type QuotaLedger } from "../../../apps/api/src/application/index.js";
 import { WORKERS_AI_DEFAULT_MODEL, createCloudflareWorkersAiExtractor } from "../../../apps/api/src/infrastructure/llm/cloudflare-workers-ai-extractor.js";
@@ -20,7 +21,18 @@ import {
   RELEVANT_SECTION_SELECTOR_VERSION,
   createEvalFunnel,
 } from "../../../apps/api/src/evals/index.js";
-import { RECORDED_SOURCES, RECORDING_HITL, buildCassette, cassetteFileName, sha256Hex, sourceName, type CassetteVersions, type RecordedResult } from "../../src/gate/cassette.js";
+import {
+  CASSETTE_SCHEMA_VERSION,
+  RECORDED_SOURCES,
+  RECORDING_HITL,
+  buildCassette,
+  cassetteFileName,
+  recordedResultOf,
+  sha256Hex,
+  sourceName,
+  type CassetteVersions,
+  type RecordedResult,
+} from "../../src/gate/cassette.js";
 import { gateCasesFrom, requestOf } from "../../src/gate/run-gate.js";
 import { loadCases } from "../../src/load-cases.js";
 import { readSpikeEnv, requireVar } from "./env.js";
@@ -80,8 +92,11 @@ describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals 
     const name = sourceName(source);
     const partialPath = join(OUT_DIR, `cassette.${name}.parcial.json`);
     mkdirSync(OUT_DIR, { recursive: true });
-    const saved = existsSync(partialPath) ? (JSON.parse(readFileSync(partialPath, "utf8")) as { versions: CassetteVersions; results: RecordedResult[] }) : null;
-    const results: RecordedResult[] = saved !== null && JSON.stringify(saved.versions) === JSON.stringify(VERSIONS) ? saved.results : [];
+    const saved = existsSync(partialPath)
+      ? (JSON.parse(readFileSync(partialPath, "utf8")) as { cassetteSchemaVersion?: number; versions: CassetteVersions; results: RecordedResult[] })
+      : null;
+    const results: RecordedResult[] =
+      saved !== null && saved.cassetteSchemaVersion === CASSETTE_SCHEMA_VERSION && JSON.stringify(saved.versions) === JSON.stringify(VERSIONS) ? saved.results : [];
 
     const cases = gateCasesFrom(loadCases(join(ROOT, "golden", "cases")).cases);
     const funnel = createEvalFunnel([]);
@@ -100,13 +115,13 @@ describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals 
         attemptTimeoutMaxMs: RECORDING_ATTEMPT_TIMEOUT_MAX_MS,
       });
       const outcome = await router.extract({ text }, deadlineAfter(systemClock, RECORDING_DEADLINE_MS));
-      if (outcome.ok) results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: JobFactsSchema.parse(outcome.facts) });
-      else if (outcome.reason === "saida_invalida") results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: null });
-      else {
-        stopped = outcome.reason;
+      const result = recordedResultOf(c.id, sha256Hex(text), outcome);
+      if (result === null) {
+        stopped = outcome.ok ? "sem_resultado" : outcome.reason;
         break;
       }
-      writeFileSync(partialPath, JSON.stringify({ versions: VERSIONS, results }), "utf8");
+      results.push(result);
+      writeFileSync(partialPath, JSON.stringify({ cassetteSchemaVersion: CASSETTE_SCHEMA_VERSION, versions: VERSIONS, results }), "utf8");
       await new Promise((resolve) => setTimeout(resolve, paceMs));
     }
     const refused = results.filter((r) => r.facts === null).length;

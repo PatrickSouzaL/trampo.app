@@ -15,6 +15,7 @@ import {
   LlmOutputGuard,
   ROUTER_POLICY,
   TelemetryEventSchema,
+  jobFactsCacheKey,
 } from "../../src/application/index.js";
 import { DependencyContractError, type FactResolverInput } from "../../src/domain/index.js";
 import { ELIMINATORY, REQUIRED, criteria, stack } from "../domain/fakes/scoring-fixtures.js";
@@ -647,8 +648,9 @@ describe("[APPSEC] §3: PII fora do LLM, SR-11 e SR-12", () => {
 
   test("o userId não existe na entrada do AnalyzeJob (minimização)", () => {
     type Keys = keyof Parameters<AnalyzeJob["run"]>[0];
-    const keys: Record<Keys, true> = { request: true, criteria: true, onStage: true, onAlert: true };
-    expect(Object.keys(keys)).toEqual(["request", "criteria", "onStage", "onAlert"]);
+    // O `onCacheLink` (F1-OBS-02) é saída: o job entrega o sha256 do texto, nunca recebe nada do dono por ele.
+    const keys: Record<Keys, true> = { request: true, criteria: true, onStage: true, onAlert: true, onCacheLink: true };
+    expect(Object.keys(keys)).toEqual(["request", "criteria", "onStage", "onAlert", "onCacheLink"]);
   });
 });
 
@@ -677,5 +679,58 @@ describe("FakeCriteriaRepository (para a rota, parte 2)", () => {
       { userId: "u2", criteria: updated },
     ]);
     expect(repo.tokens).toEqual(["t1", "t2", "t3", "t4"]);
+  });
+});
+
+// F1-OBS-02 (ADR-015, emenda da sessão 43; I-1 e I-6): o AnalyzeJob entrega à rota o sha256 do texto normalizado (o
+// mesmo da chave do cache) só nos caminhos com fatos de LLM e com o cache ligado; nada do pedido entra.
+describe("a ligação para a invalidação do cache (F1-OBS-02)", () => {
+  const hashOf = (text: string): string => normalizer.normalize(text).textHash;
+
+  test("extracao_llm e depois cache_jobfacts: o sha256 do texto, o mesmo da chave do cache", async () => {
+    const h = new JobHarness({ groq: OK });
+    const first = await h.analyze(request(), criteria());
+    const second = await h.analyze(request(), criteria());
+    expect([first.report.decisionPath, second.report.decisionPath]).toEqual(["extracao_llm", "cache_jobfacts"]);
+    expect(first.cacheLinks).toEqual([hashOf(CLEAN_TEXT)]);
+    expect(second.cacheLinks).toEqual([hashOf(CLEAN_TEXT)]);
+    expect(h.store.values.has(cacheKey(CLEAN_TEXT))).toBe(true);
+    expect(jobFactsCacheKey(EXTRACTOR_VERSION, first.cacheLinks[0] ?? "")).toBe(cacheKey(CLEAN_TEXT));
+  });
+
+  test("R1 (triagem determinística): nenhuma ligação", async () => {
+    const h = new JobHarness({ groq: OK });
+    const result = await h.analyze(request({ text: PRESENTIAL_TEXT }), criteria(REMOTE_ONLY));
+    expect(result.report.decisionPath).toBe("triagem_deterministica");
+    expect(result.cacheLinks).toEqual([]);
+  });
+
+  test("a extração que falha (fallback): nenhuma ligação", async () => {
+    const h = new JobHarness({ groq: [{ kind: "erro_permanente" }] });
+    const result = await h.analyze(request(), criteria());
+    expect(result.report.decisionPath).toBe("fallback_deterministico");
+    expect(result.cacheLinks).toEqual([]);
+  });
+
+  test("sem o cache (JobFactsCache null): extracao_llm sem ligação", async () => {
+    const h = new JobHarness({ groq: OK, withoutCache: true });
+    const result = await h.analyze(request(), criteria());
+    expect(result.report.decisionPath).toBe("extracao_llm");
+    expect(result.cacheLinks).toEqual([]);
+  });
+
+  test("o callback que lança não derruba a análise", async () => {
+    const h = new JobHarness({ groq: OK });
+    const run = h.job.run({
+      request: request(),
+      criteria: criteria(),
+      onStage: () => undefined,
+      onAlert: () => undefined,
+      onCacheLink: () => {
+        throw new Error("x");
+      },
+    });
+    const report = await h.clock.run(run);
+    expect(report.decisionPath).toBe("extracao_llm");
   });
 });

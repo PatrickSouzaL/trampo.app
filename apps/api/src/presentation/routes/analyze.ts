@@ -101,11 +101,17 @@ export function createCriteriaPreHandler(repository: CriteriaReader, loaded: Loa
  * rejeitar ou devolver fora de `gravada` vira só a linha de log sem campo. A opção do histórico desligada
  * (`sem_consentimento`, ADR-031 §7.2 D6.4) é o caso normal de quem não ligou: sem log.
  */
-function recordInBackground(recorder: Pick<AnalysisRecorder, "record">, request: FastifyRequest, subject: CriteriaSubject, report: AnalysisReport): void {
+function recordInBackground(
+  recorder: Pick<AnalysisRecorder, "record">,
+  request: FastifyRequest,
+  subject: CriteriaSubject,
+  report: AnalysisReport,
+  textHash: string | null,
+): void {
   const failed = (): void => safely(() => request.log.warn("analise_gravacao_falhou"));
   let pending: Promise<unknown>;
   try {
-    pending = Promise.resolve(recorder.record(subject, report));
+    pending = Promise.resolve(recorder.record(subject, report, textHash));
   } catch {
     pending = Promise.resolve(null);
   }
@@ -138,11 +144,16 @@ async function streamAnalysis(
   };
   try {
     // Dentro do `try`, um `run` que lança de forma síncrona cai no mesmo `catch` que uma rejeição.
-    const report = await options.job.run({ request: body, criteria: loaded.criteria, onStage, onAlert });
+    // F1-OBS-02: o sha256 que o job entrega nos caminhos com fatos de LLM, para o gravador ligar a análise à vaga.
+    let textHash: string | null = null;
+    const onCacheLink = (hash: string): void => {
+      textHash = hash;
+    };
+    const report = await options.job.run({ request: body, criteria: loaded.criteria, onStage, onAlert, onCacheLink });
     // Só o que saiu: com o cliente fora (o `write` devolve `false`), ninguém viu o `analysisId`.
     const delivered = sse.write({ type: "result", report });
     if (delivered && options.recorder !== undefined && options.recorder !== null) {
-      recordInBackground(options.recorder, request, loaded.subject, report);
+      recordInBackground(options.recorder, request, loaded.subject, report, textHash);
     }
   } catch (error) {
     safely(() => request.log.error({ err: error }, "erro_interno"));

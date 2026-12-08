@@ -88,6 +88,17 @@ describe("InMemoryTelemetry.counterSummary", () => {
     expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
   });
 
+  test("F1-OBS-02: a série sem rótulo do analysis_cache_invalidated_total volta intacta da lista fechada (ida e volta)", () => {
+    const telemetry = new InMemoryTelemetry();
+    telemetry.record({ kind: "analysis_cache_invalidated" });
+    telemetry.record({ kind: "analysis_cache_invalidated" });
+    const summary = telemetry.counterSummary();
+    expect(Object.keys(summary).filter((key) => key.startsWith("analysis_cache_invalidated_total"))).toHaveLength(1);
+    const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
+    expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
+    expect(Object.values(summary)).toEqual([2]);
+  });
+
   test("F1-OBS-04: toda série do feedback_total e do analysis_feedback_total volta intacta da lista fechada (ida e volta)", () => {
     const telemetry = new InMemoryTelemetry();
     // Listas literais (cuidado 46): 2 × 6 × 3 séries do feedback_total e 2 × 6 do analysis_feedback_total.
@@ -152,9 +163,9 @@ describe("a lista fechada do log confere o resumo (condição 13: canário de su
     expect(project(resumo)).toBeUndefined();
   });
 
-  test("no máximo 256 séries: o excedente cai", () => {
-    const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`auth_troca_total{resultado=r${String(i)}}`, i]));
-    expect(Object.keys(project(many) as object)).toHaveLength(256);
+  test("no máximo 768 séries: o excedente cai", () => {
+    const many = Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`auth_troca_total{resultado=r${String(i)}}`, i]));
+    expect(Object.keys(project(many) as object)).toHaveLength(768);
   });
 });
 

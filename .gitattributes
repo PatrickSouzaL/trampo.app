@@ -1,0 +1,4 @@
+# QA-03 item 2 (sessão 44): o SQL vai ao banco byte a byte (a CLI do Supabase aplica as migrations como estão na cópia
+# de trabalho). Com o core.autocrlf, a função do hook ficava com o CR e o restauro do teste pelo psql, sem ele.
+# A política do @trampo/ci-policy (gitattributes-policy.ts) prende esta linha.
+*.sql text eol=lf

@@ -29,6 +29,7 @@ import {
 import { AllowedAmrConfigError } from "../src/infrastructure/auth/allowed-amr-env.js";
 import { AuthSessionConfigError } from "../src/infrastructure/auth/auth-session-env.js";
 import { KeyringReuseError } from "../src/infrastructure/crypto/aead-envelope.js";
+import { createHmacKeyPseudonymizer } from "../src/infrastructure/crypto/hmac-key-pseudonymizer.js";
 import {
   RefreshKeyringConfigError,
   createAeadRefreshSealer,
@@ -828,6 +829,132 @@ describe("falha fechado no boot", () => {
     });
     expect((await composed.app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
     expect(lines.some((line) => line.includes("requisicao_recebida"))).toBe(true);
+  });
+});
+
+// F1-OBS-02 (ADR-015, emenda da sessão 43; I-1 a I-6): pelas peças reais, com o LLM simulado, o PostgREST e o Upstash
+// simulados em socket real. Três usuários distintos com "fato extraído errado" derrubam a entrada do cache da vaga; um
+// usuário com três análises da mesma vaga, não; sem o consentimento, nada liga a análise à vaga; nenhum `sub` cru vai ao
+// Upstash (SR-17).
+describe("a invalidação do cache por discordo recorrente (F1-OBS-02)", () => {
+  const USERS = ["7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "8b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e", "9c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f"] as const;
+  const wrongFact = '{"agreement":"discordo","reason":"fato_extraido_errado"}';
+  const llmOptions = () => ({
+    extractors: [new ScriptedExtractor("groq", systemClock, [{ kind: "ok", raw: CLEAN_RAW }, { kind: "ok", raw: CLEAN_RAW }, { kind: "ok", raw: CLEAN_RAW }] as const, GROQ_MODEL)],
+    promptVersion: "p3",
+  });
+  const cacheKeys = (): string[] => [...upstash.store.values.keys()].filter((stored) => stored.startsWith("jobfacts:"));
+
+  /** Um usuário com os critérios gravados, o histórico ligado (ou não) e um token que a RLS simulada conhece. */
+  async function user(sub: string, consent = true): Promise<string> {
+    const { salary, schemaVersion, ...rest } = criteria({ salary: SALARY });
+    const cipher = createSalaryCipher(parseSalaryKeyring(`k1:${SALARY_KEY}`, "k1"));
+    postgrest.rows.push({ user_id: sub, schema_version: schemaVersion, criteria: rest, salary_ciphertext: cipher.seal(sub, salary) });
+    if (consent) postgrest.settings.set(sub, true);
+    const token = await signToken(key, supabaseClaims(`${postgrest.url.origin}/auth/v1`, { sub }));
+    postgrest.sessions.set(token, sub);
+    return token;
+  }
+
+  /** Analisa a vaga (aprofundada, pelo LLM ou pelo cache) e espera a ligação gravada; devolve o id da análise. */
+  async function analyzed(instance: ComposedApp, token: string, linked = true): Promise<string> {
+    const res = await analyze(instance, { authorization: `Bearer ${token}` }, "aprofundada");
+    const report = (events(res.body).find((event) => event.type === "result") as { readonly report: { readonly analysisId: string; readonly decisionPath: string } }).report;
+    expect(["extracao_llm", "cache_jobfacts"]).toContain(report.decisionPath);
+    if (linked) await vi.waitFor(() => expect(upstash.store.values.get(`fb:cache:${report.analysisId}`)).toMatch(/^[0-9a-f]{64}$/));
+    await vi.waitFor(() => expect(cacheKeys()).toHaveLength(1));
+    return report.analysisId;
+  }
+
+  const vote = (instance: ComposedApp, token: string, id: string) =>
+    instance.app.inject({
+      method: "POST",
+      url: `/v1/analyses/${id}/feedback`,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      payload: wrongFact,
+    });
+
+  test("três usuários distintos com fato errado: a entrada do cache e o conjunto saem, e o evento vai ao resumo", async () => {
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({ LLM_PROVIDER_CHAIN: "groq" }, { telemetry, llm: llmOptions() });
+    const tokens = await Promise.all(USERS.map((sub) => user(sub)));
+    const ids: string[] = [];
+    for (const token of tokens) ids.push(await analyzed(instance, token));
+    const [cacheKey] = cacheKeys();
+    const textHash = String(upstash.store.values.get(`fb:cache:${ids[0] ?? ""}`));
+    expect(cacheKey?.endsWith(`:${textHash}`)).toBe(true);
+    // I-2: a ligação vive 24 h.
+    expect(upstash.store.ttlMs.get(`fb:cache:${ids[0] ?? ""}`)).toBe(86_400 * 1_000);
+
+    for (const [i, token] of tokens.slice(0, 2).entries()) expect((await vote(instance, token, ids[i] ?? "")).statusCode).toBe(204);
+    expect(cacheKeys()).toHaveLength(1);
+    expect((upstash.store.values.get(`fb:ruim:${textHash}`) as Set<string> | undefined)?.size).toBe(2);
+    // I-3: o membro é o HMAC com o pepper do rate limit no domínio `voto`, nunca o do balde do rate limit (`sub`).
+    const pseudonymizer = createHmacKeyPseudonymizer(PEPPER);
+    const members = [...((upstash.store.values.get(`fb:ruim:${textHash}`) as Set<string> | undefined) ?? [])].sort();
+    expect(members).toEqual(USERS.slice(0, 2).map((sub) => pseudonymizer.pseudonym("voto", sub)).sort());
+    expect(members.some((member) => USERS.some((sub) => member === pseudonymizer.pseudonym("sub", sub)))).toBe(false);
+    expect(upstash.store.ttlMs.get(`fb:ruim:${textHash}`)).toBe(864_000 * 1_000);
+    // A ligação já usada sai antes das 24 h.
+    expect(upstash.store.values.has(`fb:cache:${ids[0] ?? ""}`)).toBe(false);
+
+    expect((await vote(instance, tokens[2] ?? "", ids[2] ?? "")).statusCode).toBe(204);
+    expect(cacheKeys()).toEqual([]);
+    expect(upstash.store.values.has(`fb:ruim:${textHash}`)).toBe(false);
+    expect(telemetry.seriesKeys().filter((series) => series.startsWith("analysis_cache_invalidated_total"))).toHaveLength(1);
+
+    // SR-17 (I-3): nenhum `sub` cru em nenhum comando ao Upstash; controle positivo: os ids das análises estão lá.
+    const sent = JSON.stringify(upstash.requests.map((request) => request.commands)).toLowerCase();
+    const leaks = (values: readonly string[]): string[] => values.flatMap((value) => [value, value.replaceAll("-", "")]).filter((form) => sent.includes(form));
+    expect(leaks(USERS)).toEqual([]);
+    expect(leaks([ids[0] ?? ""])).not.toEqual([]);
+  });
+
+  test("um usuário com três análises da mesma vaga conta uma vez: a entrada fica (I-4)", async () => {
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({ LLM_PROVIDER_CHAIN: "groq" }, { telemetry, llm: llmOptions() });
+    const token = await user(USERS[0]);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) ids.push(await analyzed(instance, token));
+    for (const id of ids) expect((await vote(instance, token, id)).statusCode).toBe(204);
+    expect(cacheKeys()).toHaveLength(1);
+    const sets = [...upstash.store.values.entries()].filter(([name]) => name.startsWith("fb:ruim:"));
+    expect(sets).toHaveLength(1);
+    expect((sets[0]?.[1] as Set<string>).size).toBe(1);
+    expect(telemetry.seriesKeys().some((series) => series.startsWith("analysis_cache_invalidated_total"))).toBe(false);
+  });
+
+  test("sem o consentimento: nenhuma ligação, e o voto não marca nada (I-1)", async () => {
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({ LLM_PROVIDER_CHAIN: "groq" }, { telemetry, llm: llmOptions() });
+    const token = await user(USERS[0], false);
+    await analyzed(instance, token, false);
+    await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","sem_consentimento"]]'));
+    expect([...upstash.store.values.keys()].some((stored) => stored.startsWith("fb:"))).toBe(false);
+  });
+});
+
+// Sessão 44 (emenda ao ADR-010): o 429 da classe `conta` não chega ao serviço (o `account_total` não o vê), mas conta
+// pela classe no resumo; nenhum id, rota crua ou `retryAfter` no rótulo.
+describe("o limitado por classe no resumo (emenda da sessão 44 ao ADR-010)", () => {
+  test("três gravações da opção passam e contam no account_total; a 4ª é 429 e conta só no rate_limited_total{limit=conta}", async () => {
+    const token = await ownerToken();
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const put = async () =>
+      instance.app.inject({
+        method: "PUT",
+        url: "/v1/account/analysis-history",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ enabled: false }),
+      });
+    for (let i = 0; i < 3; i += 1) expect((await put()).statusCode).toBe(204);
+    expect((await put()).statusCode).toBe(429);
+    const summary = telemetry.counterSummary();
+    expect(summary["account_total{operation=historico_desligar,result=ok}"]).toBe(3);
+    expect(summary["rate_limited_total{limit=conta}"]).toBe(1);
+    expect(Object.keys(summary).filter((key) => key.startsWith("rate_limited_total"))).toEqual(["rate_limited_total{limit=conta}"]);
+    expect(JSON.stringify(summary)).not.toContain(OWNER);
   });
 });
 

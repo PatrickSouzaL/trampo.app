@@ -9,6 +9,7 @@ import { gateCasesFrom, requestOf, runGate, type GateInput } from '../src/gate/r
 import { CASE_MAP, INJECTION, PERSONA, THREE, VERSIONS } from './support/gate-fixtures.js';
 
 const GROQ = RECORDED_SOURCES[0] as (typeof RECORDED_SOURCES)[number];
+const NO_DIAGNOSTICS = { offEnumItemsRemoved: 0, absentValuesNormalized: 0, stackOverlapsResolved: 0, outputTokens: 0 };
 const plain = createEvalFunnel([]);
 const payloadOf = (c: (typeof THREE)[number]) => sha256Hex(plain.payloadOf(requestOf(c, 'aprofundada')));
 
@@ -16,7 +17,7 @@ const payloadOf = (c: (typeof THREE)[number]) => sha256Hex(plain.payloadOf(reque
 function groqCassette(change: (c: (typeof THREE)[number]) => Record<string, unknown> = () => ({}), cases = THREE): Cassette {
   return buildCassette(
     { ...GROQ, versions: VERSIONS, recordedBy: 'HITL-053', recordedOn: '2026-12-02' },
-    cases.map((c) => ({ caseId: c.id, payloadSha256: payloadOf(c), facts: JobFactsSchema.parse({ ...c.expected, extractionConfidence: 0.9, ...change(c) }) })),
+    cases.map((c) => ({ caseId: c.id, payloadSha256: payloadOf(c), facts: JobFactsSchema.parse({ ...c.expected, extractionConfidence: 0.9, ...change(c) }), diagnostics: NO_DIAGNOSTICS })),
   );
 }
 

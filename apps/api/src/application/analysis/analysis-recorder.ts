@@ -7,6 +7,8 @@
 // grava (falha fechada, `indisponivel`). O gatilho do banco confere de novo (o 412 também é `sem_consentimento`).
 // O sinal de "discordo" (ADR-031 §7.11, F1-OBS-04; O4 e O6): só depois do insert aceito, a meta da análise (a plataforma
 // e a versão do prompt) vai ao Upstash num prazo próprio; a falha dela nunca muda o resultado nem a telemetria.
+// A invalidação do cache (ADR-015, emenda da sessão 43; F1-OBS-02): depois da meta, nos caminhos com fatos de LLM, a
+// ligação da análise ao sha256 do texto da vaga, por 24 h, num prazo próprio e com a mesma regra de falha.
 import type { AnalysisReport } from "@trampo/contracts";
 
 import {
@@ -37,6 +39,10 @@ export interface AnalysisRecorderDeps {
 }
 
 const OUTCOMES: ReadonlySet<unknown> = new Set(ANALYSIS_LOG_OUTCOMES);
+/** Os caminhos cujos fatos vieram do LLM (da extração desta análise ou do cache): só eles ligam a análise à vaga (I-1). */
+const CACHED_FACTS_PATHS: ReadonlySet<unknown> = new Set<AnalysisReport["decisionPath"]>(["extracao_llm", "cache_jobfacts"]);
+/** O sha256 do texto normalizado, em hex minúsculo. */
+const TEXT_HASH = /^[0-9a-f]{64}$/;
 
 /** A porta é de outra camada: o que não é um dos quatro resultados conta como indisponível. */
 function outcomeOf(value: unknown): AnalysisLogOutcome {
@@ -63,8 +69,11 @@ export class AnalysisRecorder {
     this.#deps = deps;
   }
 
-  /** Nunca rejeita: devolve o resultado (o que não chegou a gravar é `indisponivel`). */
-  async record(subject: AnalysisLogSubject, report: AnalysisReport): Promise<AnalysisLogOutcome> {
+  /**
+   * Nunca rejeita: devolve o resultado (o que não chegou a gravar é `indisponivel`). O `textHash` é o sha256 do texto
+   * normalizado que o AnalyzeJob entregou nos caminhos com fatos de LLM (F1-OBS-02); sem ele, nenhuma ligação.
+   */
+  async record(subject: AnalysisLogSubject, report: AnalysisReport, textHash: string | null = null): Promise<AnalysisLogOutcome> {
     const { log, clock, telemetry } = this.#deps;
     const outcome = await withDeadline(
       clock,
@@ -77,8 +86,31 @@ export class AnalysisRecorder {
     } catch {
       // A contabilidade nunca derruba nada (ADR-010 D5).
     }
-    if (outcome === "gravada") await this.#writeMeta(report);
+    if (outcome === "gravada") {
+      await this.#writeMeta(report);
+      await this.#linkCache(report, textHash);
+    }
     return outcome;
+  }
+
+  /**
+   * F1-OBS-02 (ADR-015, emenda da sessão 43; I-1 e I-2): a ligação análise → vaga, só da linha aceita (com o
+   * consentimento) e só nos caminhos com fatos de LLM, por 24 h. Nunca rejeita: a falha só deixa o voto sem efeito no
+   * cache.
+   */
+  async #linkCache(report: AnalysisReport, textHash: string | null): Promise<void> {
+    if (textHash === null || !TEXT_HASH.test(textHash)) return;
+    const { signals, clock } = this.#deps;
+    const { cacheLinkTtlSeconds, timeoutMs } = FEEDBACK_SIGNAL_POLICY;
+    await withDeadline(
+      clock,
+      timeoutMs,
+      async (signal) => {
+        if (!CACHED_FACTS_PATHS.has(report.decisionPath)) return "indisponivel";
+        return signals.linkCache(report.analysisId, textHash, cacheLinkTtlSeconds, signal);
+      },
+      "indisponivel" as FeedbackMetaWrite,
+    );
   }
 
   /** A meta só da linha aceita (O4). Nunca rejeita: a falha só deixa o voto futuro em `sem_meta` (O6). */

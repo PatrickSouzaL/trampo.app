@@ -11,6 +11,7 @@ import {
   type DailyQuota,
   type RateLimitClass,
   type RateLimiter,
+  type TelemetryEvent,
 } from "../../src/application/index.js";
 import { FakeClock } from "./fakes/fake-clock.js";
 
@@ -238,5 +239,75 @@ describe("DailyQuotaGuard", () => {
     const h = quotaHarness({ kind: "valor", value: { ok: true, repeated: false } });
     await expect(h.guard.consume(userId, requestId)).resolves.toEqual(UNAVAILABLE);
     expect(h.calls).toHaveLength(0);
+  });
+});
+
+// Sessão 44 (emenda ao ADR-010; o "limitado" que o evento `account` não via): cada 429 do rate limit conta pela classe,
+// e o da cota diária como `cota_diaria`. Só a classe: nenhum id, IP, rota ou `retryAfter`. A telemetria que lança
+// nunca muda a decisão.
+describe("o limitado por classe na telemetria (emenda ao ADR-010, sessão 44)", () => {
+  const recording = () => {
+    const events: TelemetryEvent[] = [];
+    return { events, telemetry: { record: (event: TelemetryEvent) => events.push(event) } };
+  };
+  const limited = { ok: false, reason: "limite_excedido", retryAfterSeconds: 30 } as const;
+
+  test.each(["padrao", "analise", "criterios", "conta", "feedback", "historico"] as const)("rate limit %s excedido: um evento com a classe", async (rateClass) => {
+    const clock = new FakeClock();
+    const { events, telemetry } = recording();
+    const guard = new RateLimitGuard({ check: () => Promise.resolve(limited) }, clock, LIMIT_GUARD_POLICY.timeoutMs, telemetry);
+    await expect(clock.run(guard.check(rateClass, SUBJECT))).resolves.toEqual(limited);
+    expect(events).toStrictEqual([{ kind: "rate_limited", limit: rateClass }]);
+  });
+
+  test.each<[string, unknown]>([
+    ["liberado", { ok: true }],
+    ["indisponível", UNAVAILABLE],
+    ["lixo", { ok: false, reason: "limite_excedido" }],
+  ])("rate limit %s: nenhum evento", async (_name, value) => {
+    const clock = new FakeClock();
+    const { events, telemetry } = recording();
+    const guard = new RateLimitGuard({ check: () => Promise.resolve(value as never) }, clock, LIMIT_GUARD_POLICY.timeoutMs, telemetry);
+    await clock.run(guard.check("conta", SUBJECT));
+    expect(events).toEqual([]);
+  });
+
+  test("a classe de entrada fora da lista nem chega à porta: nenhum evento", async () => {
+    const clock = new FakeClock();
+    const { events, telemetry } = recording();
+    const guard = new RateLimitGuard({ check: () => Promise.resolve(limited) }, clock, LIMIT_GUARD_POLICY.timeoutMs, telemetry);
+    await clock.run(guard.check("rota_crua" as RateLimitClass, SUBJECT));
+    expect(events).toEqual([]);
+  });
+
+  test("cota diária esgotada: um evento `cota_diaria`; a liberada e a indisponível, nenhum", async () => {
+    const exhausted = { ok: false, reason: "esgotada", retryAfterSeconds: 3_600 } as const;
+    for (const [value, expected] of [
+      [exhausted, [{ kind: "rate_limited", limit: "cota_diaria" }]],
+      [{ ok: true, repeated: false }, []],
+      [UNAVAILABLE, []],
+    ] as const) {
+      const clock = new FakeClock();
+      const { events, telemetry } = recording();
+      const guard = new DailyQuotaGuard({ consume: () => Promise.resolve(value as never) }, clock, LIMIT_GUARD_POLICY.timeoutMs, telemetry);
+      await expect(clock.run(guard.consume(USER, REQUEST))).resolves.toEqual(value);
+      expect(events).toStrictEqual(expected);
+    }
+  });
+
+  test("a telemetria que lança não muda a decisão (o 429 sai igual)", async () => {
+    const clock = new FakeClock();
+    const throwing = { record: () => { throw new Error("x"); } };
+    const rate = new RateLimitGuard({ check: () => Promise.resolve(limited) }, clock, LIMIT_GUARD_POLICY.timeoutMs, throwing);
+    await expect(clock.run(rate.check("analise", SUBJECT))).resolves.toEqual(limited);
+    const exhausted = { ok: false, reason: "esgotada", retryAfterSeconds: 3_600 } as const;
+    const quota = new DailyQuotaGuard({ consume: () => Promise.resolve(exhausted) }, clock, LIMIT_GUARD_POLICY.timeoutMs, throwing);
+    await expect(clock.run(quota.consume(USER, REQUEST))).resolves.toEqual(exhausted);
+  });
+
+  test("sem telemetria (o padrão), a decisão é a mesma", async () => {
+    const clock = new FakeClock();
+    const guard = new RateLimitGuard({ check: () => Promise.resolve(limited) }, clock);
+    await expect(clock.run(guard.check("analise", SUBJECT))).resolves.toEqual(limited);
   });
 });

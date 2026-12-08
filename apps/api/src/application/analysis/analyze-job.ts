@@ -81,6 +81,12 @@ export interface AnalyzeJobInput {
   readonly onStage: (stage: AnalysisStage, elapsedMs: number) => void;
   /** Alerta operacional, só enum. Nunca lança (a rota garante). */
   readonly onAlert: (alert: AnalysisAlert) => void;
+  /**
+   * F1-OBS-02 (ADR-015, emenda da sessão 43; I-1 e I-6): o sha256 do texto normalizado (o mesmo da chave do cache), só
+   * nos caminhos com fatos de LLM e com o cache ligado, para a rota ligar a análise gravada à vaga. O que ele lançar é
+   * engolido aqui: a análise nunca cai por ele.
+   */
+  readonly onCacheLink?: (textHash: string) => void;
 }
 
 export class AnalyzeJobConfigError extends Error {
@@ -199,6 +205,13 @@ export class AnalyzeJob {
       durationMs: parsed.data.meta.durationMs,
     };
     this.#deps.telemetry.record(event);
+    if (this.#deps.cache !== null && (assessment.path === "extracao_llm" || assessment.path === "cache_jobfacts")) {
+      try {
+        input.onCacheLink?.(text.textHash);
+      } catch {
+        // A ligação é melhor esforço (I-4 do desenho): o relatório já está pronto.
+      }
+    }
     return parsed.data;
   }
 

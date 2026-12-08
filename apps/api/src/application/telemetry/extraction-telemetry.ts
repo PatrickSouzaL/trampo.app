@@ -97,6 +97,10 @@ export const METRIC_CATALOG = {
   feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
   // ADR-029 §7 P4 (F1-PORTAL-05): cada operação da conta com o resultado (no máximo 12 séries).
   account_total: { type: "counter", labels: ["operation", "result"] },
+  // ADR-015, emenda da sessão 43 (F1-OBS-02): a entrada do cache derrubada por 3 usuários distintos (uma série só).
+  analysis_cache_invalidated_total: { type: "counter", labels: [] },
+  // Emenda da sessão 44 ao ADR-010: o 429 do rate limit e da cota, só pela classe (no máximo 7 séries).
+  rate_limited_total: { type: "counter", labels: ["limit"] },
 } as const;
 export type MetricName = keyof typeof METRIC_CATALOG;
 
@@ -128,6 +132,10 @@ export function telemetryMetricSamples(event: TelemetryEvent): MetricSample[] {
       return analysisFeedbackSamples(event);
     case "account":
       return [{ name: "account_total", labels: { operation: event.operation, result: event.result }, value: 1 }];
+    case "analysis_cache_invalidated":
+      return [{ name: "analysis_cache_invalidated_total", labels: {}, value: 1 }];
+    case "rate_limited":
+      return [{ name: "rate_limited_total", labels: { limit: event.limit }, value: 1 }];
   }
 }
 

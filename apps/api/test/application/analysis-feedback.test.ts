@@ -3,6 +3,8 @@
 // F1-OBS-04 fatia 2 (ADR-031 §7.11; O1, O2, O3 e O6): só depois da gravação aceita, o voto da análise no Upstash (o
 // `SET NX` do `fb:voto` e a leitura da `fb:meta`, num prazo próprio). Só o 1º voto vai à telemetria, com a plataforma e a
 // versão que a API escreveu; sem a meta, ou com a meta forjada, `sem_meta`. A falha do Upstash nunca muda a resposta.
+import { createHash } from "node:crypto";
+
 import { describe, expect, test } from "vitest";
 
 import {
@@ -13,6 +15,7 @@ import {
   type AnalysisFeedbackEntry,
   type AnalysisFeedbackStore,
   type AnalysisLogSubject,
+  type CacheInvalidationDeps,
   type FeedbackSaveOutcome,
   type FeedbackSignalStore,
   type FeedbackVote,
@@ -34,6 +37,24 @@ interface Saved {
   readonly signal: AbortSignal | undefined;
 }
 
+interface Flagged {
+  readonly analysisId: string;
+  readonly voter: string;
+  readonly ttlSeconds: number;
+  readonly signal: AbortSignal;
+}
+
+interface Invalidated {
+  readonly cacheKey: string;
+  readonly textHash: string;
+  readonly signal: AbortSignal;
+}
+
+/** O pseudônimo falso: 32 hex derivados do `sub` (o real é o HMAC com o pepper, domínio `voto`). */
+const voterOf = (userId: string): string => createHash("sha256").update(`voto:${userId}`).digest("hex").slice(0, 32);
+const INVALIDATION: CacheInvalidationDeps = { voterOf, cacheKeyOf: (textHash) => `jobfacts:v1:jf-p3-s1-n1-sel1-g4-b6000:${textHash}` };
+const HASH = "7e".repeat(32);
+
 interface Voted {
   readonly analysisId: string;
   readonly ttlSeconds: number;
@@ -44,9 +65,16 @@ function harness(
   save: AnalysisFeedbackStore["save"] = async () => "gravada",
   telemetry?: Telemetry,
   vote: FeedbackSignalStore["vote"] = async () => ({ vote: "primeiro", meta: META }),
+  extra: {
+    readonly flag?: FeedbackSignalStore["flagCachedFacts"];
+    readonly invalidate?: FeedbackSignalStore["invalidateCachedFacts"];
+    readonly invalidation?: CacheInvalidationDeps | null;
+  } = {},
 ) {
   const calls: Saved[] = [];
   const votes: Voted[] = [];
+  const flags: Flagged[] = [];
+  const invalidations: Invalidated[] = [];
   const order: string[] = [];
   const events: TelemetryEvent[] = [];
   const clock = new FakeClock();
@@ -64,9 +92,27 @@ function harness(
       order.push("vote");
       return vote(analysisId, ttlSeconds, signal);
     },
+    linkCache: () => Promise.reject(new Error("a rota de feedback nunca liga a análise")),
+    flagCachedFacts(analysisId, voter, ttlSeconds, signal) {
+      flags.push({ analysisId, voter, ttlSeconds, signal });
+      order.push("flag");
+      return (extra.flag ?? (async () => ({ flag: "sem_ligacao" })))(analysisId, voter, ttlSeconds, signal);
+    },
+    invalidateCachedFacts(cacheKey, textHash, signal) {
+      invalidations.push({ cacheKey, textHash, signal });
+      order.push("invalidate");
+      return (extra.invalidate ?? (async () => "removida"))(cacheKey, textHash, signal);
+    },
   };
-  const service = new AnalysisFeedbackService({ store, clock, signals, telemetry: telemetry ?? { record: (event) => events.push(event) } });
-  return { service, calls, votes, order, events, clock };
+  const invalidation = extra.invalidation === undefined ? INVALIDATION : extra.invalidation;
+  const service = new AnalysisFeedbackService({
+    store,
+    clock,
+    signals,
+    invalidation,
+    telemetry: telemetry ?? { record: (event) => events.push(event) },
+  });
+  return { service, calls, votes, flags, invalidations, order, events, clock };
 }
 
 const concordo = { agreement: "concordo", reason: null } as const;
@@ -196,5 +242,152 @@ describe("nunca rejeita (a falha é `indisponivel`)", () => {
       },
     });
     await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, concordo))).resolves.toBe("gravada");
+  });
+});
+
+// F1-OBS-02 (ADR-015, emenda da sessão 43; I-1, I-3, I-4 e I-6): no 1º voto de uma análise com `discordo` e
+// `fato_extraido_errado`, o pseudônimo do dono (nunca o `sub` cru) entra no conjunto da vaga; com 3 usuários distintos,
+// a entrada do cache e o conjunto saem, e o evento vai ao resumo. Tudo melhor esforço: nada muda a resposta.
+describe("a invalidação do cache por discordo recorrente (F1-OBS-02)", () => {
+  const wrongFact = { agreement: "discordo", reason: "fato_extraido_errado" } as const;
+  const marked = (voters: number): FeedbackSignalStore["flagCachedFacts"] => async () => ({ flag: "marcada", textHash: HASH, voters });
+
+  test("1º voto com fato errado: a marcação com o pseudônimo, o TTL do cache e um signal próprio, depois do voto", async () => {
+    const { service, flags, invalidations, order, events, clock } = harness(undefined, undefined, undefined, { flag: marked(1) });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toMatchObject({ analysisId: ANALYSIS_ID, voter: voterOf(SUBJECT.userId), ttlSeconds: 864_000 });
+    expect(FEEDBACK_SIGNAL_POLICY.flaggedTtlSeconds).toBe(864_000);
+    expect(flags[0]?.signal.aborted).toBe(true);
+    // I-3: o `sub` cru nunca sai do serviço.
+    expect(JSON.stringify(flags)).not.toContain(SUBJECT.userId);
+    expect(invalidations).toEqual([]);
+    expect(order).toEqual(["save", "vote", "flag"]);
+    expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+  });
+
+  test.each([1, 2])("%i usuário(s) distinto(s): nada sai do cache (I-4)", async (voters) => {
+    const { service, invalidations, events, clock } = harness(undefined, undefined, undefined, { flag: marked(voters) });
+    await clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact));
+    expect(invalidations).toEqual([]);
+    expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+  });
+
+  test.each([3, 4])("%i usuários distintos: o DEL da chave que a API montou e o evento no resumo", async (voters) => {
+    const { service, invalidations, order, events, clock } = harness(undefined, undefined, undefined, { flag: marked(voters) });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(FEEDBACK_SIGNAL_POLICY.invalidationVoters).toBe(3);
+    expect(invalidations).toHaveLength(1);
+    expect(invalidations[0]).toMatchObject({ cacheKey: INVALIDATION.cacheKeyOf(HASH), textHash: HASH });
+    expect(invalidations[0]?.signal.aborted).toBe(true);
+    expect(order).toEqual(["save", "vote", "flag", "invalidate"]);
+    expect(events).toStrictEqual([
+      { kind: "analysis_feedback", agreement: "discordo", reason: "fato_extraido_errado", platform: "linkedin", prompt: "p3" },
+      { kind: "analysis_cache_invalidated" },
+    ]);
+  });
+
+  test.each(["ausente", "indisponivel", 42] as const)("o DEL que devolve %j: nenhum evento de invalidação", async (result) => {
+    const invalidate = async () => result as unknown as "removida";
+    const { service, invalidations, events, clock } = harness(undefined, undefined, undefined, { flag: marked(3), invalidate });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(invalidations).toHaveLength(1);
+    expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+  });
+
+  test.each([
+    ["concordo", { agreement: "concordo", reason: null }],
+    ["discordo sem motivo", { agreement: "discordo", reason: null }],
+    ["discordo da nota", { agreement: "discordo", reason: "nota_alta_demais" }],
+    ["discordo do veredito", { agreement: "discordo", reason: "veredito_errado" }],
+    ["discordo por outro motivo", { agreement: "discordo", reason: "outro" }],
+  ] as const)("%s: nenhuma marcação", async (_name, request) => {
+    const { service, flags, clock } = harness(undefined, undefined, undefined, { flag: marked(3) });
+    await clock.run(service.save(SUBJECT, ANALYSIS_ID, request));
+    expect(flags).toEqual([]);
+  });
+
+  test.each<[string, FeedbackVote]>([
+    ["voto repetido", { vote: "repetido", meta: META }],
+    ["voto indisponível", { vote: "indisponivel" }],
+  ])("%s: nenhuma marcação (um usuário nunca vota duas vezes na mesma análise)", async (_name, result) => {
+    const { service, flags, clock } = harness(undefined, undefined, async () => result, { flag: marked(3) });
+    await clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact));
+    expect(flags).toEqual([]);
+  });
+
+  test.each(["negada", "indisponivel"] as const)("avaliação %s: nem voto nem marcação", async (outcome) => {
+    const { service, votes, flags, clock } = harness(async () => outcome, undefined, undefined, { flag: marked(3) });
+    await clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact));
+    expect(votes).toEqual([]);
+    expect(flags).toEqual([]);
+  });
+
+  test("sem o cache na composição (sem LLM): nenhuma marcação (I-1)", async () => {
+    const { service, flags, events, clock } = harness(undefined, undefined, undefined, { flag: marked(3), invalidation: null });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(flags).toEqual([]);
+    expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+  });
+
+  test.each<[string, FeedbackSignalStore["flagCachedFacts"]]>([
+    ["sem a ligação", async () => ({ flag: "sem_ligacao" })],
+    ["Upstash indisponível", async () => ({ flag: "indisponivel" })],
+    ["a porta que lança de forma síncrona", () => {
+      throw new Error("x");
+    }],
+    ["a porta que rejeita", () => Promise.reject(new Error("x"))],
+    ["a porta que devolve lixo", async () => 42 as unknown as { flag: "sem_ligacao" }],
+    ["a contagem que não é número", async () => ({ flag: "marcada", textHash: HASH, voters: "3" as unknown as number })],
+    ["o hash que não é texto", async () => ({ flag: "marcada", textHash: 7 as unknown as string, voters: 3 })],
+  ])("%s: `gravada`, sem DEL e sem evento de invalidação (I-4 do desenho: melhor esforço)", async (_name, flag) => {
+    const { service, invalidations, events, clock } = harness(undefined, undefined, undefined, { flag });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(invalidations).toEqual([]);
+    expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+  });
+
+  test("a marcação que trava: `gravada` aos 250 ms do prazo próprio, sem DEL e sem timer pendente", async () => {
+    const flag = () => new Promise<never>(() => undefined);
+    const { service, flags, invalidations, clock } = harness(undefined, undefined, undefined, { flag });
+    const start = clock.nowMs();
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(clock.nowMs() - start).toBe(FEEDBACK_SIGNAL_POLICY.timeoutMs);
+    expect(flags[0]?.signal.aborted).toBe(true);
+    expect(invalidations).toEqual([]);
+    expect(clock.pendingTimers).toBe(0);
+  });
+
+  test("o DEL que trava ou lança: `gravada`, no prazo próprio, sem evento", async () => {
+    for (const invalidate of [() => new Promise<never>(() => undefined), () => Promise.reject(new Error("x"))]) {
+      const { service, invalidations, events, clock } = harness(undefined, undefined, undefined, { flag: marked(3), invalidate });
+      await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+      expect(invalidations[0]?.signal.aborted).toBe(true);
+      expect(events.map((e) => e.kind)).toEqual(["analysis_feedback"]);
+      expect(clock.pendingTimers).toBe(0);
+    }
+  });
+
+  test("o pseudônimo que lança: `gravada`, sem marcação", async () => {
+    const invalidation: CacheInvalidationDeps = {
+      voterOf: () => {
+        throw new Error("x");
+      },
+      cacheKeyOf: INVALIDATION.cacheKeyOf,
+    };
+    const { service, flags, clock } = harness(undefined, undefined, undefined, { flag: marked(3), invalidation });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(flags).toEqual([]);
+  });
+
+  test("a telemetria que lança no evento de invalidação: `gravada`, com o DEL feito", async () => {
+    const telemetry: Telemetry = {
+      record: (event) => {
+        if (event.kind === "analysis_cache_invalidated") throw new Error("x");
+      },
+    };
+    const { service, invalidations, clock } = harness(undefined, telemetry, undefined, { flag: marked(3) });
+    await expect(clock.run(service.save(SUBJECT, ANALYSIS_ID, wrongFact))).resolves.toBe("gravada");
+    expect(invalidations).toHaveLength(1);
   });
 });
