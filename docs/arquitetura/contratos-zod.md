@@ -1388,3 +1388,5 @@ Também entraram no pacote, sem mudar forma: os tipos `DimensionOutcome` e `Appl
 >   - o teto do access token tem uma fonte só (`ACCESS_TOKEN_MAX_CHARS`, ADR-013 D3).
 >
 >   O `[APPSEC]` não vetou. Nenhuma versão de prompt ou de guard mudou, e nada chamou rede ou provedor.
+
+> **Sessão 43 (2026-12-07), F1-PORTAL-05 ([ADR-029-account-export-and-delete](ADRs/ADR-029-account-export-and-delete.md) §7):** `account.ts` ganhou `ACCOUNT_EXPORT_SCHEMA_VERSION = 2`, `ExportedProviderSchema` (`github`, `google`, `outro`) e `ExportedIdentitySchema` (`email` pelo `z.email()` até 254 ou `null`; `providers` sem repetição; `createdAt` ISO), e o `AccountExportSchema` passou a exigir a `identity` e a versão 2. As outras rotas da conta seguem no `ACCOUNT_SCHEMA_VERSION = 1`. A §4.10 regerada pelo script (10 de 10 idênticos à fonte). O `[APPSEC]` não vetou (P-1 a P-7); nenhuma versão de prompt ou guarda mudou.

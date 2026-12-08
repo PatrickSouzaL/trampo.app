@@ -736,6 +736,7 @@ flowchart LR
   - (a) dois passos sem JS e a frase digitada (`excluir minha conta`), conferida no servidor do portal antes de abrir a sessão e de novo na API (corpo estrito);
   - (b) e (c) **login recente conferido no banco:** a função só apaga se a sessão **do token** nasceu há no máximo 600 s (`auth.sessions.created_at`, que a renovação não muda). Vale para os três caminhos, porque toda exclusão passa pela função;
   - a função não recebe parâmetro: o alvo é sempre o `sub` do JWT, e `anon` e `service_role` não a executam;
+  - **avaliação de um prazo de carência (sessão 43, [ADR-029-account-export-and-delete](ADRs/ADR-029-account-export-and-delete.md) §7 P5):** não recomendado na Fase 1 (uma exclusão suave guarda os dados por mais tempo e pede estado em toda tabela); o residual do caminho (b) cai melhor com uma confirmação por e-mail, que depende de um envio de e-mail que o projeto não tem. Decisão do humano para a Fase 2;
   - a API não tem chave de alto privilégio: o pior que um token roubado faz é apagar a conta do próprio token;
   - classe de limite `conta` (3 por minuto por usuário) e as duas rotas fora do alcance da origem da extensão.
 - **Verificação:** SR-16 e SR-28. **Verificado em 2026-11-15 (sessão 32):** job `db` na estação (a borda exata de 600 s, `session_id` hostil, a sessão de outro usuário, `anon` e `service_role` com 42501; D- 20/20); integração e E2E do portal (a tabela de CSRF, a frase errada sem rede, o `GET` com 405; I- 20/20 e Q- 8/8).

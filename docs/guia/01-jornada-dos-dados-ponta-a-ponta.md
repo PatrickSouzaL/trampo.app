@@ -412,4 +412,6 @@ Detalhes de segurança no [02-infraestrutura-e-seguranca-descomplicadas](02-infr
 | Nota | `ScoringEngine` (`se1`) | não | — |
 | Relatório | `ReportComposer` (`rc1`) + SSE | não | um evento `error` |
 
+**Depois do relatório (sessão 43):** se o histórico estiver ligado, a API guarda, além da linha mínima, um registro técnico da análise no Upstash (a plataforma e a versão do prompt, sem dado seu, por 90 dias). Quando você clica em "concordo" ou "discordo", a avaliação vai para o banco e, só no primeiro voto daquela análise, um contador anônimo sobe (`feedback_total`). No portal, o arquivo de "baixar meus dados" junta os critérios, o histórico, as avaliações e, desde a sessão 43, o e-mail e os provedores de login que o Supabase Auth informa.
+
 Próximo: [02-infraestrutura-e-seguranca-descomplicadas](02-infraestrutura-e-seguranca-descomplicadas.md).
