@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { AnalysisRecorder, type AnalysisLogOutcome, type AnalysisLogSubject, type AnalyzeJobInput } from "../src/application/index.js";
 import { createSupabaseAnalysisLog } from "../src/infrastructure/persistence/supabase-analysis-log.js";
 import { createPostgrestUserClient } from "../src/infrastructure/supabase/postgrest-user-client.js";
+import { createRedisFeedbackSignalStore } from "../src/infrastructure/feedback/redis-feedback-signal-store.js";
 import { InMemoryTelemetry } from "../src/infrastructure/telemetry/in-memory-telemetry.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
@@ -22,6 +23,7 @@ import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-reposi
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { criteria } from "./domain/fakes/scoring-fixtures.js";
 import { startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
+import { memoryRedis } from "./infrastructure/fakes/redis-store.js";
 import { fakeLimits } from "./limit-fakes.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "./support/socket-deadlines.js";
 
@@ -247,12 +249,14 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
     // A opção do histórico ligada (ADR-031 §7.2); o caso desligado tem teste próprio.
     postgrest.settings.set(TEST_PRINCIPAL.userId, true);
     const telemetry = new InMemoryTelemetry();
+    const redis = memoryRedis();
     const recorder = new AnalysisRecorder({
       log: createSupabaseAnalysisLog({ client: createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS }) }),
       clock: systemClock,
       telemetry,
+      signals: createRedisFeedbackSignalStore(redis.redis),
     });
-    return { instance: recordApp({ recorder, ...(lines === undefined ? {} : { lines }) }), telemetry };
+    return { instance: recordApp({ recorder, ...(lines === undefined ? {} : { lines }) }), telemetry, redis };
   }
 
   test("a linha mínima chega ao PostgREST com o id do servidor e o dono do token, sem canário", async () => {

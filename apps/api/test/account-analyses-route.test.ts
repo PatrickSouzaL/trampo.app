@@ -4,6 +4,7 @@
 // desligada (lista vazia), o 503 com o aviso sem campo, o `Cache-Control: no-store`, o SR-12 e o CORS (a extensão não
 // alcança a rota; o portal chama servidor a servidor).
 import { randomUUID } from "node:crypto";
+import { fakeIdentity } from "./support/fake-identity.js";
 
 import { ApiErrorSchema } from "@trampo/contracts";
 import { AccountAnalysesPageSchema } from "@trampo/contracts/account";
@@ -90,7 +91,7 @@ function historyApp(options: { readonly store?: FakeHistoryStore; readonly servi
     },
   };
   const service =
-    options.service ?? new AccountService({ store, criteria: new CriteriaGuard(new FakeCriteriaRepository(), systemClock), clock: systemClock, now: () => Date.now() });
+    options.service ?? new AccountService({ store, criteria: new CriteriaGuard(new FakeCriteriaRepository(), systemClock), identity: fakeIdentity(), clock: systemClock, now: () => Date.now() });
   const instance = buildApp({
     accessTokenVerifier: fakeVerifier().verifier,
     limits: fakes.limits,

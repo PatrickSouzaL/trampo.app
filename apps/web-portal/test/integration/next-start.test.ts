@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { COOKIE_NAMES } from "../../src/server/cookies";
 import { criteriaToForm, formPairs, type FormValues } from "../../src/server/criteria-form";
 import { SECURITY_HEADERS } from "../../src/server/headers";
+import { PRIVACY_PAGE } from "../../src/server/privacy";
 import { SALARY_CANARY, SALARY_CANARY_TEXT, fullCriteria } from "../support/criteria-fixtures";
 import { startFakeApi, type FakeApi } from "../support/fake-api";
 import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "../support/fake-gotrue";
@@ -142,6 +143,7 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
       ["GET /auth/sair", get("/auth/sair"), 405],
       ["POST /auth/sair sem Origin", get("/auth/sair", { method: "POST" }), 403],
       ["404", get("/nao-existe"), 404],
+      ["/privacidade", get("/privacidade"), 200],
       ["estático", get(asset), 200],
       ["favicon", get("/favicon.ico"), 200],
     ];
@@ -152,13 +154,34 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
     }
   });
 
-  it("todo script da página e do 404 leva o nonce da CSP da própria resposta", async () => {
-    for (const path of ["/", "/nao-existe"]) {
+  it("todo script da página, da política e do 404 leva o nonce da CSP da própria resposta", async () => {
+    for (const path of ["/", "/privacidade", "/nao-existe"]) {
       const response = await get(path);
       const nonce = /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy") ?? "")?.[1];
       const scripts = [...(await response.text()).matchAll(/<script\b[^>]*>/g)].map((match) => match[0]);
       expect(scripts.length, path).toBeGreaterThan(0);
       for (const tag of scripts) expect(tag, path).toContain(`nonce="${nonce}"`);
+    }
+  });
+
+  it("a política de privacidade (PRE-LOJA-01): sem sessão, dinâmica, só o texto do catálogo, sem formulário; o link no rodapé de toda página", async () => {
+    const page = await get("/privacidade");
+    expect(page.status).toBe(200);
+    // Dinâmica: dois pedidos, dois nonces (a página estática repetiria o mesmo HTML sem o nonce).
+    const nonceOf = (response: Response) => /'nonce-([^']+)'/.exec(response.headers.get("content-security-policy") ?? "")?.[1];
+    const again = await get("/privacidade");
+    expect(nonceOf(again)).not.toBe(nonceOf(page));
+    const html = await page.text();
+    expect(html).toContain(`<h1 class="text-2xl font-semibold">${PRIVACY_PAGE.titulo}</h1>`);
+    for (const section of PRIVACY_PAGE.secoes) {
+      expect(html, section.id).toContain(`data-privacidade="${section.id}"`);
+      for (const item of section.itens) expect(html, section.id).toContain(item.replaceAll("&", "&amp;"));
+    }
+    expect(html).not.toMatch(/<form\b/);
+    expect(page.headers.get("set-cookie")).toBeNull();
+    for (const path of ["/", "/privacidade", "/nao-existe", "/conta/dados"]) {
+      const response = await get(path, path === "/conta/dados" ? { headers: { cookie: `${COOKIE_NAMES.sessao}=${await login()}` } } : {});
+      expect(await response.text(), path).toMatch(/<footer\b[^>]*><a href="\/privacidade" class="underline">Política de privacidade<\/a><\/footer>/);
     }
   });
 
@@ -787,6 +810,9 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("location")).toBeNull();
     const document = AccountExportSchema.parse(JSON.parse(await response.text()));
+    // F1-PORTAL-05: a versão 2, com a identidade (o e-mail e os provedores) que a API leu do GoTrue.
+    expect(document.schemaVersion).toBe(2);
+    expect(document.identity.providers).toEqual(["github"]);
     expect(document.criteria).toEqual(fullCriteria());
     expect(document.criteria?.salary?.minimum).toBe(SALARY_CANARY);
     expect(document.analyses).toEqual([ANALYSIS]);

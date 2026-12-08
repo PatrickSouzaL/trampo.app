@@ -13,11 +13,13 @@ import {
   ANALYSIS_RECORDER_POLICY,
   AnalysisRecorder,
   DAILY_QUOTA_POLICY,
+  FEEDBACK_SIGNAL_POLICY,
   type AnalysisConsent,
   type AnalysisLog,
   type AnalysisLogEntry,
   type AnalysisLogOutcome,
   type AnalysisLogSubject,
+  type FeedbackSignalStore,
   type Telemetry,
   type TelemetryEvent,
 } from "../../src/application/index.js";
@@ -46,8 +48,21 @@ interface ConsentRead {
   readonly signal: AbortSignal | undefined;
 }
 
-function harness(append: AnalysisLog["append"] = async () => "gravada", telemetry?: Telemetry, consent: AnalysisLog["consent"] = async () => "ligado") {
+interface MetaWrite {
+  readonly analysisId: string;
+  readonly value: string;
+  readonly ttlSeconds: number;
+  readonly signal: AbortSignal;
+}
+
+function harness(
+  append: AnalysisLog["append"] = async () => "gravada",
+  telemetry?: Telemetry,
+  consent: AnalysisLog["consent"] = async () => "ligado",
+  writeMeta: FeedbackSignalStore["writeMeta"] = async () => "gravada",
+) {
   const calls: Appended[] = [];
+  const metas: MetaWrite[] = [];
   const reads: ConsentRead[] = [];
   const order: string[] = [];
   const events: TelemetryEvent[] = [];
@@ -64,8 +79,16 @@ function harness(append: AnalysisLog["append"] = async () => "gravada", telemetr
       return append(subject, entry, signal);
     },
   };
-  const recorder = new AnalysisRecorder({ log, clock, telemetry: telemetry ?? { record: (event) => events.push(event) } });
-  return { recorder, calls, reads, order, events, clock };
+  const signals: FeedbackSignalStore = {
+    writeMeta(analysisId, value, ttlSeconds, signal) {
+      metas.push({ analysisId, value, ttlSeconds, signal });
+      order.push("meta");
+      return writeMeta(analysisId, value, ttlSeconds, signal);
+    },
+    vote: () => Promise.reject(new Error("o gravador nunca vota")),
+  };
+  const recorder = new AnalysisRecorder({ log, clock, signals, telemetry: telemetry ?? { record: (event) => events.push(event) } });
+  return { recorder, calls, reads, metas, order, events, clock };
 }
 
 describe("política (ADR-031 D1 e D2)", () => {
@@ -180,7 +203,7 @@ describe("a opção do dono antes do insert (ADR-031 §7.2 D6.4; condições 16 
   test("ligada: lê primeiro, com o mesmo sujeito e o mesmo signal, e depois grava", async () => {
     const { recorder, reads, calls, order, clock } = harness();
     await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("gravada");
-    expect(order).toEqual(["consent", "append"]);
+    expect(order).toEqual(["consent", "append", "meta"]);
     expect(reads[0]?.subject).toEqual(SUBJECT);
     expect(reads[0]?.signal).toBe(calls[0]?.signal);
   });
@@ -236,5 +259,77 @@ describe("a opção do dono antes do insert (ADR-031 §7.2 D6.4; condições 16 
     await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("indisponivel");
     expect(clock.nowMs() - start).toBe(ANALYSIS_RECORDER_POLICY.timeoutMs);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a meta do sinal de discordo depois do insert aceito (F1-OBS-04; ADR-031 §7.11, O4 e O6)", () => {
+  test("gravada: um SET NX com o id do servidor, só a plataforma e a versão (aqui `nenhum`, sem LLM) e o TTL da retenção", async () => {
+    const { recorder, metas, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("gravada");
+    expect(metas).toHaveLength(1);
+    expect(metas[0]?.analysisId).toBe(report.analysisId);
+    expect(JSON.parse(metas[0]?.value ?? "")).toStrictEqual({ platform: report.platform, prompt: "nenhum" });
+    expect(metas[0]?.ttlSeconds).toBe(FEEDBACK_SIGNAL_POLICY.ttlSeconds);
+    expect(metas[0]?.signal.aborted).toBe(true);
+  });
+
+  test.each(["recusada", "limite", "sem_consentimento", "indisponivel"] as const)("%s: nada vai ao Upstash (O4)", async (outcome) => {
+    const { recorder, metas, clock } = harness(async () => outcome);
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe(outcome);
+    expect(metas).toEqual([]);
+  });
+
+  test("sem consentimento na leitura: nada vai ao Upstash (O4)", async () => {
+    const { recorder, metas, clock } = harness(undefined, undefined, async () => "desligado");
+    await clock.run(recorder.record(SUBJECT, report));
+    expect(metas).toEqual([]);
+  });
+
+  test.each<[string, FeedbackSignalStore["writeMeta"]]>([
+    ["o Upstash indisponível", async () => "indisponivel"],
+    ["a meta que já existia", async () => "ja_existia"],
+    ["a porta que lança de forma síncrona", () => {
+      throw new Error("x");
+    }],
+    ["a porta que rejeita", () => Promise.reject(new Error("x"))],
+    ["a porta que devolve lixo", async () => 42 as unknown as "gravada"],
+  ])("%s: o resultado continua `gravada`, e a telemetria igual (O6)", async (_name, writeMeta) => {
+    const { recorder, events, clock } = harness(undefined, undefined, undefined, writeMeta);
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("gravada");
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "gravada" }]);
+  });
+
+  test("a porta que trava: `gravada` no prazo próprio de 250 ms, com o signal abortado e nenhum timer pendente (O6)", async () => {
+    const { recorder, metas, clock } = harness(undefined, undefined, undefined, () => new Promise<"gravada">(() => undefined));
+    const start = clock.nowMs();
+    await expect(clock.run(recorder.record(SUBJECT, report))).resolves.toBe("gravada");
+    expect(clock.nowMs() - start).toBe(FEEDBACK_SIGNAL_POLICY.timeoutMs);
+    expect(metas[0]?.signal.aborted).toBe(true);
+    expect(clock.pendingTimers).toBe(0);
+  });
+
+  test("versão do extrator fora da lista: nenhuma meta (o rótulo nunca nasce fora da lista fechada)", async () => {
+    const { recorder, metas, clock } = harness();
+    const unknown = { ...report, meta: { ...report.meta, extractorVersion: "jf-p9-s1-n1-sel1-g4-b6000" } };
+    await expect(clock.run(recorder.record(SUBJECT, unknown))).resolves.toBe("gravada");
+    expect(metas).toEqual([]);
+  });
+
+  test("relatório hostil na leitura da meta (a plataforma que lança): `gravada`, sem meta (O6)", async () => {
+    let reads = 0;
+    const hostile = new Proxy(report, {
+      get(target, key, receiver) {
+        // A linha mínima não lê a plataforma; a meta lê, e ali o relatório lança.
+        if (key === "platform") {
+          reads += 1;
+          throw new Error("hostil");
+        }
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const { recorder, metas, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, hostile))).resolves.toBe("gravada");
+    expect(reads).toBe(1);
+    expect(metas).toEqual([]);
   });
 });

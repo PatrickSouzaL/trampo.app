@@ -98,6 +98,9 @@ describe("exportar e excluir a conta no Edge (ADR-029 D9)", () => {
     expect(download.suggestedFilename()).toBe("trampo-meus-dados.json");
     const text = await readFile(await download.path(), "utf8");
     const document = AccountExportSchema.parse(JSON.parse(text));
+    // F1-PORTAL-05: o arquivo é a versão 2, com a identidade que a API leu do GoTrue.
+    expect(document.schemaVersion).toBe(2);
+    expect(document.identity.providers).toEqual(["github"]);
     expect(document.criteria).toEqual(fullCriteria());
     expect(document.criteria?.salary?.minimum).toBe(SALARY_CANARY);
     expect(document.analyses).toEqual([ANALYSIS]);

@@ -5,6 +5,8 @@
 // Consentimento (ADR-031 §7.2 D6.4; condições 16 e 20): antes do insert, no mesmo prazo, a leitura da opção do dono;
 // só com `ligado` o insert é tentado. Desligada é `sem_consentimento`; a leitura que falha, trava ou devolve lixo não
 // grava (falha fechada, `indisponivel`). O gatilho do banco confere de novo (o 412 também é `sem_consentimento`).
+// O sinal de "discordo" (ADR-031 §7.11, F1-OBS-04; O4 e O6): só depois do insert aceito, a meta da análise (a plataforma
+// e a versão do prompt) vai ao Upstash num prazo próprio; a falha dela nunca muda o resultado nem a telemetria.
 import type { AnalysisReport } from "@trampo/contracts";
 
 import {
@@ -15,7 +17,9 @@ import {
   type AnalysisLogOutcome,
   type AnalysisLogSubject,
 } from "../ports/analysis-log.js";
+import { FEEDBACK_SIGNAL_POLICY, feedbackMetaOf } from "../feedback/feedback-signal.js";
 import type { Clock } from "../ports/clock.js";
+import type { FeedbackMetaWrite, FeedbackSignalStore } from "../ports/feedback-signal-store.js";
 import type { Telemetry } from "../ports/telemetry.js";
 import { withDeadline } from "../shared/with-deadline.js";
 
@@ -28,6 +32,8 @@ export interface AnalysisRecorderDeps {
   readonly log: AnalysisLog;
   readonly clock: Clock;
   readonly telemetry: Telemetry;
+  /** Onde a meta do sinal de "discordo" é gravada (F1-OBS-04). */
+  readonly signals: FeedbackSignalStore;
 }
 
 const OUTCOMES: ReadonlySet<unknown> = new Set(ANALYSIS_LOG_OUTCOMES);
@@ -71,6 +77,23 @@ export class AnalysisRecorder {
     } catch {
       // A contabilidade nunca derruba nada (ADR-010 D5).
     }
+    if (outcome === "gravada") await this.#writeMeta(report);
     return outcome;
+  }
+
+  /** A meta só da linha aceita (O4). Nunca rejeita: a falha só deixa o voto futuro em `sem_meta` (O6). */
+  async #writeMeta(report: AnalysisReport): Promise<void> {
+    const { signals, clock } = this.#deps;
+    const { ttlSeconds, timeoutMs } = FEEDBACK_SIGNAL_POLICY;
+    await withDeadline(
+      clock,
+      timeoutMs,
+      async (signal) => {
+        const meta = feedbackMetaOf(report);
+        if (meta === null) return "indisponivel";
+        return signals.writeMeta(report.analysisId, JSON.stringify(meta), ttlSeconds, signal);
+      },
+      "indisponivel" as FeedbackMetaWrite,
+    );
   }
 }

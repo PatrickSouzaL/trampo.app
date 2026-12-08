@@ -1,8 +1,10 @@
-// F1-EXT-05a (ADR-004 D2, D3 passo 3 e §4.1; SR-18): PKCE S256 e `state` do login no Service Worker.
+// F1-EXT-05a (ADR-004 D2, D3 passo 3 e §4.1; SR-18): PKCE S256 do login no Service Worker. O `state` saiu do fluxo na
+// F1-AUTH-02 (ADR-004, emenda da sessão 42, A2): a ligação do retorno é o verifier da tentativa e o PKCE do GoTrue.
 import { PkceVerifierSchema } from "@trampo/contracts/auth";
 import { describe, expect, test, vi } from "vitest";
 
-import { base64url, createPkcePair, createState, s256Challenge, type PkceCrypto } from "../src/auth/pkce";
+import * as pkce from "../src/auth/pkce";
+import { base64url, createPkcePair, s256Challenge, type PkceCrypto } from "../src/auth/pkce";
 
 // RFC 7636, Apêndice B (errata de 2026-11-04 no ADR-004 §4.1: `Melhoa2`, conferido pelo node:crypto).
 const RFC_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -77,16 +79,8 @@ describe("createPkcePair", () => {
   });
 });
 
-describe("createState", () => {
-  test("16 bytes da fonte injetada, em 22 caracteres base64url", () => {
-    const source = fixedSource(Array.from({ length: 16 }, () => 0xff));
-    expect(createState(source)).toBe("_____________________w");
-    expect(source.sizes).toEqual([16]);
-  });
-
-  test("com a entropia real, um state novo a cada login", () => {
-    const a = createState();
-    expect(a).toMatch(/^[\w-]{22}$/);
-    expect(createState()).not.toBe(a);
+describe("F1-AUTH-02: sem state no fluxo (A2)", () => {
+  test("o módulo do PKCE não gera mais o state: só o par verifier e challenge", () => {
+    expect(Object.keys(pkce).sort()).toEqual(["base64url", "createPkcePair", "s256Challenge"]);
   });
 });

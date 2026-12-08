@@ -10,7 +10,10 @@ import { describe, expect, test } from "vitest";
 import {
   ACCOUNT_SERVICE_POLICY,
   AccountService,
+  type AccountIdentityReader,
   type AccountStore,
+  type Telemetry,
+  type TelemetryEvent,
   type AccountSubject,
   type CriteriaLookup,
   type CriteriaReader,
@@ -39,8 +42,13 @@ interface HarnessOptions {
   readonly settings?: Behavior;
   readonly change?: Behavior;
   readonly lookup?: CriteriaLookup | "rejeita" | "lanca";
+  readonly identity?: Behavior;
+  readonly telemetry?: Telemetry;
   readonly now?: () => number;
 }
+
+// Montado em tempo de execução (cuidado 35): a varredura pública do repositório não vê um e-mail.
+const IDENTITY = { email: ["pessoa", "exemplo.invalid"].join("@"), providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" } as const;
 
 function harness(options: HarnessOptions = {}) {
   const clock = new FakeClock();
@@ -89,8 +97,22 @@ function harness(options: HarnessOptions = {}) {
       return lookup === "rejeita" ? Promise.reject(new Error("critérios fora do ar")) : Promise.resolve(lookup);
     },
   };
-  const service = new AccountService({ store, criteria: reader, clock, now: options.now ?? (() => NOW) });
-  return { clock, calls, lookups, service };
+  const identityReads: { readonly accessToken: string; readonly signal: AbortSignal }[] = [];
+  const identity: AccountIdentityReader = {
+    read: (accessToken, signal) => {
+      identityReads.push({ accessToken, signal });
+      return respond(options.identity ?? { kind: "valor", value: { ok: true, identity: IDENTITY } }, signal);
+    },
+  };
+  const service = new AccountService({
+    store,
+    criteria: reader,
+    identity,
+    clock,
+    now: options.now ?? (() => NOW),
+    ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
+  });
+  return { clock, calls, lookups, identityReads, service };
 }
 
 const BAD_SUBJECTS: ReadonlyArray<readonly [string, unknown]> = [
@@ -106,6 +128,7 @@ describe("política (ADR-029 D3)", () => {
   test("prazos de 2 s e o teto do token do contrato", () => {
     expect(ACCOUNT_SERVICE_POLICY).toEqual({
       deleteTimeoutMs: 2_000,
+      identityTimeoutMs: 1_500,
       recordsTimeoutMs: 10_000,
       settingsTimeoutMs: 2_000,
       historyTimeoutMs: 2_000,
@@ -174,13 +197,14 @@ describe("delete", () => {
 describe("export", () => {
   test("o documento inteiro: critérios com a pretensão, as duas listas e as marcas de corte, reparseado pelo contrato", async () => {
     const value = criteria({ salary: { minimum: 9_000, currency: "BRL", period: "mes", importance: { level: "obrigatorio" } } });
-    const { clock, service, calls, lookups } = harness({ lookup: { found: true, criteria: value } });
+    const { clock, service, calls, lookups, identityReads } = harness({ lookup: { found: true, criteria: value } });
     const outcome = await clock.run(service.export(SUBJECT));
     expect(outcome).toEqual({
       ok: true,
       document: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         exportedAt: "2026-11-15T12:00:00.000Z",
+        identity: IDENTITY,
         criteria: value,
         analyses: [analysis],
         analysesTruncated: false,
@@ -192,6 +216,30 @@ describe("export", () => {
     expect(calls.map((call) => call.op)).toEqual(["records"]);
     expect(lookups).toEqual([SUBJECT]);
     expect(calls[0]?.subject).not.toBe(SUBJECT);
+    // A identidade com o Bearer do próprio usuário (P-1), num signal abortado no fim.
+    expect(identityReads.map((read) => read.accessToken)).toEqual([SUBJECT.accessToken]);
+    expect(identityReads[0]?.signal.aborted).toBe(true);
+  });
+
+  test.each<[string, Behavior]>([
+    ["leitura que não deu", { kind: "valor", value: { ok: false } }],
+    ["leitura que lança", { kind: "lanca" }],
+    ["leitura que rejeita", { kind: "rejeita" }],
+    ["leitura que devolve lixo", { kind: "valor", value: "ok" }],
+    ["o nome do IdP a mais", { kind: "valor", value: { ok: true, identity: { ...IDENTITY, name: "Pessoa" } } }],
+    ["o provedor cru", { kind: "valor", value: { ok: true, identity: { ...IDENTITY, providers: ["gitlab"] } } }],
+    ["o e-mail fora da forma", { kind: "valor", value: { ok: true, identity: { ...IDENTITY, email: "nao-e-email" } } }],
+  ])("a identidade que falha derruba a exportação inteira, sem arquivo parcial (P-3): %s", async (_caso, identity) => {
+    const { clock, service } = harness({ identity });
+    expect(await clock.run(service.export(SUBJECT))).toEqual(EXPORT_UNAVAILABLE);
+  });
+
+  test("a identidade que trava: indisponível aos 1.500 ms do prazo próprio, com o signal abortado", async () => {
+    const { clock, service, identityReads } = harness({ identity: { kind: "trava" } });
+    const start = clock.nowMs();
+    expect(await clock.run(service.export(SUBJECT))).toEqual(EXPORT_UNAVAILABLE);
+    expect(clock.nowMs() - start).toBe(ACCOUNT_SERVICE_POLICY.identityTimeoutMs);
+    expect(identityReads[0]?.signal.aborted).toBe(true);
   });
 
   test.each([
@@ -360,5 +408,71 @@ describe("setAnalysisHistory (ADR-031 §7.2 D6.2 e D6.5)", () => {
     const late = harness({ change: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.historyTimeoutMs } });
     expect(await late.clock.run(late.service.setAnalysisHistory(SUBJECT, false))).toBe("indisponivel");
     expect(late.calls[0]?.signal?.aborted).toBe(true);
+  });
+});
+
+describe("o evento `account` na telemetria (F1-PORTAL-05 P4; ADR-029 §7)", () => {
+  const counted = (options: HarnessOptions = {}, fails = false) => {
+    const events: TelemetryEvent[] = [];
+    const telemetry: Telemetry = {
+      record: (event) => {
+        if (fails) throw new Error("telemetria fora do ar");
+        events.push(event);
+      },
+    };
+    return { ...harness({ ...options, telemetry }), events };
+  };
+
+  test("exportar: ok com o documento; indisponível quando a identidade falha", async () => {
+    const ok = counted();
+    await ok.clock.run(ok.service.export(SUBJECT));
+    expect(ok.events).toStrictEqual([{ kind: "account", operation: "exportar", result: "ok" }]);
+    const failed = counted({ identity: { kind: "valor", value: { ok: false } } });
+    await failed.clock.run(failed.service.export(SUBJECT));
+    expect(failed.events).toStrictEqual([{ kind: "account", operation: "exportar", result: "indisponivel" }]);
+  });
+
+  test.each<[string, Behavior, string]>([
+    ["excluída", { kind: "valor", value: { done: true, result: "excluida" } }, "ok"],
+    ["já excluída (conta como excluída)", { kind: "valor", value: { done: true, result: "ja_excluida" } }, "ok"],
+    ["login antigo", { kind: "valor", value: { done: true, result: "login_antigo" } }, "recusado"],
+    ["banco fora", { kind: "rejeita" }, "indisponivel"],
+  ])("excluir (%s): %s", async (_caso, deletion, result) => {
+    const { clock, service, events } = counted({ deletion });
+    await clock.run(service.delete(SUBJECT));
+    expect(events).toStrictEqual([{ kind: "account", operation: "excluir", result }]);
+  });
+
+  test.each<[boolean, Behavior | undefined, string, string]>([
+    [true, undefined, "historico_ligar", "ok"],
+    [false, undefined, "historico_desligar", "ok"],
+    [true, { kind: "rejeita" }, "historico_ligar", "indisponivel"],
+    [false, { kind: "valor", value: { done: true, result: "ligado" } }, "historico_desligar", "indisponivel"],
+  ])("a opção do histórico (%s): %s, %s", async (enabled, change, operation, result) => {
+    const { clock, service, events } = counted(change === undefined ? {} : { change });
+    await clock.run(service.setAnalysisHistory(SUBJECT, enabled));
+    expect(events).toStrictEqual([{ kind: "account", operation, result }]);
+  });
+
+  test("a leitura da opção e a página do histórico não contam (são leituras curtas, não operações da conta)", async () => {
+    const { clock, service, events } = counted();
+    await clock.run(service.settings(SUBJECT));
+    expect(events).toEqual([]);
+  });
+
+  test("a telemetria que lança não muda nenhum resultado", async () => {
+    const { clock, service } = counted({}, true);
+    expect((await clock.run(service.export(SUBJECT))).ok).toBe(true);
+    expect(await clock.run(service.delete(SUBJECT))).toBe("excluida");
+    expect(await clock.run(service.setAnalysisHistory(SUBJECT, true))).toBe("ligado");
+  });
+
+  test("nenhum identificador no evento: o sub, o token e o e-mail não aparecem (P-6)", async () => {
+    const { clock, service, events } = counted();
+    await clock.run(service.export(SUBJECT));
+    await clock.run(service.delete(SUBJECT));
+    const text = JSON.stringify(events);
+    for (const canary of [SUBJECT.userId, SUBJECT.accessToken, IDENTITY.email]) expect(text).not.toContain(canary);
+    expect(JSON.stringify([SUBJECT.userId])).toContain(SUBJECT.userId);
   });
 });

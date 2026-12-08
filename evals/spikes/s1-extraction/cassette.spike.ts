@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JobFactsSchema } from "@trampo/contracts";
 import { describe, expect, it } from "vitest";
-import { InMemoryProviderStateStore, LlmProviderRouter, ROUTER_POLICY, deadlineAfter, type JobFactsExtractor, type QuotaLedger } from "../../../apps/api/src/application/index.js";
+import { InMemoryProviderStateStore, LlmProviderRouter, ROUTER_POLICY, deadlineAfter, type AttemptTimeoutMaxMs, type JobFactsExtractor, type QuotaLedger } from "../../../apps/api/src/application/index.js";
 import { WORKERS_AI_DEFAULT_MODEL, createCloudflareWorkersAiExtractor } from "../../../apps/api/src/infrastructure/llm/cloudflare-workers-ai-extractor.js";
 import { createGroqExtractor } from "../../../apps/api/src/infrastructure/llm/groq-extractor.js";
 import { cryptoRandom } from "../../../apps/api/src/infrastructure/random/crypto-random.js";
@@ -47,6 +47,16 @@ const LEDGER: QuotaLedger = {
   recordRateLimit: () => Promise.resolve(),
 };
 
+/**
+ * Prazos exclusivos do gravador do HITL-053 (preservam intactos os prazos de produção de 3 s / 10 s / 12 s em `apps/api`).
+ * Na Workers AI o p95 medido no S-1 (HITL-029) é 11,3 s e ~8 dos 83 casos passam naturalmente dos 10 s; Groq segue em 3 s.
+ */
+const RECORDING_ATTEMPT_TIMEOUT_MAX_MS: AttemptTimeoutMaxMs = Object.freeze({
+  ...ROUTER_POLICY.attemptTimeoutMaxMs,
+  cloudflare_workers_ai: 25_000,
+});
+const RECORDING_DEADLINE_MS = 30_000;
+
 function productionExtractor(): JobFactsExtractor {
   const env = readSpikeEnv();
   if (providerKey === "groq") return createGroqExtractor({ apiKey: requireVar(env, "GROQ_API_KEY") });
@@ -80,8 +90,16 @@ describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals 
     for (const c of cases) {
       if (done.has(c.id)) continue;
       const text = funnel.payloadOf(requestOf(c, "aprofundada"));
-      const router = new LlmProviderRouter({ chain: [extractor.provider], extractors: [extractor], clock: systemClock, random: cryptoRandom, ledger: LEDGER, states: new InMemoryProviderStateStore() });
-      const outcome = await router.extract({ text }, deadlineAfter(systemClock, ROUTER_POLICY.analysisDeadlineMs));
+      const router = new LlmProviderRouter({
+        chain: [extractor.provider],
+        extractors: [extractor],
+        clock: systemClock,
+        random: cryptoRandom,
+        ledger: LEDGER,
+        states: new InMemoryProviderStateStore(),
+        attemptTimeoutMaxMs: RECORDING_ATTEMPT_TIMEOUT_MAX_MS,
+      });
+      const outcome = await router.extract({ text }, deadlineAfter(systemClock, RECORDING_DEADLINE_MS));
       if (outcome.ok) results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: JobFactsSchema.parse(outcome.facts) });
       else if (outcome.reason === "saida_invalida") results.push({ caseId: c.id, payloadSha256: sha256Hex(text), facts: null });
       else {

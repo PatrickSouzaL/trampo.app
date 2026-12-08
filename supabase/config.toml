@@ -168,7 +168,9 @@ site_url = "http://127.0.0.1:3000"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
 # Trampo (ADR-027 §13): a forma da Redirect URL do portal, exata e num host fora do Site URL e do loopback, para o job db
 # prender a regra do GoTrue (a allow-list casa a URL inteira, com a query). O host `.test` é reservado e nunca resolve.
-additional_redirect_urls = ["https://127.0.0.1:3000", "https://portal.exemplo.test/auth/retorno"]
+# Trampo (ADR-004, emenda da sessão 42, C-A8): a forma da Redirect URL da extensão, exata, com o ID falso dos testes
+# (fora do Site URL e do loopback; só o launchWebAuthFlow da extensão desse ID intercepta o host, e nenhum login a usa).
+additional_redirect_urls = ["https://127.0.0.1:3000", "https://portal.exemplo.test/auth/retorno", "https://abcdefghijklmnopabcdefghijklmnop.chromiumapp.org/auth"]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
 # Trampo: 900, o mesmo do projeto real (HITL-004; ADR-013 D4 maxTokenAge; ADR-004 §4.3).
 jwt_expiry = 900

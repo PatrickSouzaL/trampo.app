@@ -94,12 +94,28 @@ export interface FakePostgrest {
   readonly consentCalls: { readonly owner: string; readonly name: string }[];
   /** Token → dono (o `auth.uid()` da RLS). */
   readonly sessions: Map<string, string>;
+  /**
+   * F1-PORTAL-05: o `GET /auth/v1/user` do GoTrue para o dono do token (o e-mail, a data e os provedores, com o nome e a
+   * foto do IdP que a API nunca pode copiar). `null` no lugar do usuário dá 500.
+   */
+  users: Map<string, unknown>;
   mode: PostgrestMode;
   jwks: JWK[] | null;
   close(): Promise<void>;
 }
 
 const JWKS_PATH = "/auth/v1/.well-known/jwks.json";
+
+/** O usuário do GoTrue simulado, por padrão: o e-mail montado em tempo de execução (cuidado 35) e o nome do IdP canário. */
+export const FAKE_USER_EMAIL = ["dono", "exemplo.invalid"].join("@");
+export const FAKE_USER_IDP_NAME = "NomeDoIdpQueNuncaSai";
+const defaultUser = (owner: string) => ({
+  id: owner,
+  email: FAKE_USER_EMAIL,
+  created_at: "2026-11-01T10:00:00Z",
+  app_metadata: { provider: "github", providers: ["github"] },
+  user_metadata: { full_name: FAKE_USER_IDP_NAME },
+});
 
 /** Um `timestamptz` como o Postgres o guarda: microssegundos desde a época, ou `null` se o texto não é data. */
 function microseconds(value: string): bigint | null {
@@ -130,7 +146,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
   const sessions = new Map<string, string>();
   const settings = new Map<string, boolean>();
   const consentCalls: { owner: string; name: string }[] = [];
-  const fake = { mode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
+  const fake = { users: new Map<string, unknown>(), mode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
   const lists: Readonly<Record<string, OwnedRow[]>> = { "/rest/v1/analyses": analyses, "/rest/v1/analysis_feedback": feedback };
   const RPC_PATH = "/rest/v1/rpc/delete_own_account";
   const CONSENT_RPC: Readonly<Record<string, boolean>> = {
@@ -146,6 +162,16 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
     void (async () => {
       const url = new URL(request.url ?? "/", "http://fake");
       if (url.pathname === JWKS_PATH && fake.jwks !== null) return send(response, 200, JSON.stringify({ keys: fake.jwks }));
+      if (url.pathname === "/auth/v1/user" && request.method === "GET") {
+        const authorization = request.headers["authorization"];
+        const apikey = request.headers["apikey"] as string | undefined;
+        requests.push({ method: "GET", url: "/auth/v1/user", apikey, authorization, accept: request.headers["accept"], contentType: undefined, prefer: undefined, body: "" });
+        const owner = sessions.get((authorization ?? "").replace(/^Bearer /, ""));
+        if (apikey !== publishableKey || owner === undefined) return send(response, 401, '{"code":401,"error_code":"bad_jwt","msg":"x"}');
+        const user = fake.users.get(owner);
+        if (user === null) return send(response, 500, '{"message":"erro"}');
+        return send(response, 200, JSON.stringify(user ?? defaultUser(owner)));
+      }
       const header = (name: string): string | undefined => {
         const value = request.headers[name];
         return Array.isArray(value) ? value.join(",") : value;

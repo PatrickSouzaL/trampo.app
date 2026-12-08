@@ -75,6 +75,40 @@ describe("InMemoryTelemetry.counterSummary", () => {
     const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
     expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
   });
+
+  test("F1-PORTAL-05 P4: as 12 séries do account_total voltam intactas da lista fechada (ida e volta)", () => {
+    const telemetry = new InMemoryTelemetry();
+    for (const operation of ["exportar", "excluir", "historico_ligar", "historico_desligar"] as const) {
+      for (const result of ["ok", "recusado", "indisponivel"] as const) telemetry.record({ kind: "account", operation, result });
+    }
+    const summary = telemetry.counterSummary();
+    expect(Object.keys(summary).filter((key) => key.startsWith("account_total{"))).toHaveLength(12);
+    expect(summary["account_total{operation=historico_desligar,result=recusado}"]).toBe(1);
+    const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
+    expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
+  });
+
+  test("F1-OBS-04: toda série do feedback_total e do analysis_feedback_total volta intacta da lista fechada (ida e volta)", () => {
+    const telemetry = new InMemoryTelemetry();
+    // Listas literais (cuidado 46): 2 × 6 × 3 séries do feedback_total e 2 × 6 do analysis_feedback_total.
+    for (const agreement of ["concordo", "discordo"] as const) {
+      for (const platform of ["linkedin", "gupy", "solides", "generico", "texto_colado", "sem_meta"] as const) {
+        for (const prompt of ["p3", "nenhum", "sem_meta"] as const) {
+          for (const reason of ["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro", null] as const) {
+            telemetry.record({ kind: "analysis_feedback", agreement, reason, platform, prompt });
+          }
+        }
+      }
+    }
+    expect(telemetry.droppedEvents).toBe(0);
+    const summary = telemetry.counterSummary();
+    expect(Object.keys(summary).filter((key) => key.startsWith("feedback_total{"))).toHaveLength(36);
+    expect(Object.keys(summary).filter((key) => key.startsWith("analysis_feedback_total{"))).toHaveLength(12);
+    expect(summary["feedback_total{agreement=discordo,platform=sem_meta,prompt=sem_meta}"]).toBe(6);
+    expect(summary["analysis_feedback_total{agreement=concordo,reason=sem_motivo}"]).toBe(18);
+    const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
+    expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
+  });
 });
 
 describe("a lista fechada do log confere o resumo (condição 13: canário de sub, IP e texto)", () => {

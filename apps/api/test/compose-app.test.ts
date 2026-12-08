@@ -48,7 +48,7 @@ import { CLEAN_RAW, CLEAN_TEXT, GROQ_MODEL, REQUEST_ID } from "./application/fak
 import { ScriptedExtractor } from "./application/fakes/scripted-extractor.js";
 import { criteria, weighted } from "./domain/fakes/scoring-fixtures.js";
 import { completion, startFakeGroq } from "./infrastructure/fakes/fake-groq.js";
-import { startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
+import { FAKE_USER_EMAIL, FAKE_USER_IDP_NAME, startFakePostgrest, type FakePostgrest } from "./infrastructure/fakes/fake-postgrest.js";
 import { startFakeUpstash, type FakeUpstash } from "./infrastructure/fakes/fake-upstash.js";
 import { envelope, startFakeWorkersAi } from "./infrastructure/fakes/fake-workers-ai.js";
 import { nowSeconds, signToken, signingKey, supabaseClaims, type SigningKey } from "./infrastructure/jwks-fixture.js";
@@ -502,6 +502,95 @@ describe("rota de feedback (ADR-031 D4)", () => {
   });
 });
 
+// F1-OBS-04 (ADR-031 §7.11; O1 a O6): pelas peças reais, com o PostgREST e o Upstash simulados em socket real.
+describe("o sinal de discordo por plataforma e por versão (F1-OBS-04)", () => {
+  const feedback = (instance: ComposedApp, token: string, id: string, payload: string) =>
+    instance.app.inject({
+      method: "POST",
+      url: `/v1/analyses/${id}/feedback`,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      payload,
+    });
+  const resultId = (raw: string): string =>
+    (events(raw).find((event) => event.type === "result") as { readonly report: { readonly analysisId: string } }).report.analysisId;
+
+  test("a análise gravada deixa a meta no Upstash (TTL da retenção); o 1º voto conta pela plataforma e pela versão, o 2º não (O3, O4)", async () => {
+    const token = await storeOwnerCriteria();
+    postgrest.settings.set(OWNER, true);
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const id = resultId((await analyze(instance, { authorization: `Bearer ${token}` })).body);
+    await vi.waitFor(() => expect(upstash.store.values.get(`fb:meta:${id}`)).toBeDefined());
+    // Sem LLM no boot, o caminho é determinístico: a versão é `nenhum`.
+    expect(JSON.parse(String(upstash.store.values.get(`fb:meta:${id}`)))).toStrictEqual({ platform: "gupy", prompt: "nenhum" });
+    expect(upstash.store.ttlMs.get(`fb:meta:${id}`)).toBe(90 * 86_400 * 1_000);
+    expect((await feedback(instance, token, id, '{"agreement":"discordo","reason":"nota_alta_demais"}')).statusCode).toBe(204);
+    expect((await feedback(instance, token, id, '{"agreement":"concordo","reason":null}')).statusCode).toBe(204);
+    expect(postgrest.feedback).toEqual([expect.objectContaining({ analysis_id: id, agreement: "concordo" })]);
+    expect(telemetry.counterSummary()).toMatchObject({
+      "feedback_total{agreement=discordo,platform=gupy,prompt=nenhum}": 1,
+      "analysis_feedback_total{agreement=discordo,reason=nota_alta_demais}": 1,
+    });
+    expect(Object.keys(telemetry.counterSummary()).filter((key) => key.includes("agreement=concordo"))).toEqual([]);
+    expect(upstash.store.ttlMs.get(`fb:voto:${id}`)).toBe(90 * 86_400 * 1_000);
+  });
+
+  test("sem o consentimento, nada vai ao Upstash além do rate limit (O4)", async () => {
+    const token = await storeOwnerCriteria();
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    await analyze(instance, { authorization: `Bearer ${token}` });
+    await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","sem_consentimento"]]'));
+    expect([...upstash.store.values.keys()].some((stored) => stored.startsWith("fb:"))).toBe(false);
+  });
+
+  test("a linha forjada direto no PostgREST (a API nunca a viu) e a meta forjada no Upstash: `sem_meta` (O1, O2)", async () => {
+    const token = await ownerToken();
+    const forged = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d";
+    const tampered = "2c3d4e5f-6071-4b8c-9d0e-1f2a3b4c5d6e";
+    postgrest.analyses.push({ id: forged, user_id: OWNER }, { id: tampered, user_id: OWNER });
+    upstash.store.values.set(`fb:meta:${tampered}`, '{"platform":"twitter","prompt":"p3"}');
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    expect((await feedback(instance, token, forged, '{"agreement":"discordo","reason":"outro"}')).statusCode).toBe(204);
+    expect((await feedback(instance, token, tampered, '{"agreement":"discordo","reason":"outro"}')).statusCode).toBe(204);
+    expect(telemetry.counterSummary()).toMatchObject({ "feedback_total{agreement=discordo,platform=sem_meta,prompt=sem_meta}": 2 });
+    expect(Object.keys(telemetry.counterSummary()).some((key) => key.includes("twitter"))).toBe(false);
+  });
+
+  test("nenhum identificador no resumo: o canário do analysisId, do sub e do requestId (O5), com o controle positivo", async () => {
+    const token = await storeOwnerCriteria();
+    postgrest.settings.set(OWNER, true);
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const id = resultId((await analyze(instance, { authorization: `Bearer ${token}` })).body);
+    await vi.waitFor(() => expect(upstash.store.values.get(`fb:meta:${id}`)).toBeDefined());
+    expect((await feedback(instance, token, id, '{"agreement":"discordo","reason":null}')).statusCode).toBe(204);
+    const canaries = [id, OWNER, REQUEST_ID].flatMap((value) => [value, value.replaceAll("-", "")]);
+    const leaks = (text: string): string[] => canaries.filter((canary) => text.toLowerCase().includes(canary.toLowerCase()));
+    const summary = JSON.stringify(telemetry.counterSummary());
+    expect(summary).toContain("feedback_total{agreement=discordo,platform=gupy,prompt=nenhum}");
+    expect(leaks(summary)).toEqual([]);
+    // Controle positivo: os canários estavam em jogo (o id está nos comandos do Upstash), e o detector os acha.
+    expect(leaks(JSON.stringify(upstash.requests.map((request) => request.commands)))).toContain(id);
+    expect(leaks(`${summary}${OWNER}${REQUEST_ID}`)).toEqual(expect.arrayContaining([OWNER, REQUEST_ID]));
+  });
+
+  test("o Upstash fora do ar: a análise e o 204 iguais, e nenhum voto contado (O6)", async () => {
+    const token = await storeOwnerCriteria();
+    postgrest.settings.set(OWNER, true);
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const id = resultId((await analyze(instance, { authorization: `Bearer ${token}` })).body);
+    await vi.waitFor(() => expect(postgrest.analyses).toHaveLength(1));
+    // Só o sinal cai: o rate limit da rota de feedback roda antes, com o Upstash normal.
+    const exec = upstash.store.transaction.bind(upstash.store);
+    upstash.store.transaction = (commands) => (JSON.stringify(commands).includes("fb:") ? commands.map(() => ({ error: "ERR fora do ar" })) : exec(commands));
+    expect((await feedback(instance, token, id, '{"agreement":"discordo","reason":null}')).statusCode).toBe(204);
+    expect(telemetry.seriesKeys().some((key) => key.startsWith("feedback_total"))).toBe(false);
+  });
+});
+
 describe("rotas da conta (ADR-029 D3 a D5)", () => {
   const OTHER_OWNER = "0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f";
   const ANALYSIS_ID = "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
@@ -517,6 +606,23 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
   test("o cliente da conta fica logo abaixo do prazo da exclusão e lê até 256 KiB por página (ADR-031 D5)", () => {
     expect(ACCOUNT_POSTGREST_CLIENT).toEqual({ timeoutMs: 1_800, maxResponseBytes: 262_144 });
     expect(Object.isFrozen(ACCOUNT_POSTGREST_CLIENT)).toBe(true);
+  });
+
+  test("F1-PORTAL-05: a exportação traz a identidade do GoTrue (Bearer do dono, nada do nome do IdP); o GoTrue fora derruba tudo (P-2, P-3)", async () => {
+    const token = await ownerToken();
+    const instance = boot();
+    const res = await exportData(instance, { authorization: `Bearer ${token}` });
+    expect(res.statusCode).toBe(200);
+    const document = AccountExportSchema.parse(res.json());
+    expect(document.schemaVersion).toBe(2);
+    expect(document.identity).toEqual({ email: FAKE_USER_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" });
+    expect(res.body).not.toContain(FAKE_USER_IDP_NAME);
+    const userRead = postgrest.requests.find((request) => request.url === "/auth/v1/user");
+    expect(userRead).toEqual(expect.objectContaining({ method: "GET", authorization: `Bearer ${token}` }));
+    postgrest.users.set(OWNER, null);
+    const failed = await exportData(instance, { authorization: `Bearer ${token}` });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.body).not.toContain(FAKE_USER_EMAIL);
   });
 
   test("o boot monta as duas rotas: 401 com no-store sem token, sem tocar o banco nem o Redis", async () => {

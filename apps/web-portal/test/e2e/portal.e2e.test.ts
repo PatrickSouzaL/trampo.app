@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { COOKIE_NAMES } from "../../src/server/cookies";
 import { NOTICES } from "../../src/server/notices";
+import { PRIVACY_LINK_TEXT, PRIVACY_PAGE } from "../../src/server/privacy";
 import { GOTRUE_CANARIES } from "../support/fake-gotrue";
 import { SEAL_KID, cspMessages, openTab, secretsIn, startStack, type Stack, type Tab } from "./support/stack";
 
@@ -123,6 +124,20 @@ describe("portal no Edge (ADR-027 §7)", () => {
     // `redirect_to` com query levaria o código ao Site URL, nunca ao portal.
     expect(tab.urls.some((url) => url.startsWith(`${stack.portal}/auth/retorno?`) && [...new URL(url).searchParams.keys()].join() === "code")).toBe(true);
     expect(tab.urls.some((url) => url.includes("site-url.invalid"))).toBe(false);
+  });
+
+  it("(p) a política de privacidade pelo link do rodapé: sem sessão, sem cookie, as seções do catálogo e nenhum bloqueio de CSP", async () => {
+    await tab.page.goto(`${stack.portal}/`);
+    await tab.page.locator("footer").getByRole("link", { name: PRIVACY_LINK_TEXT }).click();
+    await tab.page.waitForURL((url) => url.pathname === "/privacidade", { timeout: 10_000 });
+    expect(await tab.page.getByRole("heading", { level: 1 }).innerText()).toBe(PRIVACY_PAGE.titulo);
+    for (const section of PRIVACY_PAGE.secoes) {
+      expect(await tab.page.locator(`[data-privacidade="${section.id}"] li`).count(), section.id).toBe(section.itens.length);
+    }
+    expect(await tab.page.locator("form").count()).toBe(0);
+    expect(await tab.context.cookies(stack.portal)).toEqual([]);
+    await tab.page.getByRole("link", { name: PRIVACY_PAGE.voltar }).click();
+    await tab.page.waitForURL((url) => url.pathname === "/", { timeout: 10_000 });
   });
 
   it("(a) login pelo Google", async () => {

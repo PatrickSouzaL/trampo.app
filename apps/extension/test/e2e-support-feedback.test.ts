@@ -12,7 +12,7 @@ import { ANALYSIS_FEEDBACK_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { buildAuthorizeUrl } from "../src/auth/authorize-url";
-import { createPkcePair, createState } from "../src/auth/pkce";
+import { createPkcePair } from "../src/auth/pkce";
 import { FEEDBACK_SCRIPTS, FakeScriptSchema, createFakeAuth } from "./e2e/support/fake-auth";
 import { type FakeEnvironment, type Handler, createFakeEnvironment } from "./e2e/support/fake-servers";
 import { REPORT } from "./fixtures/stream";
@@ -35,7 +35,7 @@ const bearer = (token: string) => `Bearer ${token}`;
 
 async function login(auth: Pick<ReturnType<typeof createFakeAuth>, "authorize" | "exchange">) {
   const { verifier, challenge } = await createPkcePair();
-  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: "https://localhost:47444", provider: "github", redirectUri: REDIRECT, state: createState(), challenge }));
+  const url = new URL(buildAuthorizeUrl({ supabaseOrigin: "https://localhost:47444", provider: "github", redirectUri: REDIRECT, challenge }));
   const code = String(new URL(String(auth.authorize(url.searchParams).location)).searchParams.get("code"));
   return AuthSessionResponseSchema.parse(auth.exchange({ schemaVersion: 1, authCode: code, codeVerifier: verifier }).body);
 }

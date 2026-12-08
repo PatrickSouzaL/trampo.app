@@ -16,6 +16,7 @@ export {
   CACHE_POLICY,
   CacheConfigError,
   extractorVersionTag,
+  promptOfExtractorVersion,
   type ExtractorVersionParts,
 } from "./cache/cache-policy.js";
 export {
@@ -51,6 +52,16 @@ export {
   AnalysisFeedbackService,
   type AnalysisFeedbackServiceDeps,
 } from "./feedback/analysis-feedback-service.js";
+export {
+  FEEDBACK_NO_META,
+  FEEDBACK_PROMPT_VERSIONS,
+  FEEDBACK_SIGNAL_POLICY,
+  FeedbackMetaSchema,
+  feedbackMetaOf,
+  parseFeedbackMeta,
+  type FeedbackMeta,
+} from "./feedback/feedback-signal.js";
+export type { FeedbackMetaWrite, FeedbackSignalStore, FeedbackVote } from "./ports/feedback-signal-store.js";
 export {
   FEEDBACK_SAVE_OUTCOMES,
   type AnalysisFeedbackEntry,
@@ -169,6 +180,7 @@ export type {
   AccountSubject,
   AnalysisHistoryChange,
 } from "./ports/account-store.js";
+export type { AccountIdentityRead, AccountIdentityReader } from "./ports/account-identity.js";
 export type {
   CriteriaLookup,
   CriteriaReader,
@@ -182,6 +194,9 @@ export type { RateLimitClass, RateLimitDecision, RateLimiter, RateLimitSubject }
 export {
   AUTH_OPERATIONS,
   AUTH_RESULTS,
+  ACCOUNT_OPERATIONS,
+  ACCOUNT_RESULTS,
+  AccountEventSchema,
   AnalysisCacheStatusSchema,
   AnalysisEventSchema,
   AnalysisFeedbackEventSchema,
@@ -192,6 +207,7 @@ export {
   TELEMETRY_GUARD_NORMALIZATION_MAX,
   TELEMETRY_STEPS_MAX,
   TelemetryEventSchema,
+  type AccountEvent,
   type AnalysisCacheStatus,
   type AnalysisEvent,
   type AnalysisFeedbackEvent,

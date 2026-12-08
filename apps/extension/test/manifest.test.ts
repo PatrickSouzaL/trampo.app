@@ -198,6 +198,14 @@ describe.each(["fechado", "completo"] as const)("manifest.json de produção (bu
     expect(manifest()["action"]).not.toHaveProperty("default_popup");
   });
 
+  test("ícones: os quatro tamanhos da loja, nos PNGs copiados de public/icon (sessão 43)", () => {
+    expect(manifest()["icons"]).toEqual({ "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" });
+    for (const size of [16, 32, 48, 128]) {
+      const built = readFileSync(join(work, name, "chrome-mv3", "icon", `${size}.png`));
+      expect(built.equals(readFileSync(new URL(`../public/icon/${size}.png`, import.meta.url))), String(size)).toBe(true);
+    }
+  });
+
   test("externally_connectable declarado e vazio (omitir liberaria todas as extensões, D-H7)", () => {
     expect(manifest()["externally_connectable"]).toEqual({ ids: [], matches: [] });
   });
@@ -467,6 +475,12 @@ describe("pacote da loja (store/store-package.ts) sobre o build de produção", 
     expect(storeManifestJson["key"]).toBeUndefined();
     expect(storeManifestJson["permissions"]).toEqual(get("completo").manifest["permissions"]);
     expect(packed.has("background.js")).toBe(true);
+    // Os ícones (sessão 43): o WXT os acha em public/icon, e o pacote leva os mesmos bytes dos PNGs versionados.
+    const icons = { "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" };
+    expect(storeManifestJson["icons"]).toEqual(icons);
+    for (const path of Object.values(icons)) {
+      expect(packed.get(path)?.bytes.equals(readFileSync(new URL(`../public/${path}`, import.meta.url))), path).toBe(true);
+    }
   });
 
   test("o build fechado (sem a origem da API) é recusado e não grava zip", () => {

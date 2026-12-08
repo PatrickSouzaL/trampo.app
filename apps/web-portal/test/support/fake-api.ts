@@ -26,6 +26,9 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+/** O e-mail da identidade na exportação simulada (F1-PORTAL-05), montado em tempo de execução. */
+export const FAKE_API_EMAIL = ["dono", "exemplo.invalid"].join("@");
+
 import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { AnalysisFeedbackParamsSchema, AnalysisFeedbackRequestSchema } from "@trampo/contracts/api";
 import {
@@ -237,8 +240,10 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     }
     if (exporting) {
       const document = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         exportedAt: new Date().toISOString(),
+        // F1-PORTAL-05: a identidade que a API lê do GoTrue; o e-mail nasce em tempo de execução (cuidado 35).
+        identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" },
         criteria: rows.get(owner) ?? null,
         analyses,
         analysesTruncated: false,

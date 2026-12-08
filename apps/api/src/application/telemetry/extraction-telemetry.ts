@@ -90,8 +90,13 @@ export const METRIC_CATALOG = {
   auth_logout_total: { type: "counter", labels: ["resultado"] },
   // ADR-031 D7 (F1-API-06): a gravação da linha mínima, só com o resultado.
   analysis_record_total: { type: "counter", labels: ["outcome"] },
-  // ADR-031 D7 (F1-API-06): a avaliação gravada, só com o agreement.
-  analysis_feedback_total: { type: "counter", labels: ["agreement"] },
+  // ADR-031 D7 e §7.11 (F1-OBS-04): o 1º voto de cada análise, pelo motivo (o enum, ou `sem_motivo`).
+  analysis_feedback_total: { type: "counter", labels: ["agreement", "reason"] },
+  // ADR-031 §7.11 (F1-OBS-04): o 1º voto pela plataforma e pela versão do prompt que só a API escreveu (`sem_meta` fora
+  // da taxa). A taxa de discordo de um rótulo é discordo / (concordo + discordo) nas linhas do resumo.
+  feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
+  // ADR-029 §7 P4 (F1-PORTAL-05): cada operação da conta com o resultado (no máximo 12 séries).
+  account_total: { type: "counter", labels: ["operation", "result"] },
 } as const;
 export type MetricName = keyof typeof METRIC_CATALOG;
 
@@ -121,11 +126,17 @@ export function telemetryMetricSamples(event: TelemetryEvent): MetricSample[] {
       return analysisRecordSamples(event);
     case "analysis_feedback":
       return analysisFeedbackSamples(event);
+    case "account":
+      return [{ name: "account_total", labels: { operation: event.operation, result: event.result }, value: 1 }];
   }
 }
 
 function analysisFeedbackSamples(event: AnalysisFeedbackEvent): MetricSample[] {
-  return [{ name: "analysis_feedback_total", labels: { agreement: event.agreement }, value: 1 }];
+  const { agreement, platform, prompt } = event;
+  return [
+    { name: "feedback_total", labels: { agreement, platform, prompt }, value: 1 },
+    { name: "analysis_feedback_total", labels: { agreement, reason: event.reason ?? "sem_motivo" }, value: 1 },
+  ];
 }
 
 function analysisRecordSamples(event: AnalysisRecordEvent): MetricSample[] {

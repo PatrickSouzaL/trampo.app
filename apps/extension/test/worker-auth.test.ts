@@ -141,9 +141,10 @@ describe("createWorkerAuth", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T0);
     vi.spyOn(fakeBrowser.identity, "getRedirectURL").mockReturnValue(REDIRECT);
+    // Como o GoTrue com a Redirect URL exata (ADR-004, emenda da sessão 42): o retorno é o `redirect_to` com o código.
     const launch = vi.spyOn(fakeBrowser.identity, "launchWebAuthFlow").mockImplementation(async ({ url }) => {
-      const redirectTo = new URL(new URL(url).searchParams.get("redirect_to") ?? "");
-      return `${REDIRECT}?code=${CODE}&st=${redirectTo.searchParams.get("st") ?? ""}`;
+      const redirectTo = new URL(url).searchParams.get("redirect_to");
+      return redirectTo === REDIRECT ? `${redirectTo}?code=${CODE}` : "https://site.exemplo.test/?code=fora-da-lista";
     });
     const fetch = vi.fn(async (_input: string, _init: RequestInit) =>
       new Response(JSON.stringify({ schemaVersion: 1, accessToken: TOKEN, refreshToken: ENVELOPE, expiresIn: 900 }), { status: 200 }),

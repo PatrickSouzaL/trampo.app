@@ -167,7 +167,9 @@ describe("avisos e textos da conta (ADR-029 D9)", () => {
     expect(ACCOUNT_PAGE_TEXTS.excluirInstrucao).toBe("Para confirmar, digite a frase: excluir minha conta");
     expect(ACCOUNT_PAGE_TEXTS.excluirSemVolta).toBe("Não há como desfazer. Se você entrar de novo depois, será uma conta nova e vazia.");
     expect(ACCOUNT_PAGE_TEXTS.excluirPrazo).toContain("15 minutos");
-    expect(ACCOUNT_PAGE_TEXTS.exportarFora).toMatch(/e-mail/);
+    // F1-PORTAL-05: o e-mail e os provedores entram no arquivo; o nome e a foto do IdP ficam fora.
+    expect(ACCOUNT_PAGE_TEXTS.exportar).toMatch(/e-mail, os provedores de login e a data da conta/);
+    expect(ACCOUNT_PAGE_TEXTS.exportarFora).toMatch(/nome e a foto/);
     expect(ACCOUNT_PAGE_TEXTS.loginAntigo).toContain("10 minutos");
     for (const text of [...Object.values(ACCOUNT_NOTICES), ...Object.values(ACCOUNT_PAGE_TEXTS)]) {
       expect(text).not.toMatch(/[<>]|https?:/);

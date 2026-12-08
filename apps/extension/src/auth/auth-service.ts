@@ -1,9 +1,11 @@
 // Sessão no Service Worker (ADR-004 D3, D11 e D12): login com PKCE, renovação preguiçosa e logout. O token
 // só circula entre o storage.session (pelo authSessionStore), este módulo e o api-client. O painel recebe só
-// a SessaoView, por callback, e o log só motivos da lista fechada do D3: nunca código, verifier, `state`,
-// token, envelope, URL nem texto de resposta (T23).
+// a SessaoView, por callback, e o log só motivos da lista fechada do D3: nunca código, verifier, token,
+// envelope, URL nem texto de resposta (T23).
 // F1-EXT-07 (revisão adversarial de auth): o 401 da análise só vale para a sessão do token que o levou (E-02), e a
 // sessão que a troca cria depois de um "Sair" é encerrada no servidor em melhor esforço (E-03).
+// F1-AUTH-02 (ADR-004, emenda da sessão 42, A2 a A5): sem `state`, o que prende o retorno ao fluxo é a janela do
+// launchWebAuthFlow, o verifier desta tentativa (um fluxo por vez, prazo de 5 min) e o PKCE imposto pelo GoTrue.
 import { ApiErrorSchema } from "@trampo/contracts/api";
 import { AUTH_ROUTES, AUTH_SCHEMA_VERSION, type AuthSessionResponse, AuthSessionResponseSchema } from "@trampo/contracts/auth";
 
@@ -12,7 +14,7 @@ import type { AuthProvider, SessaoView } from "../messaging/protocol";
 import type { SessionStore } from "../messaging/session-store";
 import { type AuthCodeSource, obtainRedirectSafely } from "./auth-code-source";
 import { buildAuthorizeUrl } from "./authorize-url";
-import { type PkceCrypto, createPkcePair, createState } from "./pkce";
+import { type PkceCrypto, createPkcePair } from "./pkce";
 import { parseAuthRedirect } from "./redirect";
 import type { StoredSession, StoredSessionSchema } from "./session-schema";
 
@@ -140,7 +142,6 @@ interface Attempt {
 
 interface Prepared {
   readonly redirectUri: string;
-  readonly state: string;
   readonly authorizeUrl: string;
   readonly verifier: string;
 }
@@ -183,8 +184,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     try {
       const redirectUri = deps.codeSource.redirectUri();
       const { verifier, challenge } = await createPkcePair(deps.crypto);
-      const state = createState(deps.crypto);
-      return { redirectUri, state, verifier, authorizeUrl: buildAuthorizeUrl({ supabaseOrigin, provider, redirectUri, state, challenge }) };
+      return { redirectUri, verifier, authorizeUrl: buildAuthorizeUrl({ supabaseOrigin, provider, redirectUri, challenge }) };
     } catch {
       // Origem fora da forma ou sem `crypto.subtle`: o ambiente não tem o que o login precisa.
       return undefined;
@@ -229,13 +229,13 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
 
     const redirect = await obtainRedirectSafely(deps.codeSource, { authorizeUrl: prepared.authorizeUrl, redirectUri: prepared.redirectUri });
     const verifier = a.verifier;
-    // Retorno depois do prazo: o verifier já foi apagado, e o código não é trocado.
+    // Retorno depois do prazo: o verifier já foi apagado, e o código não é trocado (A5: sem `state`, é o que o descarta).
     if (verifier === undefined) return;
     if (!redirect.ok) {
       finish(a, NAO_LOGADO, "auth_fluxo_cancelado");
       return;
     }
-    const parsed = parseAuthRedirect(redirect.url, prepared.redirectUri, prepared.state);
+    const parsed = parseAuthRedirect(redirect.url, prepared.redirectUri);
     if (!parsed.ok) {
       if (parsed.motivo === "cancelado") finish(a, NAO_LOGADO, "auth_fluxo_cancelado");
       else finish(a, FALHA_INTERNA, "auth_retorno_recusado");

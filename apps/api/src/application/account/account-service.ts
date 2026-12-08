@@ -4,8 +4,9 @@
 //
 // - Exclusão: `indisponivel` NÃO prova que nada foi apagado; sem nova tentativa aqui. `ja_excluida` conta como
 //   `excluida` (repetir o pedido é seguro).
-// - Exportação: falha fechada. Se os critérios ou as listas não vierem, não sai documento nenhum: nunca um arquivo
-//   pela metade parecendo completo. O documento é reparseado pelo AccountExportSchema antes de sair.
+// - Exportação: falha fechada. Se os critérios, as listas ou a identidade (F1-PORTAL-05, ADR-029 §7 P3: o e-mail, os
+//   provedores e a data da conta, lidos com o Bearer do próprio usuário) não vierem, não sai documento nenhum: nunca um
+//   arquivo pela metade parecendo completo. O documento é reparseado pelo AccountExportSchema antes de sair.
 // - A opção do histórico (ADR-031 §7.2 D6.5): a leitura revalidada pelo AccountSettingsSchema (falha nunca vira
 //   "desligada"); ligar e desligar só com o booleano exato, e só a palavra do pedido confirma. `indisponivel` NÃO
 //   prova que nada mudou (desligar pode ter apagado depois do prazo).
@@ -22,9 +23,11 @@ import {
   AccountDeleteResultSchema,
   AccountExportSchema,
   AccountSettingsSchema,
+  ACCOUNT_EXPORT_SCHEMA_VERSION,
   ACCOUNT_SCHEMA_VERSION,
   ExportedAnalysisSchema,
   ExportedFeedbackSchema,
+  ExportedIdentitySchema,
 } from "@trampo/contracts/account";
 import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
@@ -40,8 +43,10 @@ import type {
   AccountSubject,
   AnalysisHistoryChange,
 } from "../ports/account-store.js";
+import type { AccountIdentityRead, AccountIdentityReader } from "../ports/account-identity.js";
 import type { Clock } from "../ports/clock.js";
 import type { CriteriaLookup, CriteriaReader } from "../ports/criteria-repository.js";
+import type { AccountEvent, Telemetry } from "../ports/telemetry.js";
 import { withDeadline } from "../shared/with-deadline.js";
 import { RAW_TIMESTAMP, decodeAnalysesCursor, encodeAnalysesCursor } from "./analyses-cursor.js";
 
@@ -49,6 +54,8 @@ import { RAW_TIMESTAMP, decodeAnalysesCursor, encodeAnalysesCursor } from "./ana
 export const ACCOUNT_SERVICE_POLICY = {
   /** A exclusão apaga em cascata: mais folga que o 1 s dos critérios. O cliente HTTP da conta fica logo abaixo. */
   deleteTimeoutMs: 2_000,
+  /** A identidade na exportação (ADR-029 §7 P2): uma leitura curta no GoTrue, com o Bearer do próprio usuário. */
+  identityTimeoutMs: 1_500,
   /** As duas listas inteiras, em até 10 páginas cada (ADR-031 D5): falha de qualquer página derruba a exportação. */
   recordsTimeoutMs: 10_000,
   /** A leitura da opção do histórico (ADR-031 §7.2 D6.5): um `select` de uma linha. */
@@ -75,9 +82,13 @@ export interface AccountServiceDeps {
   readonly store: AccountStore;
   /** O mesmo CriteriaGuard das rotas de critérios: ele já tem prazo e revalidação próprios. */
   readonly criteria: CriteriaReader;
+  /** O e-mail, os provedores e a data da conta, do serviço de autenticação (F1-PORTAL-05). */
+  readonly identity: AccountIdentityReader;
   readonly clock: Clock;
   /** Relógio de parede, em milissegundos, para o `exportedAt`. */
   readonly now: () => number;
+  /** O evento `account` de cada operação (F1-PORTAL-05 P4). O `composeApp` sempre passa a do processo. */
+  readonly telemetry?: Telemetry;
 }
 
 const SubjectSchema = z.strictObject({
@@ -120,6 +131,14 @@ const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable:
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const CRITERIA_UNAVAILABLE: CriteriaLookup = { found: false, unavailable: true };
 const EXPORT_UNAVAILABLE: AccountExportOutcome = { ok: false };
+const IDENTITY_UNAVAILABLE: AccountIdentityRead = { ok: false };
+
+/** A porta é de outra camada: só a identidade na forma exata do contrato vale (P-2). */
+function revalidateIdentity(read: unknown): AccountIdentityRead {
+  if (typeof read !== "object" || read === null || (read as { ok?: unknown }).ok !== true) return IDENTITY_UNAVAILABLE;
+  const identity = ExportedIdentitySchema.safeParse((read as { identity?: unknown }).identity);
+  return identity.success ? { ok: true, identity: identity.data } : IDENTITY_UNAVAILABLE;
+}
 
 function revalidateDeletion(value: unknown): AccountDeletion {
   const parsed = DeletionSchema.safeParse(value);
@@ -153,8 +172,38 @@ export class AccountService {
     this.#deps = deps;
   }
 
-  /** Apaga a conta do dono do token. O `signal` de quem chama não entra: o prazo e o aborto são daqui. */
+  /** Uma operação da conta na telemetria; a contabilidade nunca derruba nada (ADR-010 D5). */
+  #count(operation: AccountEvent["operation"], result: AccountEvent["result"]): void {
+    try {
+      this.#deps.telemetry?.record({ kind: "account", operation, result });
+    } catch {
+      // Nada: o resultado da operação já está decidido.
+    }
+  }
+
+  /** Apaga a conta do dono do token, e conta a operação. */
   async delete(subject: AccountSubject): Promise<AccountDeleteOutcome> {
+    const outcome = await this.#delete(subject);
+    this.#count("excluir", outcome === "excluida" ? "ok" : outcome === "login_antigo" ? "recusado" : "indisponivel");
+    return outcome;
+  }
+
+  /** Liga ou desliga o histórico, e conta a operação. */
+  async setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
+    const outcome = await this.#setAnalysisHistory(subject, enabled);
+    this.#count(enabled ? "historico_ligar" : "historico_desligar", outcome === "indisponivel" ? "indisponivel" : "ok");
+    return outcome;
+  }
+
+  /** O documento da exportação, ou nada; e conta a operação. */
+  async export(subject: AccountSubject): Promise<AccountExportOutcome> {
+    const outcome = await this.#export(subject);
+    this.#count("exportar", outcome.ok ? "ok" : "indisponivel");
+    return outcome;
+  }
+
+  /** Apaga a conta do dono do token. O `signal` de quem chama não entra: o prazo e o aborto são daqui. */
+  async #delete(subject: AccountSubject): Promise<AccountDeleteOutcome> {
     const input = SubjectSchema.safeParse(subject);
     if (!input.success) return "indisponivel";
     const { store, clock } = this.#deps;
@@ -183,7 +232,7 @@ export class AccountService {
   }
 
   /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Só o booleano exato chega à porta. */
-  async setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
+  async #setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
     const input = SubjectSchema.safeParse(subject);
     if (!input.success || typeof enabled !== "boolean") return "indisponivel";
     const { store, clock } = this.#deps;
@@ -228,11 +277,11 @@ export class AccountService {
   }
 
   /** O documento da exportação, ou nada. */
-  async export(subject: AccountSubject): Promise<AccountExportOutcome> {
+  async #export(subject: AccountSubject): Promise<AccountExportOutcome> {
     const input = SubjectSchema.safeParse(subject);
     if (!input.success) return EXPORT_UNAVAILABLE;
-    const { store, criteria, clock, now } = this.#deps;
-    const [lookup, records] = await Promise.all([
+    const { store, criteria, identity: identityReader, clock, now } = this.#deps;
+    const [lookup, records, identity] = await Promise.all([
       // A porta dos critérios nunca rejeita (é o CriteriaGuard); se rejeitar ou lançar, é banco fora do ar.
       Promise.resolve()
         .then(() => criteria.load(input.data))
@@ -243,14 +292,21 @@ export class AccountService {
         (signal) => store.records(input.data, signal).then(revalidateRecords),
         RECORDS_UNAVAILABLE,
       ),
+      withDeadline(
+        clock,
+        ACCOUNT_SERVICE_POLICY.identityTimeoutMs,
+        (signal) => identityReader.read(input.data.accessToken, signal).then(revalidateIdentity),
+        IDENTITY_UNAVAILABLE,
+      ),
     ]);
     // "Não configurou" é `null` no arquivo; "indisponível" derruba a exportação inteira.
     if (!lookup.found && lookup.unavailable === true) return EXPORT_UNAVAILABLE;
-    if (!records.found) return EXPORT_UNAVAILABLE;
+    if (!records.found || !identity.ok) return EXPORT_UNAVAILABLE;
     try {
       const document = AccountExportSchema.safeParse({
-        schemaVersion: ACCOUNT_SCHEMA_VERSION,
+        schemaVersion: ACCOUNT_EXPORT_SCHEMA_VERSION,
         exportedAt: new Date(now()).toISOString(),
+        identity: identity.identity,
         criteria: lookup.found ? lookup.criteria : null,
         analyses: records.analyses,
         analysesTruncated: records.analysesTruncated,

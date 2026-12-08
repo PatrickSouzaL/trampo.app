@@ -1,7 +1,7 @@
 // S-1: extração com provedores reais (BACKLOG S-1; plano estratificado de 2026-10-24).
 // S1_MODE=plan|smoke|run|report|diag|effect|noise (effect: Trilha A3, efeito da stack na nota, sem rede; noise: Trilha A4, o p3 repetido); S1_PROVIDERS=groq,cloudflare_workers_ai; S1_MAX_ITEMS limita as chamadas por provedor.
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildPlan, differs, loadSpikeCases, sweepCases } from "./cases.js";
 import { readSpikeEnv, requireVar } from "./env.js";
@@ -18,6 +18,7 @@ import { OUT_DIR, noisePath, readAllRows, readRows, resultsPath, type ResultRow 
 import { EXTRACTION_PROMPT_VERSION } from "../../../apps/api/src/application/llm/extraction-prompt.js";
 import { LLM_OUTPUT_GUARD_VERSION } from "../../../apps/api/src/application/llm/llm-output-guard.js";
 import { WORKERS_AI_DEFAULT_MODEL } from "../../../apps/api/src/infrastructure/llm/cloudflare-workers-ai-extractor.js";
+import { CassetteSchema } from "../../src/gate/cassette.js";
 
 const mode = process.env["S1_MODE"] ?? "plan";
 const wanted = (process.env["S1_PROVIDERS"] ?? "groq,cloudflare_workers_ai").split(",");
@@ -27,6 +28,12 @@ const only = process.env["S1_ONLY"];
 const maxItems = Number(process.env["S1_MAX_ITEMS"] ?? (mode === "smoke" ? "1" : "1000"));
 /** S1_BUDGETS=6000: só esses orçamentos (a rodada de aceite do p2 não refaz a varredura de 4k/8k). */
 const budgets = process.env["S1_BUDGETS"]?.split(",").map(Number);
+/** S1_EFFECT_CASSETTE=<nome em evals/gate/cassettes>: a A3 sobre um cassete gravado do gate (HITL-053), sem rede nem cota. */
+const effectCassetteName = process.env["S1_EFFECT_CASSETTE"];
+const effectCassette =
+  mode === "effect" && effectCassetteName !== undefined
+    ? CassetteSchema.parse(JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "gate", "cassettes", basename(effectCassetteName)), "utf8")))
+    : null;
 
 const cases = loadSpikeCases();
 const byId = new Map(cases.map((c) => [c.golden.id, c] as const));
@@ -181,7 +188,10 @@ describe(`S-1 (${mode})`, () => {
   describe.runIf(mode === "effect")("A3: efeito da stack na nota (HITL-031 1A)", () => {
     const engine = new ScoringEngine();
     const personas = PERSONAS.map((p) => ({ id: p.id, criteria: toUserCriteria(p) }));
-    const p3 = readRows(resultsPath("p3", "g4")).filter((r) => r.provider === "groq" && r.variant === "nao_estrito" && r.budget === 6_000 && r.facts !== null);
+    const p3: readonly Pick<ResultRow, "caseId" | "facts">[] =
+      effectCassette === null
+        ? readRows(resultsPath("p3", "g4")).filter((r) => r.provider === "groq" && r.variant === "nao_estrito" && r.budget === 6_000 && r.facts !== null)
+        : effectCassette.entries.filter((e) => e.facts !== null);
     const items = p3.map((r) => {
       const c = byId.get(r.caseId);
       if (c === undefined || r.facts === null) throw new Error(`linha sem caso: ${r.caseId}`);
@@ -226,7 +236,10 @@ describe(`S-1 (${mode})`, () => {
         trilha: "A3",
         generatedAt: new Date().toISOString(),
         engineVersion: ENGINE_VERSION,
-        source: { versions: "p3-g4", provider: "groq", variant: "nao_estrito", budget: 6_000, cases: items.length },
+        source:
+          effectCassette === null
+            ? { versions: "p3-g4", provider: "groq", variant: "nao_estrito", budget: 6_000, cases: items.length }
+            : { versions: "p3-g4", provider: effectCassette.provider, cassette: effectCassette.recordedBy, cases: items.length },
         method: {
           isolation: "fatos do gabarito (expected) nos dois lados; só stackRequired e stackNiceToHave trocados pelos do LLM",
           provenance: "llm em todos os campos, llmExtracted true",
@@ -258,7 +271,7 @@ describe(`S-1 (${mode})`, () => {
       });
       expect([...strings].filter((s) => terms.has(s))).toEqual([]);
       mkdirSync(OUT_DIR, { recursive: true });
-      writeFileSync(join(OUT_DIR, "s1-effect.json"), `${serialized}
+      writeFileSync(join(OUT_DIR, effectCassette === null ? "s1-effect.json" : `s1-effect.${effectCassette.provider}.json`), `${serialized}
 `, "utf8");
 
       console.log(`A3: ${String(total.bandChanged)}/${String(total.pairs)} pares mudam de faixa (${(100 * total.bandChangedRate).toFixed(2)}%; gate ${String(100 * BAND_CHANGE_GATE)}%) → ${report.gate.passed ? "APROVADO" : "REPROVADO"}`);

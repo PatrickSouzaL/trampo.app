@@ -64,7 +64,7 @@ function harness(options: { readonly settings?: Behavior; readonly page?: Behavi
       return respond(options.page ?? { kind: "valor", value: { found: true, rows: rows(2) } }, signal);
     },
   };
-  const service = new AccountService({ store, criteria: { load: unused }, clock, now: () => 0 });
+  const service = new AccountService({ store, criteria: { load: unused }, identity: { read: unused }, clock, now: () => 0 });
   const analyses = (subject: AccountSubject, cursor: string | undefined) => clock.run(service.analyses(subject, cursor));
   return { clock, calls, service, analyses };
 }

@@ -11,6 +11,7 @@ import { ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 
+import { createGotrueUserReader } from "../../src/infrastructure/supabase/gotrue-user-reader.js";
 import { AccountService } from "../../src/application/index.js";
 import { ACCOUNT_POSTGREST_CLIENT } from "../../src/composition/compose-app.js";
 import { ACCOUNT_EXPORT_PAGE_ROWS, createSupabaseAccountStore } from "../../src/infrastructure/persistence/supabase-account-store.js";
@@ -76,17 +77,24 @@ describe("exportação paginada contra o PostgREST real (ADR-031 D5)", () => {
     expect(records.feedbackTruncated).toBe(false);
   });
 
-  test("pelo AccountService (o prazo de 10 s e o schema do contrato): o documento inteiro", async () => {
+  test("pelo AccountService (o prazo de 10 s e o schema do contrato): o documento inteiro, com a identidade do GoTrue real", async () => {
     const service = new AccountService({
       store: store(),
       criteria: { load: async () => ({ found: false }) },
+      // F1-PORTAL-05 (P-1 e P-2): o GoTrue da CLI com o Bearer do próprio usuário e a publishable, nunca a secret.
+      identity: createGotrueUserReader({ url: new URL("/", stack.apiUrl), publishableKey: stack.publishableKey }),
       clock: systemClock,
       now: () => Date.now(),
     });
     const outcome = await service.export({ userId: user.userId, accessToken: user.accessToken });
     if (!outcome.ok) throw new Error("a exportação falhou");
+    expect(outcome.document.schemaVersion).toBe(2);
     expect(outcome.document.analyses).toHaveLength(TOTAL);
     expect(outcome.document.feedback).toHaveLength(TOTAL);
     expect(outcome.document.criteria).toBeNull();
+    // O usuário do teste entrou por e-mail e senha: o provedor `email` do GoTrue sai como `outro`.
+    expect(outcome.document.identity.email).toMatch(/^trampo-db-[0-9a-f-]{36}@example[.]com$/);
+    expect(outcome.document.identity.providers).toEqual(["outro"]);
+    expect(Object.keys(outcome.document.identity).sort()).toEqual(["createdAt", "email", "providers"]);
   });
 });

@@ -22,7 +22,7 @@ import { SEAL_PURPOSES, createSealer } from "../../src/server/seal";
 import { createPortalAuth, type PortalAuth, type Redirect } from "../../src/server/session";
 import { createAccessTokenVerifier } from "../../src/server/verifier";
 import { SALARY_CANARY, SALARY_CANARY_TEXT, fullCriteria } from "../support/criteria-fixtures";
-import { apiErrorBody, startFakeApi, type FakeApi, type FakeApiMode } from "../support/fake-api";
+import { FAKE_API_EMAIL, apiErrorBody, startFakeApi, type FakeApi, type FakeApiMode } from "../support/fake-api";
 import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "../support/fake-gotrue";
 
 const PUBLISHABLE = ["sb", "publishable", "d".repeat(24)].join("_");
@@ -150,7 +150,7 @@ describe("cliente: exportAccount (GET /v1/account/export)", () => {
     api.analyses.push(analysis);
     api.feedback.push(feedback);
     const result = await client.exportAccount(accessOf(session));
-    expect(result.ok && result.document).toMatchObject({ schemaVersion: 1, criteria: fullCriteria(), analyses: [analysis], feedback: [feedback], analysesTruncated: false, feedbackTruncated: false });
+    expect(result.ok && result.document).toMatchObject({ schemaVersion: 2, identity: { email: FAKE_API_EMAIL, providers: ["github"] }, criteria: fullCriteria(), analyses: [analysis], feedback: [feedback], analysesTruncated: false, feedbackTruncated: false });
     expect(result.ok && AccountExportSchema.safeParse(result.document).success).toBe(true);
     const [request] = api.requests;
     expect(api.requests).toHaveLength(1);
@@ -169,9 +169,11 @@ describe("cliente: exportAccount (GET /v1/account/export)", () => {
     ["429", { kind: "responde", status: 429, code: "LIMITE_DE_TAXA", retryAfter: 9 }, "nao_recebido"],
     ["503", { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" }, "nao_recebido"],
     ["200 fora do contrato", { kind: "responde", status: 200, body: JSON.stringify({ schemaVersion: 1 }) }, "nao_recebido"],
-    ["200 com chave a mais (o e-mail)", { kind: "responde", status: 200, body: JSON.stringify({ schemaVersion: 1, exportedAt: "2026-11-15T12:00:00.000Z", criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false, email: "x@exemplo.invalid" }) }, "nao_recebido"],
+    ["200 com chave a mais (o e-mail fora da identidade)", { kind: "responde", status: 200, body: JSON.stringify({ schemaVersion: 2, exportedAt: "2026-11-15T12:00:00.000Z", identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" }, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false, email: FAKE_API_EMAIL }) }, "nao_recebido"],
+    ["200 na versão 1 (sem a identidade)", { kind: "responde", status: 200, body: JSON.stringify({ schemaVersion: 1, exportedAt: "2026-11-15T12:00:00.000Z", criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false }) }, "nao_recebido"],
+    ["200 com o nome do IdP na identidade", { kind: "responde", status: 200, body: JSON.stringify({ ...{ schemaVersion: 2, exportedAt: "2026-11-15T12:00:00.000Z", identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" }, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false }, identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z", name: "Pessoa" } }) }, "nao_recebido"],
     ["200 que não é JSON", { kind: "responde", status: 200, body: "<html/>", contentType: "text/html" }, "nao_recebido"],
-    ["201 com o documento", { kind: "responde", status: 201, body: JSON.stringify({ schemaVersion: 1, exportedAt: "2026-11-15T12:00:00.000Z", criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false }) }, "nao_recebido"],
+    ["201 com o documento", { kind: "responde", status: 201, body: JSON.stringify({ schemaVersion: 2, exportedAt: "2026-11-15T12:00:00.000Z", identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" }, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false }) }, "nao_recebido"],
     ["prazo", { kind: "trava" }, "nao_recebido"],
     ["resposta cortada", { kind: "corta" }, "nao_recebido"],
     ["redirecionamento", { kind: "redireciona", location: "http://127.0.0.1:1/" }, "nao_recebido"],
@@ -184,7 +186,7 @@ describe("cliente: exportAccount (GET /v1/account/export)", () => {
 
   it("o teto da exportação (ADR-031 D5): acima de 256 KiB passa, acima de 4 MiB não", async () => {
     const session = await login();
-    const document = { schemaVersion: 1, exportedAt: "2026-11-15T12:00:00.000Z", criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false };
+    const document = { schemaVersion: 2, exportedAt: "2026-11-15T12:00:00.000Z", identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" }, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false };
     const padded = (bytes: number): string => JSON.stringify(document) + " ".repeat(bytes);
     api.mode = { kind: "responde", status: 200, body: padded(300 * 1024) };
     expect((await client.exportAccount(accessOf(session))).ok).toBe(true);

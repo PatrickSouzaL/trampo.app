@@ -128,7 +128,7 @@ describe("empates de microssegundo na fronteira das páginas (H4)", () => {
       const group = Math.ceil(index / 4);
       postgrest.analyses.push(analysisRow(index, `2026-11-15T09:00:00.123${String(group).padStart(3, "0")}+00:00`));
     }
-    const service = new AccountService({ store, criteria: { load: () => Promise.reject(new Error("fora")) }, clock: systemClock, now: () => 0 });
+    const service = new AccountService({ store, criteria: { load: () => Promise.reject(new Error("fora")) }, identity: { read: () => Promise.reject(new Error("fora")) }, clock: systemClock, now: () => 0 });
     const seen: string[] = [];
     let cursor: string | undefined;
     for (let pageIndex = 0; pageIndex < 5; pageIndex += 1) {
