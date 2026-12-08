@@ -159,8 +159,18 @@ export const AccountEventSchema = z.strictObject({
 export type AccountEvent = z.infer<typeof AccountEventSchema>;
 
 /**
+ * Uma entrada do JobFactsCache derrubada por "discordo" recorrente (F1-OBS-02; ADR-015, emenda da sessão 43): só o
+ * fato de ter acontecido. Nenhum id, vaga, hash, pseudônimo ou contagem (SR-12).
+ */
+export const CacheInvalidatedEventSchema = z.strictObject({
+  kind: z.literal("analysis_cache_invalidated"),
+});
+export type CacheInvalidatedEvent = z.infer<typeof CacheInvalidatedEventSchema>;
+
+/**
  * União fechada: um tipo novo de evento entra por ADR (ADR-010 D5; `analysis` pelo ADR-017 D5; `auth` pelo ADR-004 D8;
- * `analysis_record` e `analysis_feedback` pelo ADR-031 D7).
+ * `analysis_record` e `analysis_feedback` pelo ADR-031 D7; `account` pelo ADR-029 §7; `analysis_cache_invalidated`
+ * pelo ADR-015, emenda da sessão 43).
  */
 export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   LlmExtractionEventSchema,
@@ -169,8 +179,16 @@ export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   AnalysisRecordEventSchema,
   AnalysisFeedbackEventSchema,
   AccountEventSchema,
+  CacheInvalidatedEventSchema,
 ]);
-export type TelemetryEvent = LlmExtractionEvent | AnalysisEvent | AuthEvent | AnalysisRecordEvent | AnalysisFeedbackEvent | AccountEvent;
+export type TelemetryEvent =
+  | LlmExtractionEvent
+  | AnalysisEvent
+  | AuthEvent
+  | AnalysisRecordEvent
+  | AnalysisFeedbackEvent
+  | AccountEvent
+  | CacheInvalidatedEvent;
 
 export interface Telemetry {
   /** Nunca lança: a contabilidade não pode derrubar uma análise. */

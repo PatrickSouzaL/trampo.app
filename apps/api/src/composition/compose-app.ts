@@ -268,6 +268,16 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
         clock: systemClock,
         telemetry,
         signals,
+        // A invalidação do cache por "discordo" recorrente (ADR-015, emenda da sessão 43; F1-OBS-02): só com o cache
+        // (o LLM ligado). O pseudônimo é o HMAC com o pepper do rate limit, no domínio `voto` (I-3); a chave do cache é
+        // remontada com a versão do extrator deste servidor (I-6).
+        invalidation:
+          llm === null
+            ? null
+            : {
+                voterOf: (userId) => pseudonymizer.pseudonym("voto", userId),
+                cacheKeyOf: (textHash) => llm.cache.keyFor(textHash),
+              },
       }),
     },
     auth: authRoutes,

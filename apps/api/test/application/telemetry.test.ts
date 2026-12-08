@@ -12,6 +12,7 @@ import {
   AUTH_RESULTS,
   AccountEventSchema,
   AnalysisEventSchema,
+  CacheInvalidatedEventSchema,
   AnalysisFeedbackEventSchema,
   AnalysisRecordEventSchema,
   AuthEventSchema,
@@ -171,6 +172,7 @@ describe("TelemetryEventSchema (estrito)", () => {
       AnalysisRecordEventSchema,
       AnalysisFeedbackEventSchema,
       AccountEventSchema,
+      CacheInvalidatedEventSchema,
     ]);
   });
 
@@ -278,7 +280,17 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       analysis_feedback_total: { type: "counter", labels: ["agreement", "reason"] },
       feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
       account_total: { type: "counter", labels: ["operation", "result"] },
+      analysis_cache_invalidated_total: { type: "counter", labels: [] },
     });
+  });
+
+  test("evento analysis_cache_invalidated (F1-OBS-02): só o tipo, uma série sem rótulo, e nenhuma chave a mais", () => {
+    const event = { kind: "analysis_cache_invalidated" } as const;
+    expect(CacheInvalidatedEventSchema.parse(event)).toEqual(event);
+    expect(telemetryMetricSamples(event)).toEqual([{ name: "analysis_cache_invalidated_total", labels: {}, value: 1 }]);
+    for (const extra of [{ textHash: "ab".repeat(32) }, { voters: 3 }, { analysisId: "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d" }]) {
+      expect(TelemetryEventSchema.safeParse({ ...event, ...extra }).success).toBe(false);
+    }
   });
 
   test("evento account (F1-PORTAL-05 P4): as listas literais e uma série por operação e resultado", () => {

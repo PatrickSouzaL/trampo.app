@@ -13,6 +13,7 @@ export {
 } from "./analysis/analyze-job.js";
 export {
   CACHE_KEY_PREFIX,
+  jobFactsCacheKey,
   CACHE_POLICY,
   CacheConfigError,
   extractorVersionTag,
@@ -51,6 +52,7 @@ export {
   ANALYSIS_FEEDBACK_POLICY,
   AnalysisFeedbackService,
   type AnalysisFeedbackServiceDeps,
+  type CacheInvalidationDeps,
 } from "./feedback/analysis-feedback-service.js";
 export {
   FEEDBACK_NO_META,
@@ -61,7 +63,13 @@ export {
   parseFeedbackMeta,
   type FeedbackMeta,
 } from "./feedback/feedback-signal.js";
-export type { FeedbackMetaWrite, FeedbackSignalStore, FeedbackVote } from "./ports/feedback-signal-store.js";
+export type {
+  CacheFlag,
+  CacheInvalidation,
+  FeedbackMetaWrite,
+  FeedbackSignalStore,
+  FeedbackVote,
+} from "./ports/feedback-signal-store.js";
 export {
   FEEDBACK_SAVE_OUTCOMES,
   type AnalysisFeedbackEntry,
@@ -202,6 +210,7 @@ export {
   AnalysisFeedbackEventSchema,
   AnalysisRecordEventSchema,
   AuthEventSchema,
+  CacheInvalidatedEventSchema,
   LlmExtractionEventSchema,
   TELEMETRY_LATENCY_MAX_MS,
   TELEMETRY_GUARD_NORMALIZATION_MAX,
@@ -213,6 +222,7 @@ export {
   type AnalysisFeedbackEvent,
   type AnalysisRecordEvent,
   type AuthEvent,
+  type CacheInvalidatedEvent,
   type AuthOperation,
   type AuthResult,
   type LlmExtractionEvent,

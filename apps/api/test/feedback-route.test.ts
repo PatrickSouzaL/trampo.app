@@ -258,6 +258,7 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
       clock: systemClock,
       telemetry,
       signals: createRedisFeedbackSignalStore(redis.redis),
+      invalidation: null,
     });
     return { instance: feedbackApp({ service }).app, telemetry, redis };
   }
@@ -313,6 +314,7 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
           clock: systemClock,
           telemetry: new InMemoryTelemetry(),
           signals: createRedisFeedbackSignalStore(memoryRedis().redis),
+          invalidation: null,
         }),
       },
     });

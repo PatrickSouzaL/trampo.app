@@ -6,7 +6,7 @@ import { PlatformSchema, type AnalysisReport } from "@trampo/contracts";
 import { ANALYSES_RETENTION_DAYS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
-import { promptOfExtractorVersion } from "../cache/cache-policy.js";
+import { CACHE_POLICY, promptOfExtractorVersion } from "../cache/cache-policy.js";
 import type { EXTRACTION_PROMPT_VERSION } from "../llm/extraction-prompt.js";
 
 export const FEEDBACK_SIGNAL_POLICY = Object.freeze({
@@ -14,6 +14,15 @@ export const FEEDBACK_SIGNAL_POLICY = Object.freeze({
   ttlSeconds: ANALYSES_RETENTION_DAYS * 86_400,
   /** O prazo de cada operação, o mesmo dos guardas do Redis (ADR-014): o cliente REST tem o próprio por baixo. */
   timeoutMs: 250,
+  /**
+   * F1-OBS-02 (ADR-015, emenda da sessão 43; I-2): a ligação análise → vaga vive 24 h, nunca os 90 dias da análise. O
+   * voto quase sempre sai do painel na hora; depois disso, o "discordo" conta só no sinal da F1-OBS-04.
+   */
+  cacheLinkTtlSeconds: 86_400,
+  /** O conjunto dos pseudônimos de uma vaga vive o mesmo que a entrada do cache (10 dias). */
+  flaggedTtlSeconds: CACHE_POLICY.ttlSeconds,
+  /** I-4: quantos usuários distintos derrubam a entrada do cache (um usuário com várias análises conta uma vez). */
+  invalidationVoters: 3,
 });
 
 /**

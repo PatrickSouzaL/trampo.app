@@ -88,6 +88,17 @@ describe("InMemoryTelemetry.counterSummary", () => {
     expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
   });
 
+  test("F1-OBS-02: a série sem rótulo do analysis_cache_invalidated_total volta intacta da lista fechada (ida e volta)", () => {
+    const telemetry = new InMemoryTelemetry();
+    telemetry.record({ kind: "analysis_cache_invalidated" });
+    telemetry.record({ kind: "analysis_cache_invalidated" });
+    const summary = telemetry.counterSummary();
+    expect(Object.keys(summary).filter((key) => key.startsWith("analysis_cache_invalidated_total"))).toHaveLength(1);
+    const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
+    expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
+    expect(Object.values(summary)).toEqual([2]);
+  });
+
   test("F1-OBS-04: toda série do feedback_total e do analysis_feedback_total volta intacta da lista fechada (ida e volta)", () => {
     const telemetry = new InMemoryTelemetry();
     // Listas literais (cuidado 46): 2 × 6 × 3 séries do feedback_total e 2 × 6 do analysis_feedback_total.

@@ -36,7 +36,8 @@ const withVersion = (extractorVersion: string | null, platform: AnalysisReport["
 
 describe("política e listas fechadas (O2 e O4)", () => {
   test("o TTL é a retenção do contrato (90 dias em segundos) e o prazo é o dos guardas do Redis, congelados", () => {
-    expect(FEEDBACK_SIGNAL_POLICY).toEqual({ ttlSeconds: 7_776_000, timeoutMs: 250 });
+    // F1-OBS-02: a ligação análise → vaga por 24 h, o conjunto pelo TTL do cache (10 dias) e o limiar de 3 usuários.
+    expect(FEEDBACK_SIGNAL_POLICY).toEqual({ ttlSeconds: 7_776_000, timeoutMs: 250, cacheLinkTtlSeconds: 86_400, flaggedTtlSeconds: 864_000, invalidationVoters: 3 });
     expect(FEEDBACK_SIGNAL_POLICY.ttlSeconds).toBe(ANALYSES_RETENTION_DAYS * 86_400);
     expect(Object.isFrozen(FEEDBACK_SIGNAL_POLICY)).toBe(true);
   });

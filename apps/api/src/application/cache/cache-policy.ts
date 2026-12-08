@@ -20,6 +20,14 @@ export const CACHE_POLICY = {
 
 export const CACHE_KEY_PREFIX = `jobfacts:v${JOB_FACTS_SCHEMA_VERSION}`;
 
+/**
+ * `jobfacts:v1:{extractorVersion}:{textHash}`: só versão e hash, nada do usuário. O JobFactsCache lê e grava por ela, e a
+ * invalidação por "discordo" (F1-OBS-02, I-6) a remonta do sha256 com a versão do próprio servidor, nunca do pedido.
+ */
+export function jobFactsCacheKey(extractorVersion: string, textHash: string): string {
+  return `${CACHE_KEY_PREFIX}:${extractorVersion}:${textHash}`;
+}
+
 export class CacheConfigError extends Error {
   constructor(message: string) {
     super(message);

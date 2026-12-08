@@ -18,7 +18,7 @@ import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
 import { LOG_ALLOWLIST, LOG_MESSAGES } from "../src/presentation/logging/log-policy.js";
 import { ANALYZE_ROUTE, type AnalysisRouteOptions } from "../src/presentation/routes/analyze.js";
-import { CLEAN_TEXT, JobHarness, REQUEST_ID, request as jobRequest } from "./application/fakes/analyze-job-harness.js";
+import { CLEAN_RAW, CLEAN_TEXT, JobHarness, REQUEST_ID, normalizer, request as jobRequest } from "./application/fakes/analyze-job-harness.js";
 import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-repository.js";
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { criteria } from "./domain/fakes/scoring-fixtures.js";
@@ -43,14 +43,15 @@ type Recorder = NonNullable<AnalysisRouteOptions["recorder"]>;
 interface RecordCall {
   readonly subject: AnalysisLogSubject;
   readonly report: AnalysisReport;
+  readonly textHash: string | null | undefined;
 }
 
 /** Gravador falso: registra cada chamada e responde pelo comportamento dado (pode lançar, rejeitar ou travar). */
 function fakeRecorder(behavior: () => Promise<AnalysisLogOutcome> = async () => "gravada") {
   const calls: RecordCall[] = [];
   const recorder: Recorder = {
-    record(subject, report) {
-      calls.push({ subject, report });
+    record(subject, report, textHash) {
+      calls.push({ subject, report, textHash });
       return behavior();
     },
   };
@@ -139,6 +140,30 @@ describe("grava só a análise que saiu (condições 1 e 3)", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.subject).toStrictEqual({ userId: TEST_PRINCIPAL.userId, accessToken: TEST_TOKEN });
     expect(calls[0]?.report).toEqual(reportOf(res.body));
+  });
+
+  test("F1-OBS-02: na extração pelo LLM, o gravador recebe o sha256 do texto normalizado que o job entregou", async () => {
+    const { recorder, calls } = fakeRecorder();
+    // O AnalyzeJob real (pelo relógio falso do harness) dá o relatório e o sha256; o job da rota repete os dois.
+    const real = await new JobHarness({ groq: [{ kind: "ok", raw: CLEAN_RAW }] }).analyze(jobRequest(), criteria());
+    expect(real.cacheLinks).toEqual([normalizer.normalize(CLEAN_TEXT).textHash]);
+    const job: AnalysisRouteOptions["job"] = {
+      run: (input: AnalyzeJobInput) => {
+        input.onCacheLink?.(real.cacheLinks[0] ?? "");
+        return Promise.resolve(real.report);
+      },
+    };
+    const res = await post(recordApp({ recorder, job }));
+    expect(reportOf(res.body).decisionPath).toBe("extracao_llm");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.textHash).toBe(normalizer.normalize(CLEAN_TEXT).textHash);
+  });
+
+  test("F1-OBS-02: no caminho sem LLM, o gravador recebe `null` (nenhuma ligação)", async () => {
+    const { recorder, calls } = fakeRecorder();
+    const res = await post(recordApp({ recorder }));
+    expect(reportOf(res.body).decisionPath).toBe("fallback_deterministico");
+    expect(calls[0]?.textHash).toBeNull();
   });
 
   test("o terminal `error` não grava", async () => {
