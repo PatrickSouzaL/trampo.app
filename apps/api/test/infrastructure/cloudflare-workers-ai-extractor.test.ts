@@ -228,6 +228,37 @@ describe("requisição (D4, SR-01 e LGPD)", () => {
     for (const message of body["messages"] as object[]) expect(Object.keys(message).sort()).toEqual(["content", "role"]);
   });
 
+  test("F1-LLM-WAI-01 (ADR-020 §11): o json_schema é o JSON Schema direto, como a Cloudflare pede, sem o envelope do OpenAI", async () => {
+    await call();
+    const body = JSON.parse(server.requests[0]?.body ?? "") as { response_format: { type: string; json_schema: Record<string, unknown> }; max_tokens: number };
+    expect(Object.keys(body.response_format).sort()).toEqual(["json_schema", "type"]);
+    expect(body.response_format.type).toBe("json_schema");
+    const schema = body.response_format.json_schema;
+    // O Groq envia { name, strict, schema } (o formato do OpenAI); a Workers AI recebe o schema na raiz do json_schema.
+    for (const wrapper of ["name", "strict", "schema"]) expect(schema).not.toHaveProperty(wrapper);
+    expect(schema["type"]).toBe("object");
+    expect(schema["additionalProperties"]).toBe(false);
+    // A ordem das propriedades é a do contrato: o `title` é a 1ª (a hipótese H3 da W2 move ele de lugar só numa variante).
+    expect(Object.keys(schema["properties"] as object)).toEqual([
+      "title",
+      "seniorityLevels",
+      "yearsExperienceMin",
+      "workModels",
+      "location",
+      "salary",
+      "contractTypes",
+      "stackRequired",
+      "stackNiceToHave",
+      "benefits",
+      "languageRequirements",
+      "redFlagSignals",
+      "extractionConfidence",
+    ]);
+    expect(schema["required"]).toEqual(Object.keys(schema["properties"] as object));
+    expect(body.max_tokens).toBe(WORKERS_AI_POLICY.maxOutputTokens);
+    expect(WORKERS_AI_POLICY.maxOutputTokens).toBe(600);
+  });
+
   test("propriedade (SR-01): para qualquer texto, nenhuma chave proibida e só a lista fechada", async () => {
     const fake = capturingFetch();
     const adapter = extractor({ fetch: fake.impl });
