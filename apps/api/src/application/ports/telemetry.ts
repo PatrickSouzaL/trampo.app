@@ -15,6 +15,7 @@ import type { AnalysisMode, InjectionLevel, PreFilterRule } from "../../domain/i
 import type { CacheMissReason } from "../cache/job-facts-cache.js";
 import { FEEDBACK_NO_META, FEEDBACK_PROMPT_VERSIONS } from "../feedback/feedback-signal.js";
 import { ANALYSIS_LOG_OUTCOMES } from "./analysis-log.js";
+import type { RateLimitClass } from "./rate-limiter.js";
 import type { ExtractionFailureReason, RouterTrailEntry } from "../llm/llm-provider-router.js";
 import type { LlmOutputRejection, LlmOutputSanitization } from "../llm/llm-output-guard.js";
 
@@ -158,6 +159,20 @@ export const AccountEventSchema = z.strictObject({
 });
 export type AccountEvent = z.infer<typeof AccountEventSchema>;
 
+/** As classes que a telemetria conta no 429 (sessão 44; emenda ao ADR-010): as do rate limit e a cota diária. */
+export const RATE_LIMITED_LIMITS = ["padrao", "analise", "criterios", "conta", "feedback", "historico", "cota_diaria"] as const;
+
+/**
+ * Um pedido recusado com 429 pelo rate limit ou pela cota diária (sessão 44; emenda ao ADR-010): só a classe. Nenhuma
+ * rota crua, id, IP, `sub` ou `retryAfter` (SR-12). O evento `account` não vê o limitado (o limitador recusa antes do
+ * serviço); este vê.
+ */
+export const RateLimitedEventSchema = z.strictObject({
+  kind: z.literal("rate_limited"),
+  limit: z.enum(RATE_LIMITED_LIMITS),
+});
+export type RateLimitedEvent = z.infer<typeof RateLimitedEventSchema>;
+
 /**
  * Uma entrada do JobFactsCache derrubada por "discordo" recorrente (F1-OBS-02; ADR-015, emenda da sessão 43): só o
  * fato de ter acontecido. Nenhum id, vaga, hash, pseudônimo ou contagem (SR-12).
@@ -180,6 +195,7 @@ export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   AnalysisFeedbackEventSchema,
   AccountEventSchema,
   CacheInvalidatedEventSchema,
+  RateLimitedEventSchema,
 ]);
 export type TelemetryEvent =
   | LlmExtractionEvent
@@ -188,7 +204,8 @@ export type TelemetryEvent =
   | AnalysisRecordEvent
   | AnalysisFeedbackEvent
   | AccountEvent
-  | CacheInvalidatedEvent;
+  | CacheInvalidatedEvent
+  | RateLimitedEvent;
 
 export interface Telemetry {
   /** Nunca lança: a contabilidade não pode derrubar uma análise. */
@@ -211,4 +228,6 @@ const sameRule: Same<z.infer<typeof PreFilterRuleSchema>, PreFilterRule> = true;
 const sameMiss: Same<z.infer<typeof CacheMissReasonSchema>, CacheMissReason> = true;
 const sameInjection: Same<z.infer<typeof InjectionLevelSchema>, InjectionLevel> = true;
 const sameEvent: Same<z.infer<typeof TelemetryEventSchema>, TelemetryEvent> = true;
-void [sameReason, sameRejection, sameStepKeys, sameNormalizations, sameStepOutcome, sameMode, sameRule, sameMiss, sameInjection, sameEvent];
+// As classes do rate limit estão todas na lista do evento (a compilação quebra com uma classe nova esquecida).
+const sameLimitClasses: Same<Exclude<RateLimitedEvent["limit"], "cota_diaria">, RateLimitClass> = true;
+void [sameLimitClasses, sameReason, sameRejection, sameStepKeys, sameNormalizations, sameStepOutcome, sameMode, sameRule, sameMiss, sameInjection, sameEvent];

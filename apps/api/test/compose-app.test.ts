@@ -934,6 +934,30 @@ describe("a invalidação do cache por discordo recorrente (F1-OBS-02)", () => {
   });
 });
 
+// Sessão 44 (emenda ao ADR-010): o 429 da classe `conta` não chega ao serviço (o `account_total` não o vê), mas conta
+// pela classe no resumo; nenhum id, rota crua ou `retryAfter` no rótulo.
+describe("o limitado por classe no resumo (emenda da sessão 44 ao ADR-010)", () => {
+  test("três gravações da opção passam e contam no account_total; a 4ª é 429 e conta só no rate_limited_total{limit=conta}", async () => {
+    const token = await ownerToken();
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({}, { telemetry });
+    const put = async () =>
+      instance.app.inject({
+        method: "PUT",
+        url: "/v1/account/analysis-history",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        payload: JSON.stringify({ enabled: false }),
+      });
+    for (let i = 0; i < 3; i += 1) expect((await put()).statusCode).toBe(204);
+    expect((await put()).statusCode).toBe(429);
+    const summary = telemetry.counterSummary();
+    expect(summary["account_total{operation=historico_desligar,result=ok}"]).toBe(3);
+    expect(summary["rate_limited_total{limit=conta}"]).toBe(1);
+    expect(Object.keys(summary).filter((key) => key.startsWith("rate_limited_total"))).toEqual(["rate_limited_total{limit=conta}"]);
+    expect(JSON.stringify(summary)).not.toContain(OWNER);
+  });
+});
+
 describe("com adapters de LLM (o F1-LLM-02 os entrega)", () => {
   const llm = (steps = [{ kind: "ok", raw: CLEAN_RAW } as const], model = GROQ_MODEL) => ({
     extractors: [new ScriptedExtractor("groq", systemClock, steps, model)],

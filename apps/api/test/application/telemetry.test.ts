@@ -13,6 +13,8 @@ import {
   AccountEventSchema,
   AnalysisEventSchema,
   CacheInvalidatedEventSchema,
+  RATE_LIMITED_LIMITS,
+  RateLimitedEventSchema,
   AnalysisFeedbackEventSchema,
   AnalysisRecordEventSchema,
   AuthEventSchema,
@@ -173,6 +175,7 @@ describe("TelemetryEventSchema (estrito)", () => {
       AnalysisFeedbackEventSchema,
       AccountEventSchema,
       CacheInvalidatedEventSchema,
+      RateLimitedEventSchema,
     ]);
   });
 
@@ -281,7 +284,20 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       feedback_total: { type: "counter", labels: ["agreement", "platform", "prompt"] },
       account_total: { type: "counter", labels: ["operation", "result"] },
       analysis_cache_invalidated_total: { type: "counter", labels: [] },
+      rate_limited_total: { type: "counter", labels: ["limit"] },
     });
+  });
+
+  test("evento rate_limited (emenda da sessão 44): a lista literal das classes e uma série por classe", () => {
+    expect(RATE_LIMITED_LIMITS).toEqual(["padrao", "analise", "criterios", "conta", "feedback", "historico", "cota_diaria"]);
+    for (const limit of ["padrao", "analise", "criterios", "conta", "feedback", "historico", "cota_diaria"] as const) {
+      const event = { kind: "rate_limited", limit } as const;
+      expect(RateLimitedEventSchema.parse(event)).toEqual(event);
+      expect(telemetryMetricSamples(event)).toEqual([{ name: "rate_limited_total", labels: { limit }, value: 1 }]);
+    }
+    for (const bad of [{ kind: "rate_limited", limit: "/v1/account/export" }, { kind: "rate_limited", limit: "conta", retryAfterSeconds: 30 }]) {
+      expect(TelemetryEventSchema.safeParse(bad).success).toBe(false);
+    }
   });
 
   test("evento analysis_cache_invalidated (F1-OBS-02): só o tipo, uma série sem rótulo, e nenhuma chave a mais", () => {

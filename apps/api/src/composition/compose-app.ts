@@ -38,6 +38,7 @@ import {
   DailyQuotaGuard,
   InMemoryProviderStateStore,
   JobFactsCache,
+  LIMIT_GUARD_POLICY,
   LLM_OUTPUT_GUARD_VERSION,
   LlmProviderRouter,
   RateLimitGuard,
@@ -251,8 +252,9 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
   const app = buildApp({
     accessTokenVerifier: verifier,
     limits: {
-      rateLimit: new RateLimitGuard(createRedisRateLimiter(limitDeps), systemClock),
-      dailyQuota: new DailyQuotaGuard(createRedisDailyQuota(limitDeps), systemClock),
+      // O 429 conta pela classe no resumo (sessão 44; emenda ao ADR-010).
+      rateLimit: new RateLimitGuard(createRedisRateLimiter(limitDeps), systemClock, LIMIT_GUARD_POLICY.timeoutMs, telemetry),
+      dailyQuota: new DailyQuotaGuard(createRedisDailyQuota(limitDeps), systemClock, LIMIT_GUARD_POLICY.timeoutMs, telemetry),
     },
     corsAllowedOrigins: server.CORS_ALLOWED_ORIGINS,
     trustProxy: server.TRUST_PROXY,

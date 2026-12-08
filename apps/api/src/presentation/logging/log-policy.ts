@@ -211,8 +211,12 @@ export function enforceLogAllowlist(line: string, knownRoutes: ReadonlySet<strin
   return `${JSON.stringify(out)}\n`;
 }
 
-/** No máximo tantas séries numa linha de resumo. */
-const SUMMARY_MAX_SERIES = 256;
+/**
+ * No máximo tantas séries numa linha de resumo. Sessão 44 (emenda ao ADR-010 D6): o catálogo inteiro pode chegar a 529
+ * séries (a soma presa no `telemetry-catalog-cardinality.test.ts`); 768 cobre com folga, e a linha fica perto de 40 KB
+ * no pior caso, longe do teto de uma linha do Cloud Logging.
+ */
+export const SUMMARY_MAX_SERIES = 768;
 const SUMMARY_SERIES = /^([a-z_]{1,64})\{([^{}]{0,512})\}$/;
 const SUMMARY_LABEL = /^([a-z_]{1,32})=([A-Za-z0-9_]{1,40})$/;
 

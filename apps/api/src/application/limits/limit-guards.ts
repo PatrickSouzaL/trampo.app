@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { Clock } from "../ports/clock.js";
 import type { DailyQuota, DailyQuotaDecision } from "../ports/daily-quota.js";
 import type { RateLimitClass, RateLimitDecision, RateLimiter, RateLimitSubject } from "../ports/rate-limiter.js";
+import type { RateLimitedEvent, Telemetry } from "../ports/telemetry.js";
 import { withDeadline } from "../shared/with-deadline.js";
 import { LIMIT_GUARD_POLICY } from "./limit-policy.js";
 
@@ -33,6 +34,15 @@ const DailyQuotaInputSchema = z.strictObject({ userId: z.uuid(), requestId: z.uu
 
 const UNAVAILABLE = { ok: false, reason: "indisponivel" } as const;
 
+/** O 429 conta pela classe (sessão 44; emenda ao ADR-010). A contabilidade nunca muda a decisão (ADR-010 D5). */
+function countLimited(telemetry: Telemetry | null, limit: RateLimitedEvent["limit"]): void {
+  try {
+    telemetry?.record({ kind: "rate_limited", limit });
+  } catch {
+    // Nada: a decisão já foi tomada.
+  }
+}
+
 /** Prazo na porta e forma conferida na resposta: o que sair do contrato vira `fallback`. */
 function guarded<T>(
   clock: Clock,
@@ -57,11 +67,13 @@ export class RateLimitGuard {
   readonly #limiter: RateLimiter;
   readonly #clock: Clock;
   readonly #timeoutMs: number;
+  readonly #telemetry: Telemetry | null;
 
-  constructor(limiter: RateLimiter, clock: Clock, timeoutMs: number = LIMIT_GUARD_POLICY.timeoutMs) {
+  constructor(limiter: RateLimiter, clock: Clock, timeoutMs: number = LIMIT_GUARD_POLICY.timeoutMs, telemetry: Telemetry | null = null) {
     this.#limiter = limiter;
     this.#clock = clock;
     this.#timeoutMs = timeoutMs;
+    this.#telemetry = telemetry;
   }
 
   check(rateClass: RateLimitClass, subject: RateLimitSubject): Promise<RateLimitDecision> {
@@ -74,7 +86,10 @@ export class RateLimitGuard {
       (signal) => this.#limiter.check(input.data.rateClass, { userId, clientAddress }, signal),
       RateLimitDecisionSchema,
       UNAVAILABLE,
-    );
+    ).then((decision) => {
+      if (!decision.ok && decision.reason === "limite_excedido") countLimited(this.#telemetry, input.data.rateClass);
+      return decision;
+    });
   }
 }
 
@@ -82,11 +97,13 @@ export class DailyQuotaGuard {
   readonly #quota: DailyQuota;
   readonly #clock: Clock;
   readonly #timeoutMs: number;
+  readonly #telemetry: Telemetry | null;
 
-  constructor(quota: DailyQuota, clock: Clock, timeoutMs: number = LIMIT_GUARD_POLICY.timeoutMs) {
+  constructor(quota: DailyQuota, clock: Clock, timeoutMs: number = LIMIT_GUARD_POLICY.timeoutMs, telemetry: Telemetry | null = null) {
     this.#quota = quota;
     this.#clock = clock;
     this.#timeoutMs = timeoutMs;
+    this.#telemetry = telemetry;
   }
 
   consume(userId: string, requestId: string): Promise<DailyQuotaDecision> {
@@ -98,6 +115,9 @@ export class DailyQuotaGuard {
       (signal) => this.#quota.consume(input.data.userId, input.data.requestId, signal),
       DailyQuotaDecisionSchema,
       UNAVAILABLE,
-    );
+    ).then((decision) => {
+      if (!decision.ok && decision.reason === "esgotada") countLimited(this.#telemetry, "cota_diaria");
+      return decision;
+    });
   }
 }

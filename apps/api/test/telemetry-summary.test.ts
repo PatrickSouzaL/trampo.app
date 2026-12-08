@@ -163,9 +163,9 @@ describe("a lista fechada do log confere o resumo (condição 13: canário de su
     expect(project(resumo)).toBeUndefined();
   });
 
-  test("no máximo 256 séries: o excedente cai", () => {
-    const many = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`auth_troca_total{resultado=r${String(i)}}`, i]));
-    expect(Object.keys(project(many) as object)).toHaveLength(256);
+  test("no máximo 768 séries: o excedente cai", () => {
+    const many = Object.fromEntries(Array.from({ length: 800 }, (_, i) => [`auth_troca_total{resultado=r${String(i)}}`, i]));
+    expect(Object.keys(project(many) as object)).toHaveLength(768);
   });
 });
 
