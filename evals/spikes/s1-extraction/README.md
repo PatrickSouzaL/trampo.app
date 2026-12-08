@@ -17,6 +17,8 @@ S1_MODE=effect pnpm --filter @trampo/evals spike:s1 --silent=false   # sem rede:
 S1_MODE=noise S1_PROVIDERS=groq S1_GROQ_VARIANT=nao_estrito pnpm --filter @trampo/evals spike:s1 --silent=false   # A4: o p3 repetido (31 chamadas), em out/s1-noise.p3-g4.jsonl
 S1_MODE=cassette S1_PROVIDERS=groq S1_HITL=HITL-053 pnpm --filter @trampo/evals spike:s1 --silent=false   # HITL-053: o cassete do gate de evals (ADR-032 D6), retomável
 S1_MODE=cassette-diag pnpm --filter @trampo/evals spike:s1 --silent=false   # sem rede: o cruzamento do spike-metrics §2.12 num cassete (S1_CASSETTE=<arquivo>)
+S1_MODE=wai-variants-prova pnpm --filter @trampo/evals spike:s1 --silent=false   # sem rede: as variantes V0 a V4 contra a Workers AI simulada
+S1_MODE=wai-variants S1_VARIANT=V1 S1_HITL=HITL-055 pnpm --filter @trampo/evals spike:s1 --silent=false   # HITL-055 Passo B: uma variante nos 10 casos do c1 (gasta cota)
 ```
 
 O modo `cassette` (`cassette.spike.ts`) usa o adapter **de produção**, o router de produção com o `g4` e o payload do
@@ -27,6 +29,13 @@ três contadores da guarda e os tokens de saída (só inteiros); o gate lê a 1 
 O modo `cassette-diag` (`cassette-diag.spike.ts`, sem rede e sem cota) cruza, por campo, a forma no schema enviado, a
 omissão na saída aceita e o tamanho do texto; na versão 2, também os contadores da guarda e os tokens. Só nomes de campo
 e números; o controle positivo roda antes (o gabarito sem omissão e um campo apagado à mão acusado).
+
+O modo `wai-variants` (`wai-variants.spike.ts`, F1-LLM-WAI-01 W2, ADR-020 §11 emenda da sessão 45) roda uma variante
+(`S1_VARIANT`: V0 o corpo atual, V1 o `title` depois da stack, V2 o `json_object` com o schema no prompt, V3 os enums
+descritos no prompt, V4 outro modelo da lista fechada pela `CLOUDFLARE_WORKERS_AI_MODEL`) nos 10 casos do critério `c1`
+(`evals/src/wai-variants.ts`), com o adapter e o router de produção: o `variantFetch` só troca o corpo pelo da variante.
+Nada é gravado (nem cassete, nem parcial); a saída é a tabela por campo e a linha da guarda e dos tokens. Antes de gastar,
+o modo roda a prova da própria variante contra a Workers AI simulada; o `wai-variants-prova` roda as cinco.
 
 `S1_PROVIDERS=groq` (ou `cloudflare_workers_ai`) limita a um provedor; `S1_MAX_ITEMS` limita as chamadas.
 `S1_GROQ_VARIANT=nao_estrito` manda o `json_schema` sem `strict`, e `S1_ONLY=json_validate_failed` roda só os itens que o

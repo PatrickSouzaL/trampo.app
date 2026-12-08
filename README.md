@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.308-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.332-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -106,8 +106,9 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 
 - **Sessões:** na extensão, login PKCE com um BFF na API, o refresh selado (só a API abre) e o token de acesso de no máximo 15 minutos em `storage.session`. No portal, PKCE no servidor e cookies `__Host-` `HttpOnly; Secure; SameSite=Lax` selados, com CSP de *nonce* por pedido.
 - **Cadeia de suprimentos:** actions fixadas por SHA, versões exatas no catálogo do pnpm, `--frozen-lockfile`, binários (gitleaks, CLI do Supabase) conferidos por sha256 e uma política do próprio CI provada por teste (`@trampo/ci-policy`).
+- **Deploy sem chave guardada (Fase 2, desenhado):** os segredos da API no Secret Manager por versão fixa, lidos só por uma conta de serviço da própria API; o GitHub implanta por Workload Identity Federation, sem nenhuma chave guardada, num job único do `master` que espera a aprovação humana e só troca a imagem já conferida ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md)).
 - **Repositório público:** gitleaks no histórico inteiro a cada PR, Secret Scanning e Push Protection ligados, e uma varredura própria de caminhos, hosts e identificadores antes de todo push.
-- O modelo de ameaças completo (T1 a T56, requisitos SR-01 a SR-28) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
+- O modelo de ameaças completo (T1 a T59 e requisitos SR-01 a SR-28, mais a versão 3 da Fase 2 proposta, com as fronteiras da cobrança, das lojas e dos outros navegadores e as ameaças T60 a T71) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
 
 </details>
 
@@ -158,7 +159,7 @@ flowchart TB
 | `presentation` | Fastify: borda, rotas, SSE e log de lista fechada | `/v1/analyze`, `/v1/criteria`, `/v1/auth/*`, `/v1/account/*`, `/health` |
 | `composition` | monta tudo a partir do ambiente, falhando no boot | `compose-app.ts`, `production-app.ts` |
 
-O catálogo arquivo por arquivo (244 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
+O catálogo arquivo por arquivo (245 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
 
 </details>
 
@@ -168,7 +169,7 @@ O catálogo arquivo por arquivo (244 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.308** (API 4.807 · extensão 2.435 · contratos 820 · portal 777 · ci-policy 352 · evals 87 · sonda 30) |
+| Testes automatizados | **9.332** (API 4.807 · extensão 2.435 · contratos 820 · portal 777 · ci-policy 352 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
 | Banco de verdade | 249 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth |
@@ -181,7 +182,7 @@ O catálogo arquivo por arquivo (244 arquivos de código e migrations) está em 
 
 <br/>
 
-*Conferido em 2026-12-07. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-08. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -191,9 +192,11 @@ O catálogo arquivo por arquivo (244 arquivos de código e migrations) está em 
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
-| Diagnóstico das omissões da Workers AI | 🟡 a parte sem cota feita (cassete v2 e diagnóstico offline); a rodada com cota espera autorização |
+| Diagnóstico das omissões da Workers AI | 🟡 a parte sem cota feita (cassete v2, diagnóstico offline e o modo de variantes provado contra a Workers AI simulada); as rodadas com cota esperam autorização |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
-| Planos, cobrança, Firefox, busca automática, carta e currículo | 🧊 Fases 2 e 3 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
+| Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta no papel ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3); o código espera as decisões de negócio |
+| Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 desenhado ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md)); a execução é um passo humano |
+| Busca automática, carta e currículo (Fase 2, depois do beta) e Firefox (Fase 3) | 🧊 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
 
 </details>
 
@@ -236,6 +239,6 @@ pnpm lint:deps
 ## 📚 Aprofundamento
 
 - 🗺️ **Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md): a visão geral, a jornada dos dados, a infraestrutura e a segurança explicadas sem jargão, o mapa de arquivos e a operação da esteira.
-- 🏛️ **Arquitetura:** [`docs/arquitetura/`](./docs/arquitetura/): 31 ADRs (as decisões e as suas emendas), o *threat model*, os contratos Zod e o roadmap da Fase 2.
+- 🏛️ **Arquitetura:** [`docs/arquitetura/`](./docs/arquitetura/): 33 ADRs (as decisões e as suas emendas), o *threat model*, os contratos Zod e o roadmap da Fase 2.
 - 🔐 **Segurança:** [`SECURITY.md`](./SECURITY.md): a política de divulgação de vulnerabilidades.
 - 🤝 **Como o projeto é construído:** por uma equipe multiagente com 6 personas (`[ORCHESTRATOR]`, `[ARCHITECT]`, `[APPSEC]` com poder de veto, `[DEV]`, `[QA_EVALS]` e `[SCRIBE]`), em sessões de 5 fases com toda ação humana registrada numa fila HITL. As regras estão em [`AGENTS.md`](./AGENTS.md); o estado operacional fica num cofre privado, e a pasta `docs/` é o espelho público e sanitizado dele.
