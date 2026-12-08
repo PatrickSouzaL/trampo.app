@@ -6,7 +6,7 @@ Esta pasta é o espelho público e sanitizado da documentação viva do projeto.
 |---|---|---|
 | [`guia/`](./guia/) | O guia didático em 5 partes: visão geral, a jornada de uma vaga ponta a ponta, infraestrutura e segurança, o mapa de todos os arquivos e a operação da esteira multiagente | [`00-indice-e-visao-geral.md`](./guia/00-indice-e-visao-geral.md) |
 | [`arquitetura/`](./arquitetura/) | <ul><li>O [*threat model*](./arquitetura/threat-model.md), com fronteiras, ameaças, requisitos de segurança e riscos residuais.</li><li>O catálogo dos [contratos Zod](./arquitetura/contratos-zod.md).</li><li>As revisões adversariais ([M1](./arquitetura/revisao-adversarial-M1.md) e [auth](./arquitetura/revisao-adversarial-auth.md)).</li><li>O [roadmap da Fase 2](./arquitetura/roadmap-fase2-expansao.md): planejamento pós-MVP, sem decisão de arquitetura.</li></ul> | [`threat-model.md`](./arquitetura/threat-model.md) |
-| [`arquitetura/ADRs/`](./arquitetura/ADRs/) | As 31 decisões de arquitetura (ADR-001 a ADR-032; não existe ADR-003), cada uma com contexto, decisão, auditoria do `[APPSEC]` e emendas datadas | [`ADR-001`](./arquitetura/ADRs/ADR-001-hybrid-engine-and-monorepo.md) |
+| [`arquitetura/ADRs/`](./arquitetura/ADRs/) | As 32 decisões de arquitetura (ADR-001 a ADR-033; não existe ADR-003; o ADR-033, do deploy sem chave guardada da Fase 2, está proposto), cada uma com contexto, decisão, auditoria do `[APPSEC]` e emendas datadas | [`ADR-001`](./arquitetura/ADRs/ADR-001-hybrid-engine-and-monorepo.md) |
 
 ## Convenções
 
