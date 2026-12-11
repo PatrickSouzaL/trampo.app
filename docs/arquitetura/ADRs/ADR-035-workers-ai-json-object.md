@@ -2,8 +2,8 @@
 tipo: adr
 id: ADR-035
 titulo: "A correção das omissões da Workers AI: o json_object com o schema no prompt e o title depois da stack (o V5), com o g4 como único contrato da forma, condicionada à medida do Passo C"
-status: proposto
-aprovacao: "Pendente: o Passo C do HITL-055 (a medida do V5 contra o V0 do mesmo dia) decide pelos critérios do D2, fixados antes da medida; o código nasce no branch wai/w2-correcao e só entra no spike/s1-extraction depois da regravação dos dois cassetes e do aceite pelo ADR-032 (um HITL novo de regravação). O p4 e a perda da garantia do schema no provedor pedem o aval do humano (AGENTS §1.2: p3 e g4 só mudam com HITL e aceite do golden)."
+status: aceito na medida
+aprovacao: "Passo C (sessão 48): o V5 aceito pelo D2 item 1 (§7), com o V0 do mesmo dia como controle. O p4 está no branch wai/w2-correcao (§8 e §9, sem veto do [APPSEC]) e só entra no spike/s1-extraction pela regravação dos dois cassetes e pelo aceite do D5 (o HITL-060)."
 data: 2026-12-11
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[QA_EVALS]", "humano (HITL-055 Passo C e o HITL de regravação)"]
 escopo: "Só o corpo que a API envia à Cloudflare Workers AI (o 2º provedor); o Groq, o g4, a fusão, a nota e o relatório não mudam"
@@ -70,3 +70,36 @@ O [ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.
 
 ## 6. Implementação sem cota (sessão 47, 2026-12-11)
 O **V5** no modo `wai-variants` (`evals/src/wai-variants.ts`: as funções `titleMoved` e `jsonObjectBody`, compartilhadas com o V1 e o V2, e a lista `WAI_VARIANTS` com seis variantes; a prova do spike reconhece o `json_object` do V5). As condições V-1 a V-9 da emenda da sessão 45 valem para o V5 como para as outras: o adapter de produção não muda, o V5 só aceita o corpo com a forma exata de produção, o teto de 48 KiB vale depois da transformação, o V5 só roda no modelo de produção, nada é gravado. **Prova:** `evals` 112 testes a 100%; a prova `S1_MODE=wai-variants-prova` com as seis variantes contra a Workers AI simulada; `mut_wai02.py` **37/37** (U- 27, P- 7, A- 3; os U-23 a U-27 e o P-07 novos, um por condição do V5). Nenhuma chamada real; a linha de base do gate não muda.
+
+## 7. O Passo C e o veredito (sessão 48, 2026-12-11)
+O Passo C rodou **pela equipe**, na cota gratuita (o prompt da sessão 48 autorizou; o Nível Amarelo do `AGENTS.md` §1.7, com as quatro travas): a prova sem cota (10 testes), o **V5** e depois o **V0**, uma rodada por comando, nenhuma parada, nada gravado. A tabela está no *spike-metrics* §2.12. **Pelo D2 item 1, condição por condição:** o título 0/10 (o V0 do mesmo dia, 10/10); a senioridade 0/9, o modelo 0/10, os idiomas 0/5 e as red flags 0/2 (o limite era 1 cada); 0 recusa do `g4` em 10; 0 valor fora do enum; o máximo de tokens de saída 247 (o limite era 450). **Veredito: o V5 é aceito na medida** e segue para o D5. O D2 itens 2 a 5 não disparam.
+
+**O que continua pendente:** o aceite do `p4` em produção é o do D5, nos 83 casos, pela regravação dos dois cassetes a partir do `wai/w2-correcao` (o *HITL-QUEUE §HITL-060*) e pelo [ADR-032-eval-gate-ci](ADR-032-eval-gate-ci.md). Até lá o `spike/s1-extraction` segue com o `p3`.
+
+## 8. A implementação do D1 e do D4 (sessão 48, `[ARCHITECT]`, antes do código)
+- **Onde mora:** no prompt compartilhado, `apps/api/src/application/llm/extraction-prompt.ts` (o teste do hash cobre tudo o que sai para os dois provedores):
+  - `EXTRACTION_PROMPT_VERSION = "p4"`;
+  - `WORKERS_AI_RESPONSE_SCHEMA`: o `EXTRACTION_RESPONSE_SCHEMA` com o `title` logo depois do `stackNiceToHave`, nas `properties` e no `required`; as outras chaves na ordem do contrato e os valores iguais; congelado; o load lança se faltar uma das duas chaves (o build cai, em vez de mandar a ordem errada calada);
+  - `WORKERS_AI_SCHEMA_LINE`: o texto fixo `Schema JSON da resposta (siga as chaves, os tipos e os enums): ` seguido do `JSON.stringify(WORKERS_AI_RESPONSE_SCHEMA)`. É o mesmo prefixo do V2 e do V5 do modo de diagnóstico, escrito literal na API (a API não importa o `evals`, a condição V-1);
+  - `buildWorkersAiExtractionMessages(payload, nonce)`: as mensagens do `buildExtractionMessages`, com a linha do schema depois de um `\n` no fim da mensagem de sistema; a mensagem do usuário igual (o envelope do nonce); as mesmas recusas (`{ ok: false }`).
+- **O corpo exato da Workers AI:** `{"messages":[{"role":"system","content":<o sistema do p4>\n<a linha do schema>},{"role":"user","content":<vaga id=N>\n…\n</vaga id=N>}],"response_format":{"type":"json_object"},"max_tokens":600,"temperature":0}`: as 4 chaves na ordem de hoje, o `response_format` só com o `type`. O teto de 48 KiB continua conferido depois de montar (o pior caso, 6.000 caracteres de vaga em 4 bytes mais a linha do schema, fica perto de 33 KiB).
+- **O Groq:** o corpo não muda byte a byte (o `buildExtractionMessages`, o `EXTRACTION_RESPONSE_SCHEMA` na ordem do contrato e o `json_schema` estrito); muda só a versão (na chave do cache e no cassete).
+- **O hash:** o conteúdo fixado passa a ser o sistema, o schema do Groq e a linha do schema da Workers AI; um teste prova que o `p4` é o `p3` mais essa linha (o hash do `p3` recalculado sem ela).
+- **O sinal de "discordo":** `FEEDBACK_PROMPT_VERSIONS` = `["p4", "p3", "nenhum"]`. O `p3` sai 90 dias depois da entrada do `p4` em produção (a retenção do histórico, [ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md)); a soma do `telemetry-catalog-cardinality.test.ts` sobe pelas séries do `p4`.
+- **O `rpd`:** o `WORKERS_AI_NEURON_MEASUREMENT` só muda com uma medida (o comentário dele exige): no commit do aceite, pelo p95 dos 83 casos da regravação (os tokens de `usage` vezes o preço publicado, conferido na fonte no dia). Estimativa para o HITL: a entrada sobe perto de 1.000 tokens (cerca de 27 neurônios pelo preço de entrada do modelo) e a mediana de saída perto de 55 (cerca de 11): o p95 iria de 101 para perto de 140, e o `rpd` de 99 para perto de 71 (60 por dia depois da folga de 15%).
+- **O modo `wai-variants`:** o diagnóstico terminou (o §7). Com o `p4`, o corpo de produção já é o V5, e o `variantFetch` (que só aceita a forma `json_schema` do `p3`) recusa qualquer variante sem chamar (falha fechada). A prova sem cota (`S1_MODE=wai-variants-prova`) passa a provar: (1) o corpo de produção do `p4` **igual** ao `transformBody('V5', corpo do p3)` nos 10 casos do `c1` (o corpo do `p3` remontado no spike pelo `buildExtractionMessages` e pelo `EXTRACTION_RESPONSE_SCHEMA`); (2) as variantes recusando o corpo do `p4` sem pedido; (3) o 429, a recusa do `g4`, o teto e o canário como antes. O modo real `wai-variants` recusa rodar, sem gastar cota, com a mensagem apontando este §. As funções puras do `wai-variants.ts` e os testes delas ficam (são a definição do V5 contra a qual o `p4` se prova); a lista `WAI_VARIANT_MODELS` sai no aceite (D6).
+- **O gate no branch:** com o `p4`, o `eval-gate.test.ts` acusa `cassete_vencido` nos dois cassetes: é o controle positivo de que o gate recusa o `p4` sem regravação. O `wai/w2-correcao` fica com esse vermelho até o *HITL-QUEUE §HITL-060*; nenhum `EVAL_GATE_UPDATE` antes dos cassetes novos.
+- **A partição:** um commit no `wai/w2-correcao` (o prompt, o adapter, o sinal, os testes e a prova do spike), com o `mut_p4.py` e o `mut_wai01.py`, o `mut_wai02.py` e o `mut_obs04.py` de novo; o commit do aceite (os cassetes, a linha de base, a lista dos avisos encolhida e o `rpd` medido) depois do HITL-060, e então o *fast-forward* (ou o rebase) para o `spike/s1-extraction`, sem *force*.
+
+## 9. A conferência do `[APPSEC]` antes do código (sessão 48, sem veto)
+- **J-1 ✅ no desenho:** a linha do schema é uma constante do módulo, calculada no load do `EXTRACTION_RESPONSE_SCHEMA`; não recebe o payload. A vaga continua só na mensagem do usuário. O teste prova que o sistema não contém o texto da vaga e que a linha é igual para dois payloads diferentes.
+- **J-2 ✅:** o `g4` não muda (`LLM_OUTPUT_GUARD_VERSION` fica `g4`); o `mut_p4.py` tem um mutante que relaxa o `z.strictObject` da guarda e outro que tira a remoção de URL, e os dois têm de morrer pelos testes de hoje.
+- **J-3 ✅:** o teste do corpo exato prende as 4 chaves, o `response_format` com a chave `type` só e as mensagens só com `role` e `content`; mutantes com uma chave a mais, com o `json_schema` de volta e com o `max_tokens` trocado.
+- **J-4 e J-5:** o D2 medido (§7, 0 recusa em 10); o D5 (no máximo 2 em 83, 0 achado de SR-04, a A3 sem troca de faixa acima de 5%) é o aceite do HITL-060.
+- **J-6 ✅:** o teste do corpo do Groq não muda; mutante que leva a linha do schema ou o `json_object` ao Groq.
+- **J-7 ✅:** o rollback é o revert do commit; o `p4` é outra chave de cache.
+- **J-8 ✅:** o `mut_p4.py` (um mutante por condição) e os três de novo.
+- **J-9 (nova):** o teto de 48 KiB vale depois de montar o corpo do `p4`: o teste com um texto que cabe no `p3` e não no `p4` dá `erro_permanente` sem pedido.
+- **J-10 (nova):** a versão `p3` fica aceita no sinal de "discordo" (o histórico de 90 dias tem análises do `p3`): o teste prende a lista literal, e o mutante que tira o `p3` morre.
+
+**Risco residual:** nenhum novo (o §3 vale).
