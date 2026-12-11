@@ -91,6 +91,7 @@ Nenhum código, contrato, migration, prompt, peça versionada ou política do CI
 - [roadmap-fase2-expansao](../roadmap-fase2-expansao.md): deixa de ser a única referência da Fase 2; as ameaças provisórias T56 a T63 passam a ser **T60 a T67** no [threat-model](../threat-model.md) v3 (a T56 virou a do gate de evals e as T57 a T59 as do [ADR-033-secret-manager-and-wif](ADR-033-secret-manager-and-wif.md)).
 - [threat-model](../threat-model.md): a versão 3 (proposta): TB19 a TB22 e T60 a T71.
 - *BACKLOG*: o F2-EXP-00 revisto e as trilhas B0 a B4.
+- **Numeração (sessão 47, 2026-12-11):** o "ADR-035" do D4 era um nome provisório. O número 035 foi para a correção da Workers AI ([ADR-035-workers-ai-json-object](ADR-035-workers-ai-json-object.md)); o ADR da cobrança (B1) e o da publicação nas lojas (B2) levam os próximos números livres, na ordem em que forem escritos, e este parágrafo registra cada um.
 
 ## 6. Aceite (sessão 46, 2026-12-08, *HITL-QUEUE §HITL-057*)
 **Aceito pelo humano**, com o [threat-model](../threat-model.md) v3 (a §10 passa a valer; os SR-29 a SR-33 viram requisitos da §7). As escolhas, todas pela recomendação da equipe, e o que cada uma fixa:
