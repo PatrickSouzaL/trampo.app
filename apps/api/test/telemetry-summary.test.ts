@@ -120,6 +120,21 @@ describe("InMemoryTelemetry.counterSummary", () => {
     const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
     expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
   });
+
+  test("B4 (emenda da sessão 46 ao ADR-010): as 30 séries do analysis_warning_total, por plataforma, voltam intactas; a forma sem plataforma cai", () => {
+    const telemetry = new InMemoryTelemetry();
+    // Listas literais (cuidado 46): 5 plataformas × 6 avisos.
+    const warnings = ["possivel_prompt_injection", "informacao_contraditoria", "baixa_confianca_extracao", "texto_truncado", "analise_degradada", "decisao_sem_ia"] as const;
+    for (const platform of ["linkedin", "gupy", "solides", "generico", "texto_colado"] as const) {
+      telemetry.record({ kind: "analysis", platform, mode: "auto", rule: "R1", decisionPath: "extracao_llm", acceptEligible: true, cache: "ausente", injectionLevel: "baixa", warnings: [...warnings], durationMs: 10 });
+    }
+    expect(telemetry.droppedEvents).toBe(0);
+    const summary = telemetry.counterSummary();
+    expect(Object.keys(summary).filter((key) => key.startsWith("analysis_warning_total{"))).toHaveLength(30);
+    expect(summary["analysis_warning_total{platform=gupy,warning=baixa_confianca_extracao}"]).toBe(1);
+    const line = JSON.parse(enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: { ...summary, "analysis_warning_total{warning=texto_truncado}": 9 } }), ROUTES)) as { resumo: Record<string, number> };
+    expect(line.resumo).toEqual(summary);
+  });
 });
 
 describe("a lista fechada do log confere o resumo (condição 13: canário de sub, IP e texto)", () => {
@@ -199,12 +214,14 @@ describe("o gancho do fim do pedido (condição 16)", () => {
     expect(h.lines).toHaveLength(2);
   });
 
-  test("a linha é o telemetria_resumo com os contadores e nada mais", () => {
+  test("a linha é o telemetria_resumo com os contadores e o alerta do intervalo (B4), e nada mais", () => {
     const telemetry = populated();
     const h = hook(telemetry);
     h.clock.now += 15 * MINUTE;
     h.fire();
-    expect(h.lines).toEqual([{ fields: { resumo: telemetry.counterSummary() }, msg: "telemetria_resumo" }]);
+    expect(h.lines).toEqual([
+      { fields: { resumo: telemetry.counterSummary(), alerta: { analises: 0, fallback: 0, fallback_permil: 0, cota_ou_circuito: 0 } }, msg: "telemetria_resumo" },
+    ]);
   });
 
   test("uma fonte que lança não derruba o pedido nem escreve a linha, e o relógio não anda (tenta de novo no próximo)", () => {
@@ -262,7 +279,8 @@ describe("no buildApp", () => {
     const summaries = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter((record) => record["msg"] === "telemetria_resumo");
     expect(summaries).toHaveLength(1);
     expect(summaries[0]?.["resumo"]).toEqual(telemetry.counterSummary());
-    expect(Object.keys(summaries[0] ?? {}).sort()).toEqual(["level", "msg", "reqId", "resumo", "time"]);
+    expect(summaries[0]?.["alerta"]).toEqual({ analises: 0, fallback: 0, fallback_permil: 0, cota_ou_circuito: 0 });
+    expect(Object.keys(summaries[0] ?? {}).sort()).toEqual(["alerta", "level", "msg", "reqId", "resumo", "time"]);
     expect(lines.join("")).not.toContain("198.51.100.7");
   });
 

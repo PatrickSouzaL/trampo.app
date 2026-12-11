@@ -83,7 +83,8 @@ export const METRIC_CATALOG = {
   analysis_cache_total: { type: "counter", labels: ["cache"] },
   analysis_injection_level_total: { type: "counter", labels: ["level"] },
   analysis_accept_eligible_total: { type: "counter", labels: ["eligible"] },
-  analysis_warning_total: { type: "counter", labels: ["warning"] },
+  // Emenda da sessão 46 ao ADR-010 (B4): o aviso por plataforma (a família do extrator), 30 séries no lugar de 6.
+  analysis_warning_total: { type: "counter", labels: ["platform", "warning"] },
   // ADR-004 D8 item 7 (F1-API-07 07i): uma série por operação do BFF, só com o resultado.
   auth_troca_total: { type: "counter", labels: ["resultado"] },
   auth_renovacao_total: { type: "counter", labels: ["resultado"] },
@@ -166,7 +167,7 @@ function analysisSamples(event: AnalysisEvent): MetricSample[] {
     { name: "analysis_cache_total", labels: { cache: event.cache }, value: 1 },
     { name: "analysis_injection_level_total", labels: { level: event.injectionLevel }, value: 1 },
     { name: "analysis_accept_eligible_total", labels: { eligible: event.acceptEligible ? "sim" : "nao" }, value: 1 },
-    ...event.warnings.map((warning): MetricSample => ({ name: "analysis_warning_total", labels: { warning }, value: 1 })),
+    ...event.warnings.map((warning): MetricSample => ({ name: "analysis_warning_total", labels: { platform: event.platform, warning }, value: 1 })),
   ];
 }
 
