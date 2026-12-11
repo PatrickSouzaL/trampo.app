@@ -16,6 +16,16 @@ export interface PortalConfig {
   readonly sealKeys: SealKeyring;
   /** Origem exata da API (ADR-028 D3): o único destino do cliente da API, nunca vindo do pedido. */
   readonly apiOrigin: string;
+  /**
+   * O controlador e o contato da política de privacidade (ADR-031 §7.12 D4): dados de implantação, nunca do repositório.
+   * Opcionais: sem eles, a página diz que o contato ainda não foi publicado.
+   */
+  readonly privacyContact: PrivacyContact | null;
+}
+
+export interface PrivacyContact {
+  readonly name: string;
+  readonly email: string;
 }
 
 export class PortalConfigError extends Error {
@@ -35,6 +45,22 @@ export function isExactOrigin(value: string): boolean {
   const url = new URL(value);
   if (url.origin !== value) return false;
   return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+}
+
+/** O nome do controlador: letras, números, espaço e `.,'-`, de 2 a 120, sem espaço nas pontas. */
+const CONTROLLER_NAME = /^[\p{L}\p{M}\p{N}.,'-][\p{L}\p{M}\p{N} .,'-]{0,118}[\p{L}\p{M}\p{N}.,'-]$/u;
+/** O e-mail de contato, numa forma fechada e em minúsculas (aparece na página só como texto). */
+const CONTACT_EMAIL = /^[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+$/;
+const CONTACT_EMAIL_MAX = 254;
+
+/** As duas variáveis, ou nenhuma (vazia conta como ausente). As mensagens dizem o campo, nunca o valor. */
+function privacyContactOf(env: Readonly<Record<string, string | undefined>>): PrivacyContact | null {
+  const name = env["PRIVACY_CONTROLLER_NAME"] ?? "";
+  const email = env["PRIVACY_CONTACT_EMAIL"] ?? "";
+  if (name === "" && email === "") return null;
+  if (!CONTROLLER_NAME.test(name)) throw new PortalConfigError("PRIVACY_CONTROLLER_NAME");
+  if (email.length > CONTACT_EMAIL_MAX || !CONTACT_EMAIL.test(email)) throw new PortalConfigError("PRIVACY_CONTACT_EMAIL");
+  return Object.freeze({ name, email });
 }
 
 function required(env: Readonly<Record<string, string | undefined>>, field: string): string {
@@ -71,6 +97,7 @@ export function parsePortalConfig(env: Readonly<Record<string, string | undefine
     jwksUrl: new URL(`${supabaseUrl}/auth/v1/.well-known/jwks.json`),
     sealKeys,
     apiOrigin,
+    privacyContact: privacyContactOf(env),
   };
 }
 

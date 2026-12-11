@@ -22,6 +22,7 @@ export type WorkflowRule =
   | "versao_nao_fixa"
   | "supabase_remoto"
   | "implantacao"
+  | "deploy_sem_portao"
   | "gate_de_evals_regenerado";
 
 export interface WorkflowViolation {
@@ -45,6 +46,29 @@ export const WORKFLOW_POLICY = Object.freeze({
   maxTimeoutMinutes: 30,
 });
 
+/**
+ * A exceção nomeada e fechada do job `deploy` (ADR-033 D5 e D6; threat-model T57 a T59): o único job que pede o token
+ * OIDC e fala com o Google Cloud. Ele só roda no push ao `master`, depois dos 5 checks, atrás do Environment com a
+ * aprovação do humano, e só troca a imagem do serviço, por digest. Todo o resto da política continua valendo nele.
+ */
+export const DEPLOY_POLICY = Object.freeze({
+  job: "deploy",
+  condition: "github.event_name == 'push' && github.ref == 'refs/heads/master'",
+  environment: "production",
+  needs: Object.freeze(["secrets", "quality", "test", "db", "image"]),
+  authAction: "google-github-actions/auth",
+  /** As entradas exatas da action: os nomes do Google Cloud vêm do Environment, nunca uma chave de conta de serviço. */
+  authInputs: Object.freeze({
+    workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}",
+    service_account: "${{ vars.GCP_DEPLOY_SA }}",
+    project_id: "${{ vars.GCP_PROJECT }}",
+    create_credentials_file: true,
+    cleanup_credentials: true,
+  }),
+  /** O `env` dos passos do deploy: só estes nomes, cada um com o valor `${{ vars.<nome> }}`. */
+  stepEnv: Object.freeze(["GCP_PROJECT", "GCP_REGION", "GCP_WIF_PROVIDER", "GCP_DEPLOY_SA"]),
+});
+
 type Doc = Readonly<Record<string, unknown>>;
 
 const USES_PATTERN = /^([\w.-]+\/[\w.-]+)@([0-9a-f]{40})$/;
@@ -58,7 +82,55 @@ const HASH_CHECK = /\bsha256sum\s+(?:--check|-c)\b/;
  * O CI constrói e varre a imagem da API, mas nunca a publica nem faz deploy (ADR-030 §8.2 D7: o deploy da Fase 1 é
  * do humano, da estação). Publicar exigiria credencial no workflow, que continua sem segredo.
  */
-const DEPLOYMENT = /\bdocker\s+(?:push|login)\b|\bgcloud\b|\s--push\b/;
+const DEPLOYMENT = /\bdocker\s+(?:image\s+)?(?:push|login)\b|\bgcloud\b|\s--push\b/;
+
+/**
+ * Dentro do `deploy` (ADR-033 D6 item 4): o login do Docker, o `--push` do buildx e a reescrita de uma variável do
+ * Google Cloud continuam proibidos; o `gcloud` só pela lista positiva abaixo e o `docker push` só para o Artifact
+ * Registry da região, com a tag do SHA.
+ */
+const DEPLOY_FORBIDDEN = /\bdocker\s+login\b|\s--push\b|\bGCP_[A-Z_]+=/;
+const LINE_CONTINUATION = /\\\n[ \t]*/g;
+const DOCKER_PUSH = /\bdocker\s+(?:image\s+)?push\b/g;
+const GCLOUD = /\bgcloud\b/g;
+const PUSH_TARGET = /^"\$\{GCP_REGION\}-docker\.pkg\.dev\/\$\{GCP_PROJECT\}\/[a-z0-9-]+\/[a-z0-9-]+:\$\{GITHUB_SHA\}"$/;
+const IMAGE_BY_DIGEST =
+  /^"\$\{GCP_REGION\}-docker\.pkg\.dev\/\$\{GCP_PROJECT\}\/[a-z0-9-]+\/[a-z0-9-]+@(?:sha256:[0-9a-f]{64}|\$\{[a-z_]+\})"$/;
+const REGION_VALUE = /^"\$\{GCP_REGION\}"$/;
+const READ_FORMAT = /^'value\([\w.[\]]+\)'$/;
+
+interface GcloudCommand {
+  readonly path: readonly string[];
+  /** O único argumento posicional aceito. */
+  readonly target: string;
+  /** Flag aceita → o padrão do valor (`--flag=valor`), ou `null` para a flag sem valor. */
+  readonly flags: ReadonlyMap<string, RegExp | null>;
+  readonly required: readonly string[];
+}
+
+/** Os únicos `gcloud` do deploy: o login do Docker no registro da região, o deploy por digest e a leitura do serviço. */
+const DEPLOY_GCLOUD: readonly GcloudCommand[] = Object.freeze([
+  { path: ["auth", "configure-docker"], target: '"${GCP_REGION}-docker.pkg.dev"', flags: new Map([["--quiet", null]]), required: [] },
+  {
+    path: ["run", "deploy"],
+    target: "trampo-api",
+    flags: new Map([
+      ["--image", IMAGE_BY_DIGEST],
+      ["--region", REGION_VALUE],
+      ["--quiet", null],
+    ]),
+    required: ["--image", "--region"],
+  },
+  {
+    path: ["run", "services", "describe"],
+    target: "trampo-api",
+    flags: new Map([
+      ["--region", REGION_VALUE],
+      ["--format", READ_FORMAT],
+    ]),
+    required: ["--region"],
+  },
+]);
 /** A versão da CLI que o `supabase/setup-cli` instala: exata, nunca `latest`, `beta` nem intervalo. */
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 const SUPABASE_COMMAND = /\bsupabase\s+(\S+)/g;
@@ -120,23 +192,74 @@ function auditTopPermissions(permissions: unknown, out: WorkflowViolation[]): vo
   if (!exact) out.push({ rule: "permissoes", where: "permissions" });
 }
 
-/** Job: pode só restringir, nunca pedir escrita. */
-function auditJobPermissions(permissions: unknown, where: string, out: WorkflowViolation[]): void {
+/** Job: pode só restringir, nunca pedir escrita. O `deploy`: exatamente `{ contents: read, id-token: write }`. */
+function auditJobPermissions(permissions: unknown, where: string, deploy: boolean, out: WorkflowViolation[]): void {
+  if (deploy) {
+    const exact =
+      isRecord(permissions) &&
+      Object.keys(permissions).length === 2 &&
+      permissions["contents"] === "read" &&
+      permissions["id-token"] === "write";
+    if (!exact) out.push({ rule: "permissoes", where: `${where}.permissions` });
+    return;
+  }
   if (permissions === undefined) return;
   const readOnly =
     isRecord(permissions) && Object.values(permissions).every((level) => level === "read" || level === "none");
   if (!readOnly) out.push({ rule: "permissoes", where: `${where}.permissions` });
 }
 
-function auditUses(uses: string, step: Doc, where: string, out: WorkflowViolation[]): void {
+/** O portão do `deploy` (a regra `deploy_sem_portao`): o `if` exato, o Environment e os 5 checks em `needs`. */
+function auditDeployGate(job: Doc, where: string, out: WorkflowViolation[]): void {
+  if (job["if"] !== DEPLOY_POLICY.condition) out.push({ rule: "deploy_sem_portao", where: `${where}.if` });
+  const environment = job["environment"];
+  const namedOnly =
+    isRecord(environment) && Object.keys(environment).length === 1 && environment["name"] === DEPLOY_POLICY.environment;
+  if (environment !== DEPLOY_POLICY.environment && !namedOnly) {
+    out.push({ rule: "deploy_sem_portao", where: `${where}.environment` });
+  }
+  const needs = job["needs"];
+  const expected = [...DEPLOY_POLICY.needs].sort().join(",");
+  const allChecks = Array.isArray(needs) && [...needs].sort().join(",") === expected;
+  if (!allChecks) out.push({ rule: "deploy_sem_portao", where: `${where}.needs` });
+  // Os valores do Google Cloud entram só pelo `env` de cada passo, conferido nome a nome.
+  if (job["env"] !== undefined) out.push({ rule: "implantacao", where: `${where}.env` });
+}
+
+/** O `env` de um passo do deploy: só os nomes do Google Cloud, cada um com o próprio `${{ vars.<nome> }}`. */
+function auditDeployStepEnv(env: unknown, where: string, out: WorkflowViolation[]): void {
+  if (env === undefined) return;
+  const fromVars =
+    isRecord(env) &&
+    Object.entries(env).every(
+      ([name, value]) => DEPLOY_POLICY.stepEnv.includes(name) && value === `\${{ vars.${name} }}`,
+    );
+  if (!fromVars) out.push({ rule: "implantacao", where: `${where}.env` });
+}
+
+/** As entradas do `google-github-actions/auth`: exatamente as do ADR-033, e nunca a chave de conta de serviço. */
+function auditAuthInputs(inputs: Doc, where: string, out: WorkflowViolation[]): void {
+  if ("credentials_json" in inputs) out.push({ rule: "segredo", where });
+  const expected: Doc = DEPLOY_POLICY.authInputs;
+  const exact =
+    Object.keys(inputs).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([name, value]) => inputs[name] === value);
+  if (!exact) out.push({ rule: "implantacao", where });
+}
+
+function auditUses(uses: string, step: Doc, where: string, deploy: boolean, out: WorkflowViolation[]): void {
   const match = USES_PATTERN.exec(uses);
   if (match === null) {
     out.push({ rule: "action_sem_sha", where });
     return;
   }
   const action = match[1] as string;
-  if (!WORKFLOW_POLICY.allowedActions.includes(action)) out.push({ rule: "action_fora_da_lista", where });
   const inputs = isRecord(step["with"]) ? step["with"] : {};
+  if (deploy && action === DEPLOY_POLICY.authAction) {
+    auditAuthInputs(inputs, where, out);
+    return;
+  }
+  if (!WORKFLOW_POLICY.allowedActions.includes(action)) out.push({ rule: "action_fora_da_lista", where });
   if (action === "actions/checkout" && inputs["persist-credentials"] !== false) {
     out.push({ rule: "checkout_com_credencial", where });
   }
@@ -155,7 +278,67 @@ function auditUses(uses: string, step: Doc, where: string, out: WorkflowViolatio
   }
 }
 
-function auditRun(run: string, where: string, out: WorkflowViolation[]): void {
+const WORD_END = new Set([";", "&", "|", ")", "\n"]);
+
+/**
+ * As palavras de um comando do shell a partir de um ponto, até o fim dele (`;`, `&`, `|`, `)` ou a quebra de linha fora
+ * de aspas). As aspas ficam na palavra, para o padrão conferir o texto exato; aspas sem fechar consomem o resto.
+ */
+function shellWords(text: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  let quote = "";
+  for (const char of text) {
+    if (quote !== "") {
+      current += char;
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current += char;
+    } else if (WORD_END.has(char)) {
+      break;
+    } else if (char === " " || char === "\t") {
+      if (current !== "") words.push(current);
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current !== "") words.push(current);
+  return words;
+}
+
+function gcloudAllowed(words: readonly string[]): boolean {
+  const command = DEPLOY_GCLOUD.find((candidate) => candidate.path.every((part, index) => words[index] === part));
+  if (command === undefined) return false;
+  const rest = words.slice(command.path.length);
+  const targets = rest.filter((word) => !word.startsWith("--"));
+  if (targets.length !== 1 || targets[0] !== command.target) return false;
+  const seen = new Set<string>();
+  for (const word of rest.filter((item) => item.startsWith("--"))) {
+    const equals = word.indexOf("=");
+    const name = equals === -1 ? word : word.slice(0, equals);
+    const value = equals === -1 ? null : word.slice(equals + 1);
+    const pattern = command.flags.get(name);
+    if (pattern === undefined || seen.has(name)) return false;
+    if (pattern === null ? value !== null : value === null || !pattern.test(value)) return false;
+    seen.add(name);
+  }
+  return command.required.every((name) => seen.has(name));
+}
+
+/** O `run` do deploy: cada `gcloud` pela lista positiva, cada `docker push` só para o registro da região. */
+function deployRunAllowed(run: string): boolean {
+  const script = run.replace(LINE_CONTINUATION, " ");
+  if (DEPLOY_FORBIDDEN.test(script)) return false;
+  for (const match of script.matchAll(DOCKER_PUSH)) {
+    const targets = shellWords(script.slice(match.index + match[0].length));
+    if (targets.length !== 1 || !PUSH_TARGET.test(targets[0] as string)) return false;
+  }
+  return [...script.matchAll(GCLOUD)].every((match) => gcloudAllowed(shellWords(script.slice(match.index + match[0].length))));
+}
+
+function auditRun(run: string, where: string, deploy: boolean, out: WorkflowViolation[]): void {
   if (run.includes("${{")) out.push({ rule: "interpolacao_em_run", where });
   const lines = run.split("\n");
   const unfrozen = lines.some(
@@ -164,26 +347,29 @@ function auditRun(run: string, where: string, out: WorkflowViolation[]): void {
   if (unfrozen) out.push({ rule: "instalacao_sem_lockfile", where });
   if (REMOTE_EXECUTION.test(run)) out.push({ rule: "execucao_remota", where });
   if (DOWNLOAD.test(run) && !HASH_CHECK.test(run)) out.push({ rule: "download_sem_hash", where });
-  if (DEPLOYMENT.test(run)) out.push({ rule: "implantacao", where });
+  if (deploy ? !deployRunAllowed(run) : DEPLOYMENT.test(run)) out.push({ rule: "implantacao", where });
   const commands = [...run.matchAll(SUPABASE_COMMAND)].map((match) => match[1] as string);
   if (commands.some((command) => !WORKFLOW_POLICY.allowedSupabaseCommands.includes(command))) {
     out.push({ rule: "supabase_remoto", where });
   }
 }
 
-function auditStep(step: unknown, where: string, out: WorkflowViolation[]): void {
+function auditStep(step: unknown, where: string, deploy: boolean, out: WorkflowViolation[]): void {
   if (!isRecord(step)) {
     out.push({ rule: "passo", where });
     return;
   }
   const uses = step["uses"];
   const run = step["run"];
-  if (typeof uses === "string" && run === undefined) auditUses(uses, step, where, out);
-  else if (typeof run === "string" && uses === undefined) auditRun(run, where, out);
+  if (typeof uses === "string" && run === undefined) auditUses(uses, step, where, deploy, out);
+  else if (typeof run === "string" && uses === undefined) auditRun(run, where, deploy, out);
   else out.push({ rule: "passo", where });
+  if (deploy) auditDeployStepEnv(step["env"], where, out);
 }
 
-function auditJob(job: unknown, where: string, out: WorkflowViolation[]): void {
+function auditJob(job: unknown, name: string, out: WorkflowViolation[]): void {
+  const where = `jobs.${name}`;
+  const deploy = name === DEPLOY_POLICY.job;
   if (!isRecord(job) || job["uses"] !== undefined) {
     out.push({ rule: "job", where });
     return;
@@ -199,13 +385,14 @@ function auditJob(job: unknown, where: string, out: WorkflowViolation[]): void {
     timeout >= 1 &&
     timeout <= WORKFLOW_POLICY.maxTimeoutMinutes;
   if (!validTimeout) out.push({ rule: "prazo", where: `${where}.timeout-minutes` });
-  auditJobPermissions(job["permissions"], where, out);
+  auditJobPermissions(job["permissions"], where, deploy, out);
+  if (deploy) auditDeployGate(job, where, out);
   const steps = job["steps"];
   if (!Array.isArray(steps) || steps.length === 0) {
     out.push({ rule: "job", where: `${where}.steps` });
     return;
   }
-  steps.forEach((step, index) => auditStep(step, `${where}.steps[${index}]`, out));
+  steps.forEach((step, index) => auditStep(step, `${where}.steps[${index}]`, deploy, out));
 }
 
 export function auditWorkflow(document: unknown): readonly WorkflowViolation[] {
@@ -215,7 +402,7 @@ export function auditWorkflow(document: unknown): readonly WorkflowViolation[] {
   auditTopPermissions(document["permissions"], out);
   const jobs = document["jobs"];
   if (!isRecord(jobs) || Object.keys(jobs).length === 0) out.push({ rule: "job", where: "jobs" });
-  else for (const [name, job] of Object.entries(jobs)) auditJob(job, `jobs.${name}`, out);
+  else for (const [name, job] of Object.entries(jobs)) auditJob(job, name, out);
   const strings = collectStrings(document, []);
   if (strings.some((text) => SECRET_EXPRESSION.test(text))) {
     out.push({ rule: "segredo", where: "" });

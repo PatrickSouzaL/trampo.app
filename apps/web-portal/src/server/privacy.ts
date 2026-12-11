@@ -1,8 +1,11 @@
-// A política de privacidade (PRE-LOJA-01; ADR-004 emenda da sessão 41, D-L5; o texto do runbook loja-extensao §4 revisto
-// contra o código na sessão 43). Um catálogo fechado: a página só o renderiza como texto. Nenhum número sem a fonte (o
-// teste de unidade prende cada um: a retenção e o teto do texto ao contrato, o cache e os provedores ao código da API, a
-// sessão à política do portal). Só texto simples: nenhuma URL, HTML ou e-mail.
+// A política de privacidade (PRE-LOJA-01; ADR-004 emenda da sessão 41, D-L5; a política completa da trilha B0a,
+// ADR-031 §7.12). Um catálogo fechado: a página só o renderiza como texto. Nenhum número sem a fonte (o teste de unidade
+// prende cada um: a retenção e o teto do texto ao contrato, o cache e os provedores ao código da API, a sessão à política
+// do portal, os operadores à evidência no repositório, as permissões e o Uso Limitado à listagem da loja). Só texto
+// simples: nenhuma URL, HTML ou e-mail no catálogo; o contato do controlador vem da configuração (nunca do repositório).
 import { ANALYSES_RETENTION_DAYS, JOB_TEXT_MAX_CHARS } from "@trampo/contracts/limits";
+
+import type { PrivacyContact } from "./config";
 
 export const PRIVACY_FACTS = Object.freeze({
   /** O histórico das análises, só com a opção ligada (ADR-031 D3). */
@@ -11,12 +14,17 @@ export const PRIVACY_FACTS = Object.freeze({
   textoMaxCaracteres: JOB_TEXT_MAX_CHARS,
   /** O cache dos fatos extraídos da vaga, sem dado do usuário (ADR-015, `CACHE_POLICY.ttlSeconds`). */
   cacheDias: 10,
-  /** Os registros da plataforma (Cloud Logging, retenção padrão; ADR-030 §8). */
+  /** Os registros da plataforma (Cloud Logging, retenção padrão do bucket `_Default`; ADR-030 §8). */
   registrosDias: 30,
   /** A idade máxima da sessão do portal (`PORTAL_SESSION_POLICY.maxAgeSeconds`). */
   sessaoPortalHoras: 24,
   /** Os provedores do modelo de linguagem com adapter de produção (o `composeProductionApp`), nesta ordem. */
   provedores: Object.freeze(["Groq", "Cloudflare Workers AI"] as const),
+  /**
+   * Os operadores da Fase 1, nesta ordem (ADR-031 §7.12 D5): cada um com a evidência no repositório (o teste confere).
+   * Onde cada um processa vem do ADR-030 (fora do código): todos nos Estados Unidos, menos a rede global da Cloudflare.
+   */
+  operadores: Object.freeze(["Google Cloud", "Vercel", "Supabase", "Upstash", "Groq", "Cloudflare Workers AI"] as const),
 });
 
 export interface PrivacySection {
@@ -27,6 +35,7 @@ export interface PrivacySection {
 
 const thousands = (value: number): string => value.toLocaleString("pt-BR");
 const [primary, fallback] = PRIVACY_FACTS.provedores;
+const [google, vercel, supabase, upstash, groq, cloudflare] = PRIVACY_FACTS.operadores;
 
 const section = (id: string, titulo: string, itens: readonly string[]): PrivacySection =>
   Object.freeze({ id, titulo, itens: Object.freeze([...itens]) });
@@ -34,11 +43,22 @@ const section = (id: string, titulo: string, itens: readonly string[]): PrivacyS
 /** O texto do link no rodapé e na página "Seus dados". */
 export const PRIVACY_LINK_TEXT = "Política de privacidade";
 
+/** As justificativas das permissões e a declaração de Uso Limitado: iguais às da listagem da loja (P-2). */
+const PERMISSIONS: readonly (readonly [string, string])[] = [
+  ["activeTab", "ler o texto do anúncio só na aba ativa, e só depois do clique."],
+  ["scripting", "rodar a leitura do anúncio nessa aba, também só depois do clique."],
+  ["sidePanel", "mostrar o relatório ao lado da página."],
+  ["storage", "guardar a sessão de login na memória de sessão e o seu aceite do aviso de uso."],
+  ["identity", "abrir a janela de login do provedor."],
+];
+const LIMITED_USE =
+  "O uso das informações recebidas pela extensão segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado: os dados servem só ao propósito único da extensão, só vão aos operadores necessários para a análise, ninguém os lê fora das exceções da política e eles nunca são usados para publicidade, vendidos ou usados para avaliar crédito.";
+
 export const PRIVACY_PAGE = Object.freeze({
   titulo: "Política de privacidade",
-  atualizado: "Atualizada em 7 de dezembro de 2026.",
+  atualizado: "Atualizada em 8 de dezembro de 2026.",
   introducao:
-    "O Trampo é uma extensão para Chrome e Edge, com um portal, que analisa uma vaga de emprego contra os critérios que você salvou. Esta página diz o que sai do seu navegador, para onde vai e por quanto tempo fica guardado.",
+    "O Trampo é uma extensão para Chrome e Edge, com um portal, que analisa uma vaga de emprego contra os critérios que você salvou. Esta página diz o que sai do seu navegador, quem processa, onde, para quê e por quanto tempo fica guardado.",
   secoes: Object.freeze([
     section("proposito", "Para que serve", [
       "Analisar a vaga de emprego aberta na aba, quando você clica no ícone da extensão, contra os critérios que você salvou no portal, e mostrar uma nota com os motivos.",
@@ -57,6 +77,20 @@ export const PRIVACY_PAGE = Object.freeze({
       "Contadores de limite de uso, com o seu identificador e o endereço IP pseudonimizados, que expiram sozinhos.",
       `A sessão de login da extensão só na memória de sessão do navegador, que some ao fechar o navegador; no portal, um cookie de sessão selado que vale no máximo ${PRIVACY_FACTS.sessaoPortalHoras} horas.`,
     ]),
+    section("operadores", "Quem processa os dados, onde e para quê", [
+      `${google} (Cloud Run e Cloud Logging), nos Estados Unidos: hospeda a API, que recebe o texto da vaga e calcula a nota, e guarda os registros técnicos por até ${PRIVACY_FACTS.registrosDias} dias.`,
+      `${vercel}, nos Estados Unidos: hospeda este portal.`,
+      `${supabase}, nos Estados Unidos: o login e o banco de dados com os seus critérios e, se você ligar a opção, o histórico das análises.`,
+      `${upstash}, nos Estados Unidos: o cache dos fatos da vaga, sem dado seu, e os contadores de limite de uso, pseudonimizados.`,
+      `${groq}, nos Estados Unidos: o modelo de linguagem que extrai os fatos do texto mascarado da vaga; pelo contrato de serviço, não usa o texto para treinar modelos.`,
+      `${cloudflare}, na rede global da Cloudflare: o modelo de reserva, com o mesmo texto mascarado; não usa o texto para treinar modelos nem o guarda depois do pedido.`,
+    ]),
+    section("transferencia", "Transferência internacional de dados (LGPD, art. 33)", [
+      "Os dados acima são processados fora do Brasil, nos Estados Unidos e, no modelo de reserva, na rede global da Cloudflare, porque é lá que a API, o portal, o banco e os modelos de linguagem rodam: o texto da vaga só pelo tempo da análise, os fatos extraídos no cache e os dados da conta até a exclusão.",
+      "Medidas de segurança: conexão segura em todo o caminho; a pretensão salarial cifrada; o banco com isolamento por usuário; o identificador e o endereço IP pseudonimizados nos contadores; e-mails, telefones, CPF, CNPJ e links mascarados antes do modelo de linguagem.",
+      "O mecanismo legal da transferência (LGPD, art. 33) está em revisão e será publicado nesta página antes da abertura do beta.",
+      "Você pode pedir ao controlador o texto das garantias da transferência e peticionar à Autoridade Nacional de Proteção de Dados (ANPD).",
+    ]),
     section("login", "Login", [
       "O login é feito pelo Supabase Auth, com GitHub ou Google. O Trampo recebe o identificador da conta e o e-mail que o provedor informa; nenhuma senha passa pelo Trampo.",
     ]),
@@ -67,14 +101,30 @@ export const PRIVACY_PAGE = Object.freeze({
     ]),
     section("direitos", "Seus direitos (LGPD)", [
       "Na página Seus dados do portal, você pode exportar os seus dados e excluir a conta, e ligar ou desligar o histórico das análises.",
+      "Você também pode falar com o controlador pelo contato abaixo e peticionar à ANPD.",
     ]),
-    section("permissoes", "Por que a extensão pede cada permissão", [
-      "activeTab: ler o texto do anúncio só na aba ativa, e só depois do clique.",
-      "scripting: rodar a leitura do anúncio nessa aba, também só depois do clique.",
-      "sidePanel: mostrar o relatório ao lado da página.",
-      "storage: guardar a sessão de login na memória de sessão e o seu aceite do aviso de uso.",
-      "identity: abrir a janela de login do provedor.",
-    ]),
+    section("uso-limitado", "Uso limitado (Chrome Web Store)", [LIMITED_USE]),
+    section(
+      "permissoes",
+      "Por que a extensão pede cada permissão",
+      PERMISSIONS.map(([permission, why]) => `${permission}: ${why}`),
+    ),
   ]),
   voltar: "Voltar ao início",
 });
+
+/** O texto do controlador quando o contato ainda não foi configurado (o item do §8 do threat model não se marca). */
+export const CONTROLLER_PENDING = "O nome do controlador e o contato serão publicados nesta página antes da abertura do beta.";
+
+/** A seção do controlador: o nome e o e-mail da configuração, só como texto (nunca um link `mailto:`). */
+export function controllerSection(contact: PrivacyContact | null): PrivacySection {
+  const itens = contact === null ? [CONTROLLER_PENDING] : [`Controlador: ${contact.name}.`, `Contato para assuntos de privacidade: ${contact.email}.`];
+  return section("controlador", "Controlador e contato", itens);
+}
+
+/** As seções da página, na ordem: o controlador logo depois dos direitos, antes do Uso Limitado. */
+export function privacySections(contact: PrivacyContact | null): readonly PrivacySection[] {
+  const sections = [...PRIVACY_PAGE.secoes];
+  sections.splice(sections.findIndex((item) => item.id === "uso-limitado"), 0, controllerSection(contact));
+  return Object.freeze(sections);
+}

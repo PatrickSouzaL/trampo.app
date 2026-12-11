@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflow } from "../src/parse-workflow.js";
-import { auditWorkflow } from "../src/workflow-policy.js";
+import { auditWorkflow, DEPLOY_POLICY } from "../src/workflow-policy.js";
 
 const WORKFLOWS_DIR = fileURLToPath(new URL("../../../.github/workflows/", import.meta.url));
 const ROOT_DIR = fileURLToPath(new URL("../../../", import.meta.url));
@@ -38,8 +38,40 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   const jobs = ci["jobs"] as Record<string, unknown>;
   const env = ci["env"] as Record<string, string>;
 
-  it("tem exatamente os jobs secrets, quality, test, db e image", () => {
-    expect(Object.keys(jobs).sort()).toEqual(["db", "image", "quality", "secrets", "test"]);
+  it("tem exatamente os jobs secrets, quality, test, db, image e deploy", () => {
+    expect(Object.keys(jobs).sort()).toEqual(["db", "deploy", "image", "quality", "secrets", "test"]);
+  });
+
+  it("deploy (ADR-033 D5): máscaras antes de tudo, a imagem conferida como no image antes do auth, a publicação e o deploy por digest depois, e a revisão servida conferida", () => {
+    type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+    const steps = (jobs["deploy"] as { steps: Step[] }).steps;
+    // O 1º passo mascara os nomes do Google Cloud no log (o repositório é público) e falha sem eles.
+    const mask = steps[0]?.run ?? "";
+    for (const name of ["GCP_PROJECT", "GCP_WIF_PROVIDER", "GCP_DEPLOY_SA"]) expect(mask).toContain(`"$${name}"`);
+    expect(mask).toContain('echo "::add-mask::$value"');
+    expect(mask).toContain("exit 1");
+    // A action por SHA (a release v3.0.0, conferida na fonte na sessão 46) com as entradas exatas da política.
+    const auth = steps.findIndex((step) => step.uses?.startsWith("google-github-actions/auth@") === true);
+    expect(steps[auth]?.uses).toBe("google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093");
+    expect(steps[auth]?.with).toEqual(DEPLOY_POLICY.authInputs);
+    // Antes do auth: exatamente a construção e a conferência do job image (gitleaks dir e check-image.ts), sem credencial.
+    const beforeAuth = steps.slice(0, auth).map((step) => step.run ?? "").join("\n");
+    expect(beforeAuth.endsWith(runs(jobs["image"]))).toBe(true);
+    // Depois do auth: só `run`, nesta ordem.
+    const after = steps.slice(auth + 1);
+    expect(after.every((step) => step.uses === undefined)).toBe(true);
+    const script = after.map((step) => step.run ?? "").join("\n");
+    const order = [
+      'gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet',
+      'docker push "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api:${GITHUB_SHA}"',
+      '[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]',
+      'echo "::add-mask::$url"',
+      'gcloud run deploy trampo-api --image="${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api@${digest}" --region="${GCP_REGION}" --quiet',
+      '[ "$served" = "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api@${digest}" ]',
+      'node packages/ci-policy/src/check-health.ts "$url"',
+    ].map((text) => script.indexOf(text));
+    expect(order.every((position) => position > -1)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   it("image: a imagem da API construída pelo Dockerfile, o /app varrido pelo gitleaks conferido e pela política (S-5b)", () => {
@@ -148,7 +180,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   });
 
   it("Node 24.22.1, o piso do engines (hotfix de CVE)", () => {
-    for (const name of ["quality", "test", "db", "image"]) {
+    for (const name of ["quality", "test", "db", "image", "deploy"]) {
       const steps = (jobs[name] as { steps: Array<{ uses?: string; with?: Record<string, unknown> }> }).steps;
       const node = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
       expect(node?.with?.["node-version"]).toBe("24.22.1");

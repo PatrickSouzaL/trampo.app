@@ -28,7 +28,19 @@ export const FORBIDDEN_MANIFEST_KEYS: readonly string[] = [
   "declarative_net_request",
 ];
 
-const STORE_CSP = /^script-src 'self'; object-src 'self'; default-src 'self'; connect-src (https:\/\/[a-z0-9.-]+(?::\d{1,5})?)$/;
+/**
+ * A listagem da loja (ADR-031 §7.12 D1 e P-1; SR-29): o texto versionado em `store/listing.json` que vai aos painéis da
+ * Chrome Web Store e do Edge Add-ons (o propósito único, uma justificativa por permissão, o código remoto e a declaração
+ * de Uso Limitado) e à página de privacidade do portal. Lista fechada de chaves, nesta ordem.
+ */
+export const LISTING_KEYS: readonly string[] = Object.freeze(["versao", "propositoUnico", "permissoes", "codigoRemoto", "usoLimitado"]);
+/** O teto de cada texto da listagem (a caixa de justificativa dos painéis). */
+export const LISTING_TEXT_MAX = 1_000;
+const LISTING_VERSION = /^l\d+$/;
+/** Só texto simples: nenhuma URL, HTML, arroba nem link de markdown (a listagem e a página são públicas). */
+const LISTING_FORBIDDEN = /https?:|www\.|[<>@]|\]\(/;
+
+const STORE_CSP =/^script-src 'self'; object-src 'self'; default-src 'self'; connect-src (https:\/\/[a-z0-9.-]+(?::\d{1,5})?)$/;
 
 export interface PackageFile {
   /** Caminho relativo com `/`, sem `..`, sem barra no início. */
@@ -38,6 +50,43 @@ export interface PackageFile {
 
 type Doc = Record<string, unknown>;
 const isRecord = (value: unknown): value is Doc => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A listagem versionada, lida do arquivo ao lado deste. */
+export function readStoreListing(): unknown {
+  return JSON.parse(readFileSync(new URL("./listing.json", import.meta.url), "utf8")) as unknown;
+}
+
+const listingTextOk = (text: unknown): boolean =>
+  typeof text === "string" &&
+  text.length > 0 &&
+  text.length <= LISTING_TEXT_MAX &&
+  text.trim() === text &&
+  !LISTING_FORBIDDEN.test(text);
+
+/**
+ * A conferência da listagem contra o manifesto de loja: cada permissão do manifesto com a sua justificativa, nenhuma
+ * justificativa a mais e cada texto na forma. Devolve só o nome da regra e o campo, nunca o texto.
+ */
+export function auditStoreListing(listing: unknown, manifest: unknown): string[] {
+  if (!isRecord(listing) || JSON.stringify(Object.keys(listing)) !== JSON.stringify(LISTING_KEYS)) return ["listagem_invalida"];
+  const justifications = listing["permissoes"];
+  if (typeof listing["versao"] !== "string" || !LISTING_VERSION.test(listing["versao"]) || !isRecord(justifications)) {
+    return ["listagem_invalida"];
+  }
+  const out: string[] = [];
+  for (const field of ["propositoUnico", "codigoRemoto", "usoLimitado"]) {
+    if (!listingTextOk(listing[field])) out.push(`listagem_texto:${field}`);
+  }
+  const permissions = isRecord(manifest) && Array.isArray(manifest["permissions"]) ? manifest["permissions"].map(String) : [];
+  for (const [permission, text] of Object.entries(justifications)) {
+    if (!permissions.includes(permission)) out.push(`listagem_justificativa_sobrando:${permission}`);
+    else if (!listingTextOk(text)) out.push(`listagem_texto:permissoes.${permission}`);
+  }
+  for (const permission of permissions) {
+    if (!(permission in justifications)) out.push(`listagem_justificativa_ausente:${permission}`);
+  }
+  return out;
+}
 
 /** A origem do `connect-src` da CSP de produção (a API), ou `null` quando a CSP não é a de loja. */
 export function apiOriginOf(manifest: unknown): string | null {
@@ -183,7 +232,7 @@ export function listPackageFiles(dir: string, prefix = ""): PackageFile[] {
  * `node store/build-loja.ts <pasta do build> <zip>`: lê o build de produção, tira a `key` do manifesto, audita, varre e
  * grava o zip. Com qualquer violação, nada é gravado e o código de saída é 1. Imprime o sha256 do zip.
  */
-export function runStorePackage(args: readonly string[], write: (line: string) => void): number {
+export function runStorePackage(args: readonly string[], write: (line: string) => void, listing: unknown = readStoreListing()): number {
   const [dir, zipPath] = args;
   if (dir === undefined || zipPath === undefined) {
     write("uso: node store/build-loja.ts <pasta do build de produção> <zip de saída>");
@@ -199,11 +248,18 @@ export function runStorePackage(args: readonly string[], write: (line: string) =
   const manifest = isRecord(parsed) ? storeManifest(parsed) : parsed;
   const files = built.map((f) => (f === manifestFile ? { path: f.path, bytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8") } : f));
   const apiOrigin = apiOriginOf(manifest) ?? "";
-  const violations = [...auditStoreManifest(manifest), ...checkStoreIcons(files), ...scanStoreArtifact(files, apiOrigin)];
+  const violations = [
+    ...auditStoreManifest(manifest),
+    ...checkStoreIcons(files),
+    ...scanStoreArtifact(files, apiOrigin),
+    // O manifesto fora da forma já é a violação; a listagem só se confere contra um manifesto.
+    ...(isRecord(manifest) ? auditStoreListing(listing, manifest) : []),
+  ];
   for (const violation of violations) write(`VIOLAÇÃO ${violation}`);
   if (violations.length > 0) return 1;
   const zip = deterministicZip(files);
   writeFileSync(zipPath, zip);
-  write(`pacote da loja: ${files.length} arquivos, sha256 ${createHash("sha256").update(zip).digest("hex")}`);
+  const version = (listing as { versao: string }).versao;
+  write(`pacote da loja: ${files.length} arquivos, sha256 ${createHash("sha256").update(zip).digest("hex")}, listagem ${version}`);
   return 0;
 }

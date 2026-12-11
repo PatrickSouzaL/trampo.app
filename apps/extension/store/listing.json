@@ -1,0 +1,13 @@
+{
+  "versao": "l1",
+  "propositoUnico": "Analisar a vaga de emprego aberta na aba ativa, quando o usuário clica no ícone da extensão, contra os critérios que ele salvou no portal, e mostrar uma nota com os motivos no painel lateral.",
+  "permissoes": {
+    "activeTab": "ler o texto do anúncio só na aba ativa, e só depois do clique.",
+    "scripting": "rodar a leitura do anúncio nessa aba, também só depois do clique.",
+    "sidePanel": "mostrar o relatório ao lado da página.",
+    "storage": "guardar a sessão de login na memória de sessão e o seu aceite do aviso de uso.",
+    "identity": "abrir a janela de login do provedor."
+  },
+  "codigoRemoto": "Não. Todo o código que a extensão executa está no pacote publicado; ela não carrega nem avalia código de fora.",
+  "usoLimitado": "O uso das informações recebidas pela extensão segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado: os dados servem só ao propósito único da extensão, só vão aos operadores necessários para a análise, ninguém os lê fora das exceções da política e eles nunca são usados para publicidade, vendidos ou usados para avaliar crédito."
+}
