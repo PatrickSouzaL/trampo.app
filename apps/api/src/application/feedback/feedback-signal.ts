@@ -29,7 +29,7 @@ export const FEEDBACK_SIGNAL_POLICY = Object.freeze({
  * As versões do prompt que o rótulo aceita (O2): a do código e `nenhum`. Uma versão nova entra aqui junto com o prompt;
  * a antiga só sai depois da retenção (90 dias), para as metas já gravadas continuarem legíveis.
  */
-export const FEEDBACK_PROMPT_VERSIONS = Object.freeze(["p3", "nenhum"] as const);
+export const FEEDBACK_PROMPT_VERSIONS = Object.freeze(["p4", "p3", "nenhum"] as const);
 
 /** O rótulo do voto sem meta (a linha gravada direto no PostgREST, a chave vencida ou forjada, o Upstash fora do ar). */
 export const FEEDBACK_NO_META = "sem_meta";

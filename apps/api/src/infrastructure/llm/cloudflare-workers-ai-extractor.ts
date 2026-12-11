@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { JobFactsCacheEntrySchema } from "@trampo/contracts/job-facts";
 import { z } from "zod";
 
-import { EXTRACTION_RESPONSE_SCHEMA, buildExtractionMessages } from "../../application/llm/extraction-prompt.js";
+import { buildWorkersAiExtractionMessages } from "../../application/llm/extraction-prompt.js";
 import type {
   AttemptControl,
   JobFactsExtractor,
@@ -128,13 +128,14 @@ export function createCloudflareWorkersAiExtractor(config: WorkersAiExtractorCon
   async function call(payload: LlmJobPayload, attempt: AttemptControl): Promise<ProviderCallOutcome> {
     let body: string;
     try {
-      const built = buildExtractionMessages(payload, randomNonce());
+      const built = buildWorkersAiExtractionMessages(payload, randomNonce());
       if (!built.ok) return PERMANENT;
-      // Lista fechada (SR-01): exatamente estas 4 chaves. As mensagens do p1 já saem congeladas, só com `role` e
-      // `content` (provado no teste do prompt e no teste do corpo exato daqui).
+      // Lista fechada (SR-01): exatamente estas 4 chaves. As mensagens já saem congeladas, só com `role` e `content`
+      // (provado no teste do prompt e no teste do corpo exato daqui). O `json_object` com o schema no sistema (o V5,
+      // ADR-035): o provedor garante só um JSON válido, e a forma é a do `g4` no router.
       body = JSON.stringify({
         messages: built.messages,
-        response_format: { type: "json_schema", json_schema: EXTRACTION_RESPONSE_SCHEMA },
+        response_format: { type: "json_object" },
         max_tokens: WORKERS_AI_POLICY.maxOutputTokens,
         temperature: WORKERS_AI_POLICY.temperature,
       });

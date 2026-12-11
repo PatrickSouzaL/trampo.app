@@ -66,7 +66,7 @@ function workersAiModel(value: string | undefined): string {
   return value === undefined || value === "" ? WORKERS_AI_DEFAULT_MODEL : value;
 }
 
-/** A cadeia de produção: `LLM_PROVIDER_CHAIN` validada, um adapter por provedor e o prompt do código (p3). */
+/** A cadeia de produção: `LLM_PROVIDER_CHAIN` validada, um adapter por provedor e o prompt do código (p4). */
 export function productionLlmComposition(source: Environment, hooks: ProductionLlmTestHooks = {}): LlmComposition {
   const chain = parseLlmProviderChain(source["LLM_PROVIDER_CHAIN"], { allowDevOnlyProviders: false });
   return {

@@ -101,10 +101,10 @@ describe("InMemoryTelemetry.counterSummary", () => {
 
   test("F1-OBS-04: toda série do feedback_total e do analysis_feedback_total volta intacta da lista fechada (ida e volta)", () => {
     const telemetry = new InMemoryTelemetry();
-    // Listas literais (cuidado 46): 2 × 6 × 3 séries do feedback_total e 2 × 6 do analysis_feedback_total.
+    // Listas literais (cuidado 46): 2 × 6 × 4 séries do feedback_total e 2 × 6 do analysis_feedback_total.
     for (const agreement of ["concordo", "discordo"] as const) {
       for (const platform of ["linkedin", "gupy", "solides", "generico", "texto_colado", "sem_meta"] as const) {
-        for (const prompt of ["p3", "nenhum", "sem_meta"] as const) {
+        for (const prompt of ["p4", "p3", "nenhum", "sem_meta"] as const) {
           for (const reason of ["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro", null] as const) {
             telemetry.record({ kind: "analysis_feedback", agreement, reason, platform, prompt });
           }
@@ -113,10 +113,10 @@ describe("InMemoryTelemetry.counterSummary", () => {
     }
     expect(telemetry.droppedEvents).toBe(0);
     const summary = telemetry.counterSummary();
-    expect(Object.keys(summary).filter((key) => key.startsWith("feedback_total{"))).toHaveLength(36);
+    expect(Object.keys(summary).filter((key) => key.startsWith("feedback_total{"))).toHaveLength(48);
     expect(Object.keys(summary).filter((key) => key.startsWith("analysis_feedback_total{"))).toHaveLength(12);
     expect(summary["feedback_total{agreement=discordo,platform=sem_meta,prompt=sem_meta}"]).toBe(6);
-    expect(summary["analysis_feedback_total{agreement=concordo,reason=sem_motivo}"]).toBe(18);
+    expect(summary["analysis_feedback_total{agreement=concordo,reason=sem_motivo}"]).toBe(24);
     const line = enforceLogAllowlist(JSON.stringify({ level: 30, msg: "telemetria_resumo", resumo: summary }), ROUTES);
     expect(JSON.parse(line)).toEqual({ level: 30, msg: "telemetria_resumo", resumo: summary });
   });

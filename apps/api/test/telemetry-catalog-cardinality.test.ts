@@ -50,7 +50,7 @@ const DOMAINS: Readonly<Record<string, Readonly<Record<string, readonly string[]
   auth_logout_total: { resultado: AUTH_RESULT },
   analysis_record_total: { outcome: ["gravada", "recusada", "limite", "sem_consentimento", "indisponivel"] },
   analysis_feedback_total: { agreement: AGREEMENT, reason: [...REASON, "sem_motivo"] },
-  feedback_total: { agreement: AGREEMENT, platform: [...PLATFORM, "sem_meta"], prompt: ["p3", "nenhum", "sem_meta"] },
+  feedback_total: { agreement: AGREEMENT, platform: [...PLATFORM, "sem_meta"], prompt: ["p4", "p3", "nenhum", "sem_meta"] },
   account_total: {
     operation: ["exportar", "excluir", "historico_ligar", "historico_desligar"],
     result: ["ok", "recusado", "indisponivel"],
@@ -96,9 +96,9 @@ describe("o teto do resumo cobre o catálogo inteiro (emenda da sessão 44 ao AD
     expect(DOMAINS["rate_limited_total"]?.["limit"]).toEqual([...RATE_LIMITED_LIMITS]);
   });
 
-  test("a soma das séries possíveis (553, com a plataforma nos avisos da B4) cabe no teto de 768, com folga para crescer", () => {
+  test("a soma das séries possíveis (565: a plataforma nos avisos da B4 e o p4 no sinal) cabe no teto de 768, com folga para crescer", () => {
     const total = Object.values(DOMAINS).reduce((sum, labels) => sum + Object.values(labels).reduce((product, values) => product * values.length, 1), 0);
-    expect(total).toBe(553);
+    expect(total).toBe(565);
     expect(SUMMARY_MAX_SERIES).toBe(768);
     expect(total).toBeLessThanOrEqual(SUMMARY_MAX_SERIES);
   });

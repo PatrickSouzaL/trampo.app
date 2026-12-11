@@ -649,7 +649,7 @@ describe("evento analysis_feedback (ADR-031 D7 e §7.11; F1-API-06 fatia 4 e F1-
     expect(TelemetryEventSchema.safeParse({ ...base, platform }).success).toBe(true);
   });
 
-  test.each(["p3", "nenhum", "sem_meta"])("versão aceita: %s", (prompt) => {
+  test.each(["p4", "p3", "nenhum", "sem_meta"])("versão aceita: %s", (prompt) => {
     expect(TelemetryEventSchema.safeParse({ ...base, prompt }).success).toBe(true);
   });
 
@@ -676,7 +676,7 @@ describe("evento analysis_feedback (ADR-031 D7 e §7.11; F1-API-06 fatia 4 e F1-
   test("todo rótulo das duas séries cabe na lista fechada do resumo ([A-Za-z0-9_]{1,40})", () => {
     const label = /^[A-Za-z0-9_]{1,40}$/;
     for (const platform of ["linkedin", "gupy", "solides", "generico", "texto_colado", "sem_meta"]) {
-      for (const prompt of ["p3", "nenhum", "sem_meta"]) {
+      for (const prompt of ["p4", "p3", "nenhum", "sem_meta"]) {
         for (const reason of ["nota_alta_demais", "nota_baixa_demais", "fato_extraido_errado", "veredito_errado", "outro", null]) {
           const samples = telemetryMetricSamples(AnalysisFeedbackEventSchema.parse({ ...base, platform, prompt, reason }));
           for (const sample of samples) expect(Object.values(sample.labels).every((value) => label.test(value))).toBe(true);

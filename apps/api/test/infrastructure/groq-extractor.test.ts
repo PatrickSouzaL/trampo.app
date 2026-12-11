@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
   EXTRACTION_PROMPT_VERSION,
   EXTRACTION_RESPONSE_SCHEMA,
+  EXTRACTION_SYSTEM_PROMPT_TEMPLATE,
   LLM_OUTPUT_GUARD_VERSION,
   LlmOutputGuard,
   type AttemptControl,
@@ -114,8 +115,8 @@ function allKeys(node: unknown, out: string[] = []): string[] {
 }
 
 describe("prompt, modelo e política (D1, D4; critério 8)", () => {
-  test("versões do aceite: p3 e g4 (nenhum commit do ADR-022 as muda)", () => {
-    expect(EXTRACTION_PROMPT_VERSION).toBe("p3");
+  test("versões: p4 e g4 (o p4 só muda o corpo da Workers AI, ADR-035 §8; o do Groq é o mesmo, provado pelo corpo exato)", () => {
+    expect(EXTRACTION_PROMPT_VERSION).toBe("p4");
     expect(LLM_OUTPUT_GUARD_VERSION).toBe("g4");
   });
 
@@ -249,6 +250,27 @@ describe("requisição (D4, SR-01 e LGPD; critérios 1, 2 e 6)", () => {
     expect(Object.keys(format).sort()).toEqual(["json_schema", "type"]);
     expect(Object.keys(format["json_schema"] ?? {}).sort()).toEqual(["name", "schema", "strict"]);
     for (const message of body["messages"] as object[]) expect(Object.keys(message).sort()).toEqual(["content", "role"]);
+  });
+
+  test("J-6 (ADR-035 §8): o p4 não muda o corpo do Groq: byte a byte, o sistema sem a linha do schema e o schema na ordem do contrato", async () => {
+    await call();
+    const expected = JSON.stringify({
+      model: "openai/gpt-oss-20b",
+      messages: [
+        { role: "system", content: EXTRACTION_SYSTEM_PROMPT_TEMPLATE.replaceAll("{NONCE}", NONCE) },
+        { role: "user", content: `<vaga id=${NONCE}>\n${TEXT}\n</vaga id=${NONCE}>` },
+      ],
+      response_format: { type: "json_schema", json_schema: { name: "job_facts", strict: false, schema: EXTRACTION_RESPONSE_SCHEMA } },
+      reasoning_effort: "low",
+      include_reasoning: false,
+      temperature: 0,
+      max_completion_tokens: 1_024,
+    });
+    expect(server.requests[0]?.body).toBe(expected);
+    expect(server.requests[0]?.body).not.toContain("Schema JSON da resposta");
+    expect(server.requests[0]?.body).not.toContain("json_object");
+    // A ordem do contrato, literal: o `title` é a 1ª propriedade do schema do Groq.
+    expect(Object.keys(EXTRACTION_RESPONSE_SCHEMA["properties"] as object)[0]).toBe("title");
   });
 
   test("propriedade (SR-01): para qualquer texto, nenhuma chave proibida e só a lista fechada", async () => {

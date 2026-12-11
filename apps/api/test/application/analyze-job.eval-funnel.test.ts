@@ -145,7 +145,7 @@ describe("condição 2: as mesmas peças e a mesma versão da produção", () =>
       budgetChars: LLM_INPUT_MAX_CHARS,
     });
     expect(createEvalFunnel([]).extractorVersion).toBe(expected);
-    expect(expected).toBe("jf-p3-s1-n1-sel1-g4-b6000");
+    expect(expected).toBe("jf-p4-s1-n1-sel1-g4-b6000");
   });
 
   test("o subcaminho reexporta o domínio puro (a Camada 1 do layer1-acceptance)", () => {

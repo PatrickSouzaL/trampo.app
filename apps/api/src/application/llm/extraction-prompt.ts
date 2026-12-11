@@ -1,4 +1,5 @@
-// Prompt de extração `p3`, o mesmo para todo provedor (ADR-001 §5.5; ADR-020 D1, §7 e §8).
+// Prompt de extração `p4` (ADR-001 §5.5; ADR-020 D1, §7 e §8; ADR-035 §8): o texto do sistema e o schema do `p3` para
+// todo provedor; a Workers AI recebe, além disso, o schema na mensagem de sistema com o `title` depois da stack (o V5).
 //
 // O texto da vaga é dado não confiável (threat-model T1 e T2): vai só dentro do envelope `<vaga id=NONCE>`, com um
 // nonce de 128 bits por chamada que o anunciante não consegue adivinhar para fechar o envelope antes. Nenhum outro
@@ -11,9 +12,9 @@ import type { LlmJobPayload } from "../ports/job-facts-extractor.js";
 
 /**
  * Entra no `extractorVersion` da chave de cache (ADR-015 D2). Mudar o texto do sistema ou o schema enviado obriga a
- * subir a versão: um teste fixa o hash dos dois contra esta constante.
+ * subir a versão: um teste fixa o hash dos dois (e da linha do schema da Workers AI) contra esta constante.
  */
-export const EXTRACTION_PROMPT_VERSION = "p3";
+export const EXTRACTION_PROMPT_VERSION = "p4";
 
 /** 32 hex minúsculos: 128 bits (ADR-020 D1). */
 const NONCE_PATTERN = /^[0-9a-f]{32}$/;
@@ -101,6 +102,21 @@ export const EXTRACTION_RESPONSE_SCHEMA: { readonly [key: string]: JsonSchemaVal
 ) as { readonly [key: string]: JsonSchemaValue };
 
 /**
+ * O schema que a Workers AI recebe no prompt (ADR-035 D1, o V5): o `EXTRACTION_RESPONSE_SCHEMA` com o `title` logo
+ * depois do `stackNiceToHave`, nas `properties` e no `required`. Na 1ª posição o Llama deixa o título vazio, com ou sem
+ * a decodificação guiada (a H3, spike-metrics §2.12). Os valores são os mesmos; só a ordem muda. Congelado no load.
+ */
+export const WORKERS_AI_RESPONSE_SCHEMA: { readonly [key: string]: JsonSchemaValue } = deepFreeze(
+  schemaWithTitleAfterStack(EXTRACTION_RESPONSE_SCHEMA),
+) as { readonly [key: string]: JsonSchemaValue };
+
+/**
+ * A linha que fecha a mensagem de sistema da Workers AI (ADR-035 §8): sob o `json_object`, o provedor garante só um JSON
+ * válido, e a forma vem do schema dado aqui. Constante do código (J-1), nunca dado da vaga; o `g4` continua o portão.
+ */
+export const WORKERS_AI_SCHEMA_LINE = `Schema JSON da resposta (siga as chaves, os tipos e os enums): ${JSON.stringify(WORKERS_AI_RESPONSE_SCHEMA)}`;
+
+/**
  * Mensagens de sistema e de usuário de uma chamada. Nunca lança: nonce fora da forma, payload fora da forma, texto
  * vazio, texto com marcador de envelope ou com o próprio nonce dão `{ ok: false }`, e o adapter não chama o provedor.
  */
@@ -124,6 +140,36 @@ export function buildExtractionMessages(payload: LlmJobPayload, nonce: string): 
     // Payload hostil (getter que lança, proxy): não chama o provedor.
     return { ok: false };
   }
+}
+
+/**
+ * As mensagens da Workers AI (ADR-035 §8): as do `buildExtractionMessages`, com a `WORKERS_AI_SCHEMA_LINE` depois de uma
+ * quebra de linha no fim do sistema. A mensagem do usuário não muda, e as recusas são as mesmas.
+ */
+export function buildWorkersAiExtractionMessages(payload: LlmJobPayload, nonce: string): ExtractionMessagesResult {
+  const built = buildExtractionMessages(payload, nonce);
+  if (!built.ok) return built;
+  const [system, user] = built.messages;
+  const withSchema: ExtractionMessage = Object.freeze({ role: "system", content: `${system.content}\n${WORKERS_AI_SCHEMA_LINE}` });
+  return { ok: true, messages: Object.freeze([withSchema, user] as const) };
+}
+
+/**
+ * O `title` logo depois do `stackNiceToHave`, nas `properties` e no `required`; o resto na ordem do contrato. Caminho
+ * fixo: sem uma das duas chaves, o load lança e o build cai, em vez de mandar a ordem do contrato calada.
+ */
+export function schemaWithTitleAfterStack(schema: JsonObject): JsonObject {
+  const reorder = (keys: readonly string[]): string[] => {
+    if (!keys.includes("title") || !keys.includes("stackNiceToHave")) throw new Error("schema sem title ou stackNiceToHave");
+    return keys.filter((key) => key !== "title").flatMap((key) => (key === "stackNiceToHave" ? [key, "title"] : [key]));
+  };
+  const properties = schema["properties"] as JsonObject;
+  const order = reorder(Object.keys(properties));
+  return {
+    ...schema,
+    properties: Object.fromEntries(order.map((key) => [key, properties[key] as JsonSchemaValue])),
+    required: reorder(schema["required"] as readonly string[]),
+  };
 }
 
 /**

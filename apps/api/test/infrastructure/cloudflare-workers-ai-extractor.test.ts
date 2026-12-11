@@ -4,7 +4,16 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { EXTRACTION_RESPONSE_SCHEMA, LlmOutputGuard, type AttemptControl, type LlmJobPayload } from "../../src/application/index.js";
+import {
+  EXTRACTION_RESPONSE_SCHEMA,
+  EXTRACTION_SYSTEM_PROMPT_TEMPLATE,
+  LlmOutputGuard,
+  WORKERS_AI_RESPONSE_SCHEMA,
+  WORKERS_AI_SCHEMA_LINE,
+  buildExtractionMessages,
+  type AttemptControl,
+  type LlmJobPayload,
+} from "../../src/application/index.js";
 import {
   WORKERS_AI_DEFAULT_MODEL,
   WORKERS_AI_POLICY,
@@ -212,35 +221,54 @@ describe("requisição (D4, SR-01 e LGPD)", () => {
     expect(sent?.body).not.toContain(TOKEN);
   });
 
-  test("corpo exato: as 4 chaves, mensagens só com role e content, schema do p1, 600 tokens e temperatura 0", async () => {
+  test("corpo exato (p4, ADR-035 §8): as 4 chaves na ordem, o sistema com a linha do schema, o json_object, 600 tokens e temperatura 0", async () => {
     await call();
-    const body = JSON.parse(server.requests[0]?.body ?? "") as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(["max_tokens", "messages", "response_format", "temperature"]);
-    expect(body).toEqual({
-      messages: [
-        { role: "system", content: expect.stringContaining(`<vaga id=${NONCE}>`) as unknown },
-        { role: "user", content: `<vaga id=${NONCE}>\n${TEXT}\n</vaga id=${NONCE}>` },
-      ],
-      response_format: { type: "json_schema", json_schema: EXTRACTION_RESPONSE_SCHEMA },
-      max_tokens: 600,
-      temperature: 0,
-    });
-    for (const message of body["messages"] as object[]) expect(Object.keys(message).sort()).toEqual(["content", "role"]);
+    const sent = server.requests[0]?.body ?? "";
+    const system = `${EXTRACTION_SYSTEM_PROMPT_TEMPLATE.replaceAll("{NONCE}", NONCE)}\n${WORKERS_AI_SCHEMA_LINE}`;
+    // Byte a byte (J-3): a ordem das chaves, o response_format só com o type e nada a mais.
+    expect(sent).toBe(
+      JSON.stringify({
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: `<vaga id=${NONCE}>\n${TEXT}\n</vaga id=${NONCE}>` },
+        ],
+        response_format: { type: "json_object" },
+        max_tokens: 600,
+        temperature: 0,
+      }),
+    );
+    const body = JSON.parse(sent) as Record<string, unknown>;
+    expect(Object.keys(body)).toEqual(["messages", "response_format", "max_tokens", "temperature"]);
+    for (const message of body["messages"] as object[]) expect(Object.keys(message)).toEqual(["role", "content"]);
   });
 
-  test("F1-LLM-WAI-01 (ADR-020 §11): o json_schema é o JSON Schema direto, como a Cloudflare pede, sem o envelope do OpenAI", async () => {
+  test("J-9: o teto de 48 KiB vale depois de montar o corpo do p4: um texto que caberia no corpo do p3 não sai", async () => {
+    const p3Body = (text: string): number => {
+      const built = buildExtractionMessages({ text }, NONCE);
+      if (!built.ok) throw new Error("esperava ok");
+      return Buffer.byteLength(JSON.stringify({ messages: built.messages, response_format: { type: "json_schema", json_schema: EXTRACTION_RESPONSE_SCHEMA }, max_tokens: 600, temperature: 0 }), "utf8");
+    };
+    const text = "a".repeat(WORKERS_AI_POLICY.maxRequestBytes - p3Body("a") + 1);
+    expect(p3Body(text)).toBe(WORKERS_AI_POLICY.maxRequestBytes);
+    await expect(call({ text })).resolves.toEqual(PERMANENT);
+    expect(server.requests).toHaveLength(0);
+  });
+
+  test("ADR-035 (o V5): o json_object sem schema no response_format; o schema vai no sistema, com o title depois da stack", async () => {
     await call();
-    const body = JSON.parse(server.requests[0]?.body ?? "") as { response_format: { type: string; json_schema: Record<string, unknown> }; max_tokens: number };
-    expect(Object.keys(body.response_format).sort()).toEqual(["json_schema", "type"]);
-    expect(body.response_format.type).toBe("json_schema");
-    const schema = body.response_format.json_schema;
-    // O Groq envia { name, strict, schema } (o formato do OpenAI); a Workers AI recebe o schema na raiz do json_schema.
+    const body = JSON.parse(server.requests[0]?.body ?? "") as { messages: { content: string }[]; response_format: Record<string, unknown>; max_tokens: number };
+    expect(body.response_format).toStrictEqual({ type: "json_object" });
+    const system = body.messages[0]?.content ?? "";
+    const prefix = "\nSchema JSON da resposta (siga as chaves, os tipos e os enums): ";
+    expect(system.indexOf(prefix)).toBeGreaterThan(0);
+    const schema = JSON.parse(system.slice(system.indexOf(prefix) + prefix.length)) as Record<string, unknown>;
+    expect(schema).toStrictEqual(WORKERS_AI_RESPONSE_SCHEMA);
+    // O schema colado é o JSON Schema direto, sem o envelope do OpenAI que o Groq usa ({ name, strict, schema }).
     for (const wrapper of ["name", "strict", "schema"]) expect(schema).not.toHaveProperty(wrapper);
     expect(schema["type"]).toBe("object");
     expect(schema["additionalProperties"]).toBe(false);
-    // A ordem das propriedades é a do contrato: o `title` é a 1ª (a hipótese H3 da W2 move ele de lugar só numa variante).
+    // A ordem literal (cuidado 46): o `title` logo depois do `stackNiceToHave` (a H3, spike-metrics §2.12).
     expect(Object.keys(schema["properties"] as object)).toEqual([
-      "title",
       "seniorityLevels",
       "yearsExperienceMin",
       "workModels",
@@ -249,6 +277,7 @@ describe("requisição (D4, SR-01 e LGPD)", () => {
       "contractTypes",
       "stackRequired",
       "stackNiceToHave",
+      "title",
       "benefits",
       "languageRequirements",
       "redFlagSignals",

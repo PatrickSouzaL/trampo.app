@@ -1,4 +1,4 @@
-// Prompt de extração `p3` (ADR-020 D1, §3, §7 e §8: SR-01, LGPD, T1, T2 e T29).
+// Prompt de extração `p4` (ADR-020 D1, §3, §7 e §8; ADR-035 §8: SR-01, LGPD, T1, T2 e T29).
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -18,16 +18,24 @@ import {
   type ExtractionMessagesResult,
   type JsonSchemaValue,
   type LlmJobPayload,
+  WORKERS_AI_RESPONSE_SCHEMA,
+  WORKERS_AI_SCHEMA_LINE,
   buildExtractionMessages,
+  buildWorkersAiExtractionMessages,
+  schemaWithTitleAfterStack,
 } from "../../src/application/index.js";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const TEXT = "Desenvolvedor Backend Pleno.\nRequisitos: Node.js e PostgreSQL.";
 
 /**
- * Hash do conteúdo do `p3`: sistema + schema enviado. Mudou o prompt ou o schema? Suba `EXTRACTION_PROMPT_VERSION` e
- * troque o hash junto (ADR-015 D2: a versão do prompt entra na chave de cache).
+ * Hash do conteúdo do `p4`: sistema + schema enviado ao Groq + a linha do schema da Workers AI (ADR-035 §8). Mudou o
+ * prompt, um schema ou a linha? Suba `EXTRACTION_PROMPT_VERSION` e troque o hash junto (ADR-015 D2: a versão do prompt
+ * entra na chave de cache).
  */
+const P4_CONTENT_SHA256 = "e139b6336f0fb5087a249fcc174672a01750fe87c9ea79cf8d7be32077cdcd14";
+
+/** Hash do `p3` (sistema + schema enviado): o `p4` é o `p3` mais a linha do schema da Workers AI, e nada mais muda. */
 const P3_CONTENT_SHA256 = "0ef5b5e7f1ab9ec50b83225c2436599a4eb416440d2fcf373d3a25eee140d2be";
 
 /** Hash do `p2` (ADR-020 §7.5) e a linha de stack dele: com ela de volta, o `p3` tem de dar exatamente o `p2` (§8.2). */
@@ -65,16 +73,20 @@ function ok(result: ExtractionMessagesResult) {
 }
 
 describe("versão e hash", () => {
-  test("versão p3", () => {
-    expect(EXTRACTION_PROMPT_VERSION).toBe("p3");
+  test("versão p4", () => {
+    expect(EXTRACTION_PROMPT_VERSION).toBe("p4");
   });
 
-  test("o conteúdo do prompt está fixado contra o p3", () => {
-    const content = `${EXTRACTION_SYSTEM_PROMPT_TEMPLATE}\n${JSON.stringify(EXTRACTION_RESPONSE_SCHEMA)}`;
+  test("o conteúdo do prompt está fixado contra o p4", () => {
+    const content = `${EXTRACTION_SYSTEM_PROMPT_TEMPLATE}\n${JSON.stringify(EXTRACTION_RESPONSE_SCHEMA)}\n${WORKERS_AI_SCHEMA_LINE}`;
     expect({ version: EXTRACTION_PROMPT_VERSION, sha256: sha256(content) }).toEqual({
-      version: "p3",
-      sha256: P3_CONTENT_SHA256,
+      version: "p4",
+      sha256: P4_CONTENT_SHA256,
     });
+  });
+
+  test("o p4 é o p3 mais a linha do schema da Workers AI: o sistema e o schema do Groq não mudam (ADR-035 §8)", () => {
+    expect(sha256(`${EXTRACTION_SYSTEM_PROMPT_TEMPLATE}\n${JSON.stringify(EXTRACTION_RESPONSE_SCHEMA)}`)).toBe(P3_CONTENT_SHA256);
   });
 
   test("só a linha de stack mudou: com a linha do p2 de volta, o conteúdo é o p2 (aceite com uma variável só)", () => {
@@ -203,6 +215,112 @@ describe("regras por campo do p2 (ADR-020 §7)", () => {
       }
     }
     expect(jobs).toBeGreaterThanOrEqual(83);
+  });
+});
+
+describe("o schema da Workers AI e a linha do sistema (ADR-035 §8, o V5)", () => {
+  /** A ordem literal (cuidado 46): o `title` logo depois do `stackNiceToHave`; o resto na ordem do contrato. */
+  const V5_ORDER = [
+    "seniorityLevels",
+    "yearsExperienceMin",
+    "workModels",
+    "location",
+    "salary",
+    "contractTypes",
+    "stackRequired",
+    "stackNiceToHave",
+    "title",
+    "benefits",
+    "languageRequirements",
+    "redFlagSignals",
+    "extractionConfidence",
+  ];
+  const props = (schema: { readonly [key: string]: JsonSchemaValue }) => schema["properties"] as { readonly [key: string]: JsonSchemaValue };
+
+  test("o title vai para depois do stackNiceToHave, nas properties e no required", () => {
+    expect(Object.keys(props(WORKERS_AI_RESPONSE_SCHEMA))).toEqual(V5_ORDER);
+    expect(WORKERS_AI_RESPONSE_SCHEMA["required"]).toEqual(V5_ORDER);
+  });
+
+  test("só a ordem muda: cada propriedade e o resto do schema são os do schema do Groq, que segue na ordem do contrato", () => {
+    for (const key of V5_ORDER) expect(props(WORKERS_AI_RESPONSE_SCHEMA)[key]).toStrictEqual(props(EXTRACTION_RESPONSE_SCHEMA)[key]);
+    const rest = (schema: { readonly [key: string]: JsonSchemaValue }) => Object.fromEntries(Object.entries(schema).filter(([key]) => key !== "properties" && key !== "required"));
+    expect(rest(WORKERS_AI_RESPONSE_SCHEMA)).toStrictEqual(rest(EXTRACTION_RESPONSE_SCHEMA));
+    expect(Object.keys(WORKERS_AI_RESPONSE_SCHEMA)).toEqual(Object.keys(EXTRACTION_RESPONSE_SCHEMA));
+    expect(Object.keys(props(EXTRACTION_RESPONSE_SCHEMA))[0]).toBe("title");
+    expect(EXTRACTION_RESPONSE_SCHEMA["required"]).toEqual(Object.keys(JobFactsSchema.shape));
+  });
+
+  test("congelado em todo nível", () => {
+    let nodes = 0;
+    (function frozen(node: JsonSchemaValue): void {
+      if (node === null || typeof node !== "object") return;
+      nodes += 1;
+      expect(Object.isFrozen(node)).toBe(true);
+      for (const value of Object.values(node)) frozen(value);
+    })(WORKERS_AI_RESPONSE_SCHEMA);
+    expect(nodes).toBeGreaterThan(20);
+    expect(Object.isFrozen(WORKERS_AI_RESPONSE_SCHEMA["required"])).toBe(true);
+  });
+
+  test("a linha é o prefixo fixo mais o schema reordenado, sem quebra de linha (J-1: constante do código)", () => {
+    const prefix = "Schema JSON da resposta (siga as chaves, os tipos e os enums): ";
+    expect(WORKERS_AI_SCHEMA_LINE).toBe(`${prefix}${JSON.stringify(WORKERS_AI_RESPONSE_SCHEMA)}`);
+    expect(WORKERS_AI_SCHEMA_LINE).not.toContain("\n");
+    expect(WORKERS_AI_SCHEMA_LINE).not.toContain("{NONCE}");
+  });
+
+  test("mensagens exatas: o sistema do p3 com a linha no fim, depois de uma quebra; o usuário igual", () => {
+    const base = ok(buildExtractionMessages({ text: TEXT }, NONCE));
+    expect(buildWorkersAiExtractionMessages({ text: TEXT }, NONCE)).toEqual({
+      ok: true,
+      messages: [
+        { role: "system", content: `${EXTRACTION_SYSTEM_PROMPT_TEMPLATE.replaceAll("{NONCE}", NONCE)}\n${WORKERS_AI_SCHEMA_LINE}` },
+        { role: "user", content: base[1].content },
+      ],
+    });
+  });
+
+  test("congeladas, só role e content, e o texto da vaga fora do sistema (J-1)", () => {
+    const messages = ok(buildWorkersAiExtractionMessages({ text: TEXT }, NONCE));
+    expect(Object.isFrozen(messages)).toBe(true);
+    for (const message of messages) {
+      expect(Object.isFrozen(message)).toBe(true);
+      expect(Object.keys(message).sort()).toEqual(["content", "role"]);
+    }
+    expect(messages[0].content).not.toContain("Node.js e PostgreSQL");
+  });
+
+  test("propriedade (J-1): o sistema não depende do texto, e o usuário é o do buildExtractionMessages", () => {
+    const system = ok(buildWorkersAiExtractionMessages({ text: TEXT }, NONCE))[0].content;
+    fc.assert(
+      fc.property(fc.string({ minLength: 1, maxLength: 200 }), (text) => {
+        const result = buildWorkersAiExtractionMessages({ text }, NONCE);
+        const base = buildExtractionMessages({ text }, NONCE);
+        expect(result.ok).toBe(base.ok);
+        if (!result.ok || !base.ok) return;
+        expect(result.messages[0].content).toBe(system);
+        expect(result.messages[1]).toStrictEqual(base.messages[1]);
+      }),
+    );
+  });
+
+  test("as mesmas recusas: nonce fora da forma, texto vazio, marcador de envelope", () => {
+    expect(buildWorkersAiExtractionMessages({ text: TEXT }, "x")).toEqual({ ok: false });
+    expect(buildWorkersAiExtractionMessages({ text: "" }, NONCE)).toEqual({ ok: false });
+    expect(buildWorkersAiExtractionMessages({ text: "a <vaga id=1> b" }, NONCE)).toEqual({ ok: false });
+  });
+
+  test("o reordenador falha fechado sem o title ou sem o stackNiceToHave, nas properties ou no required", () => {
+    const schema = (keys: string[], required: string[]) => ({ type: "object", properties: Object.fromEntries(keys.map((k) => [k, {}])), required });
+    expect(() => schemaWithTitleAfterStack(schema(["stackNiceToHave"], ["stackNiceToHave"]))).toThrow("schema sem title ou stackNiceToHave");
+    expect(() => schemaWithTitleAfterStack(schema(["title"], ["title"]))).toThrow("schema sem title ou stackNiceToHave");
+    expect(() => schemaWithTitleAfterStack(schema(["title", "stackNiceToHave"], ["title"]))).toThrow("schema sem title ou stackNiceToHave");
+    expect(schemaWithTitleAfterStack(schema(["title", "a", "stackNiceToHave", "b"], ["title", "a", "stackNiceToHave", "b"]))).toEqual({
+      type: "object",
+      properties: { a: {}, stackNiceToHave: {}, title: {}, b: {} },
+      required: ["a", "stackNiceToHave", "title", "b"],
+    });
   });
 });
 

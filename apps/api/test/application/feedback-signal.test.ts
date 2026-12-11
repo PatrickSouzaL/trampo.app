@@ -43,7 +43,7 @@ describe("política e listas fechadas (O2 e O4)", () => {
   });
 
   test("as versões aceitas são as do código e `nenhum`; o rótulo da ausência é `sem_meta`", () => {
-    expect(FEEDBACK_PROMPT_VERSIONS).toEqual(["p3", "nenhum"]);
+    expect(FEEDBACK_PROMPT_VERSIONS).toEqual(["p4", "p3", "nenhum"]);
     expect(Object.isFrozen(FEEDBACK_PROMPT_VERSIONS)).toBe(true);
     expect(FEEDBACK_NO_META).toBe("sem_meta");
     // A versão do prompt de produção precisa estar na lista: sem isso, toda meta gravada seria `sem_meta`.
@@ -53,6 +53,8 @@ describe("política e listas fechadas (O2 e O4)", () => {
   test("o schema da meta é estrito, com o enum da plataforma do contrato e as versões aceitas", () => {
     for (const platform of PlatformSchema.options) {
       expect(FeedbackMetaSchema.parse({ platform, prompt: "p3" })).toEqual({ platform, prompt: "p3" });
+      // J-10 (ADR-035 §9): o p3 segue aceito pelos 90 dias do histórico; o p4 é o de produção.
+      expect(FeedbackMetaSchema.parse({ platform, prompt: "p4" })).toEqual({ platform, prompt: "p4" });
     }
     expect(FeedbackMetaSchema.safeParse({ platform: "linkedin", prompt: "p3", extra: 1 }).success).toBe(false);
     expect(FeedbackMetaSchema.safeParse({ platform: FEEDBACK_NO_META, prompt: "p3" }).success).toBe(false);

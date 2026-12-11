@@ -1,11 +1,10 @@
-// F1-LLM-WAI-01 W2, Passos B e C do HITL-055 (ADR-020 §11, emendas das sessões 45 e 47, condições V-1 a V-9): as
-// variantes da Workers AI nos 10 casos do critério c1, uma variante por rodada, com o adapter e o router de produção
-// (o V5, o V1 com o V2, é o Passo C). Fora do CI.
+// F1-LLM-WAI-01 W2 (ADR-020 §11, emendas das sessões 45 e 47, condições V-1 a V-9; ADR-035 §7 e §8): as variantes
+// da Workers AI nos 10 casos do critério c1 serviram aos Passos B e C do HITL-055, sobre o corpo do p3. O Passo C
+// aceitou o V5, e o p4 o leva à produção: o corpo que o adapter monta agora É o V5 do corpo do p3. Fora do CI.
 //   S1_MODE=wai-variants-prova pnpm --filter @trampo/evals spike:s1 --silent=false            (sem rede, sem cota)
-//   S1_MODE=wai-variants S1_VARIANT=V1 S1_HITL=HITL-055 pnpm --filter @trampo/evals spike:s1 --silent=false (GASTA COTA)
-// O adapter de produção monta o corpo (buildExtractionMessages e o schema); o `variantFetch` só troca o corpo pelo da
-// variante e recusa qualquer outra URL. Nada é gravado: nem cassete, nem parcial. A saída é só a tabela por campo e a
-// linha da guarda e dos tokens (nomes de campo e números). O modo real roda a prova da própria variante antes de gastar.
+// A prova confere, nos 10 casos, o corpo de produção do p4 igual ao `transformBody('V5', corpo do p3)`, e que o
+// `variantFetch` (que só aceita a forma do p3) recusa o p4 sem chamar. O modo real `wai-variants` não roda mais (o
+// diagnóstico terminou): recusa antes de ler o .env, sem gastar cota. Nada é gravado: nem cassete, nem parcial.
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -29,13 +28,11 @@ import {
   selectVariantCases,
   transformBody,
   variantFetch,
-  variantModel,
   variantReport,
   type StopReason,
   type VariantResult,
   type WaiVariant,
 } from "../../src/wai-variants.js";
-import { readSpikeEnv, requireVar } from "./env.js";
 import { OUT_DIR } from "./store.js";
 
 const mode = process.env["S1_MODE"] ?? "plan";
@@ -70,7 +67,8 @@ export function variantCases(): { cases: VariantCase[]; expected: Map<string, Re
 }
 
 export interface RunVariantOptions {
-  readonly variant: WaiVariant;
+  /** `null`: o corpo de produção sem transformação (o p4), pelo `fetch` dado. */
+  readonly variant: WaiVariant | null;
   readonly model: string;
   readonly accountId: string;
   readonly apiToken: string;
@@ -82,7 +80,7 @@ export interface RunVariantOptions {
   readonly randomNonce?: () => string;
 }
 
-/** Uma rodada: o adapter de produção com o `variantFetch`, o router de produção com o g4 e o resultado pelo `recordedResultOf`. */
+/** Uma rodada: o adapter de produção (com o `variantFetch` se houver variante), o router de produção com o g4 e o `recordedResultOf`. */
 export async function runVariant(options: RunVariantOptions): Promise<{ results: VariantResult[]; stoppedBy: StopReason | null }> {
   let refusedByFetch = 0;
   const base = options.baseUrl ?? API_ORIGIN;
@@ -91,7 +89,7 @@ export async function runVariant(options: RunVariantOptions): Promise<{ results:
     accountId: options.accountId,
     apiToken: options.apiToken,
     model: options.model,
-    fetch: variantFetch(options.variant, target, options.baseFetch, () => (refusedByFetch += 1)),
+    fetch: options.variant === null ? options.baseFetch : variantFetch(options.variant, target, options.baseFetch, () => (refusedByFetch += 1)),
     ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
     ...(options.randomNonce === undefined ? {} : { randomNonce: options.randomNonce }),
   });
@@ -118,8 +116,11 @@ export async function runVariant(options: RunVariantOptions): Promise<{ results:
   return { results, stoppedBy: null };
 }
 
-/** O corpo que o adapter de produção monta (ADR-020 D4), para conferir que a variante partiu dele. */
-function productionBody(text: string, nonce: string): string {
+/**
+ * O corpo do p3 (ADR-020 D4), remontado pelo prompt compartilhado: a base sobre a qual as variantes foram definidas e
+ * medidas. O p4 de produção tem de ser exatamente o V5 dele (ADR-035 §8).
+ */
+function p3Body(text: string, nonce: string): string {
   const built = buildExtractionMessages({ text }, nonce);
   if (!built.ok) throw new Error("payload fora da forma");
   return JSON.stringify({
@@ -172,32 +173,31 @@ function leaks(lines: readonly string[], cases: readonly VariantCase[]): string[
   return probes.filter((p) => p.length > 0 && text.includes(p));
 }
 
-/** A prova de uma variante contra a Workers AI simulada: o corpo enviado, a lista de chaves, a URL e o canário. */
-async function proveVariant(fake: FakeWorkersAi, variant: WaiVariant, cases: readonly VariantCase[], expected: Map<string, Record<string, unknown>>): Promise<string[]> {
-  const model = variant === "V4" ? (WAI_VARIANT_MODELS[0] as string) : WORKERS_AI_DEFAULT_MODEL;
+/** A prova do p4 contra a Workers AI simulada: o corpo enviado, a lista de chaves, a URL e o canário. */
+async function proveP4(fake: FakeWorkersAi, cases: readonly VariantCase[], expected: Map<string, Record<string, unknown>>): Promise<string[]> {
   const token = ["prova", "x".repeat(40)].join("_");
   fake.mode = { kind: "responde", body: envelope(JSON.stringify(FAKE_FACTS), { prompt_tokens: 900, completion_tokens: 321 }) };
   const before = fake.requests.length;
-  const { results, stoppedBy } = await runVariant({ variant, model, accountId: PROVA_ACCOUNT, apiToken: token, cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
+  const { results, stoppedBy } = await runVariant({ variant: null, model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: token, cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
   const sent = fake.requests.slice(before);
   expect(stoppedBy).toBeNull();
   expect(sent).toHaveLength(cases.length);
-  // O modelo de cada variante, literal (cuidado 46): o V4 troca de modelo; V0 a V3 ficam no de produção.
-  const expectedModel = variant === "V4" ? "@cf/meta/llama-3.1-8b-instruct" : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
   sent.forEach((request, i) => {
-    expect(request.url).toBe(`/client/v4/accounts/${PROVA_ACCOUNT}/ai/run/${expectedModel}`);
-    expect(request.body).toBe(transformBody(variant, productionBody((cases[i] as VariantCase).text, PROVA_NONCE)));
+    const text = (cases[i] as VariantCase).text;
+    // O modelo de produção, literal (cuidado 46).
+    expect(request.url).toBe(`/client/v4/accounts/${PROVA_ACCOUNT}/ai/run/@cf/meta/llama-3.3-70b-instruct-fp8-fast`);
+    // ADR-035 §8: o corpo de produção do p4 é, byte a byte, o V5 do corpo do p3 (o que o Passo C mediu).
+    expect(request.body).toBe(transformBody("V5", p3Body(text, PROVA_NONCE)));
+    expect(request.body).not.toBe(p3Body(text, PROVA_NONCE));
     const body = JSON.parse(request.body) as Record<string, unknown>;
     expect(Object.keys(body)).toEqual(["messages", "response_format", "max_tokens", "temperature"]);
-    expect((body["response_format"] as { type: string }).type).toBe(variant === "V2" || variant === "V5" ? "json_object" : "json_schema");
+    expect(body["response_format"]).toStrictEqual({ type: "json_object" });
   });
-  if (variant === "V0" || variant === "V4") expect(sent[0]?.body).toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
-  else expect(sent[0]?.body).not.toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
   expect(results.every((r) => r.diagnostics?.offEnumItemsRemoved === 1 && r.diagnostics.outputTokens === 321)).toBe(true);
-  return formatVariantReport(variantReport(variant, model, results, expected, stoppedBy));
+  return formatVariantReport(variantReport("V5", WORKERS_AI_DEFAULT_MODEL, results, expected, stoppedBy));
 }
 
-describe.runIf(mode === "wai-variants-prova")("F1-LLM-WAI-01 W2: o modo wai-variants contra a Workers AI simulada (sem rede, sem cota)", () => {
+describe.runIf(mode === "wai-variants-prova")("ADR-035 §8: o p4 é o V5 do corpo do p3, contra a Workers AI simulada (sem rede, sem cota)", () => {
   let fake: FakeWorkersAi;
   beforeAll(async () => {
     fake = await startFakeWorkersAi();
@@ -210,13 +210,12 @@ describe.runIf(mode === "wai-variants-prova")("F1-LLM-WAI-01 W2: o modo wai-vari
     expect(VARIANT_MAX_REQUEST_BYTES).toBe(WORKERS_AI_POLICY.maxRequestBytes);
   });
 
-  it("V-1, V-2, V-5, V-6 e V-8: cada variante manda o corpo de produção transformado, e nada vaza nem é gravado", async () => {
+  it("o p4 nos 10 casos do c1: o corpo de produção é o V5 do corpo do p3, e nada vaza nem é gravado", async () => {
     const { cases, expected } = variantCases();
     expect(cases).toHaveLength(10);
     const cassettesBefore = snapshot(CASSETTES);
     const outBefore = listing(OUT_DIR);
-    const lines: string[] = [];
-    for (const variant of WAI_VARIANTS) lines.push(...(await proveVariant(fake, variant, cases, expected)));
+    const lines = await proveP4(fake, cases, expected);
     expect(snapshot(CASSETTES)).toBe(cassettesBefore);
     expect(listing(OUT_DIR)).toBe(outBefore);
     // O canário: nenhum valor extraído nem trecho de vaga nas linhas; o controle positivo prova que o detector acha.
@@ -226,62 +225,47 @@ describe.runIf(mode === "wai-variants-prova")("F1-LLM-WAI-01 W2: o modo wai-vari
     for (const line of lines) console.log(line);
   });
 
+  it("o diagnóstico terminou: toda variante recusa o corpo do p4 sem chamar (o variantFetch só aceita a forma do p3)", async () => {
+    const { cases } = variantCases();
+    fake.mode = { kind: "responde", body: envelope(JSON.stringify(FAKE_FACTS)) };
+    for (const variant of WAI_VARIANTS) {
+      const before = fake.requests.length;
+      const model = variant === "V4" ? (WAI_VARIANT_MODELS[0] as string) : WORKERS_AI_DEFAULT_MODEL;
+      const out = await runVariant({ variant, model, accountId: PROVA_ACCOUNT, apiToken: ["prova", "v".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
+      expect(out).toEqual({ results: [], stoppedBy: "variante_recusada" });
+      expect(fake.requests.length).toBe(before);
+    }
+  });
+
   it("o 429 para a rodada no 1º caso, sem gravar o caso", async () => {
     const { cases } = variantCases();
     fake.mode = { kind: "responde", status: 429, body: "{}", headers: { "retry-after": "60" } };
-    const out = await runVariant({ variant: "V1", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "y".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
+    const out = await runVariant({ variant: null, model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "y".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
     expect(out).toEqual({ results: [], stoppedBy: "limite_de_taxa" });
   });
 
   it("a saída que o g4 recusa vira caso recusado, e a rodada segue", async () => {
     const { cases, expected } = variantCases();
     fake.mode = { kind: "responde", body: envelope("{}") };
-    const out = await runVariant({ variant: "V3", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "z".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
+    const out = await runVariant({ variant: null, model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "z".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
     expect(out.stoppedBy).toBeNull();
     expect(out.results.every((r) => r.facts === null)).toBe(true);
-    expect(variantReport("V3", WORKERS_AI_DEFAULT_MODEL, out.results, expected, null).summary).toMatchObject({ calls: 10, accepted: 0, refused: 10 });
+    expect(variantReport("V5", WORKERS_AI_DEFAULT_MODEL, out.results, expected, null).summary).toMatchObject({ calls: 10, accepted: 0, refused: 10 });
   });
 
-  it("V-3: o corpo da variante acima do teto não sai: a rodada para em variante_recusada sem pedido", async () => {
-    // O corpo de produção fica 10 bytes abaixo do teto; o V2 acrescenta o schema e passa dele.
-    const text = "a".repeat(VARIANT_MAX_REQUEST_BYTES - Buffer.byteLength(productionBody("a", PROVA_NONCE), "utf8") - 9);
-    expect(Buffer.byteLength(productionBody(text, PROVA_NONCE), "utf8")).toBeLessThanOrEqual(VARIANT_MAX_REQUEST_BYTES);
+  it("J-9: o corpo do p4 acima do teto não sai, mesmo cabendo no corpo do p3: a rodada para sem pedido", async () => {
+    // O corpo do p3 fica no teto exato; o p4 acrescenta a linha do schema e passa dele.
+    const text = "a".repeat(VARIANT_MAX_REQUEST_BYTES - Buffer.byteLength(p3Body("a", PROVA_NONCE), "utf8") + 1);
+    expect(Buffer.byteLength(p3Body(text, PROVA_NONCE), "utf8")).toBe(VARIANT_MAX_REQUEST_BYTES);
     const before = fake.requests.length;
-    const out = await runVariant({ variant: "V2", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "w".repeat(40)].join("_"), cases: [{ id: "caso-grande", text }], baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
-    expect(out).toEqual({ results: [], stoppedBy: "variante_recusada" });
+    const out = await runVariant({ variant: null, model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "w".repeat(40)].join("_"), cases: [{ id: "caso-grande", text }], baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
+    expect(out).toEqual({ results: [], stoppedBy: "erro_provedor" });
     expect(fake.requests.length).toBe(before);
   });
 });
 
-describe.runIf(mode === "wai-variants")("HITL-055 Passo B: uma variante nos 10 casos do c1 (GASTA COTA)", () => {
-  it("a prova da variante na Workers AI simulada e depois a rodada real, só com a tabela", async () => {
-    const variant = WAI_VARIANTS.find((v) => v === process.env["S1_VARIANT"]);
-    if (variant === undefined) throw new Error(`S1_VARIANT tem de ser um de ${WAI_VARIANTS.join(", ")}`);
-    if (process.env["S1_HITL"] !== "HITL-055") throw new Error("S1_HITL=HITL-055 (o Passo B do runbook wai-diagnostico)");
-    const env = readSpikeEnv();
-    const model = variantModel(variant, env.get("CLOUDFLARE_WORKERS_AI_MODEL"), WORKERS_AI_DEFAULT_MODEL);
-    const { cases, expected } = variantCases();
-
-    // V-9: a prova da própria variante antes de gastar (sem rede): falhou, nada sai.
-    const fake = await startFakeWorkersAi();
-    try {
-      await proveVariant(fake, variant, cases, expected);
-    } finally {
-      await fake.close();
-    }
-    console.log(`prova da variante ${variant}: ok (o corpo de produção transformado, a URL do adapter, nada impresso além de números)`);
-
-    const cassettesBefore = snapshot(CASSETTES);
-    const { results, stoppedBy } = await runVariant({
-      variant,
-      model,
-      accountId: requireVar(env, "CLOUDFLARE_ACCOUNT_ID"),
-      apiToken: requireVar(env, "CLOUDFLARE_API_TOKEN"),
-      cases,
-      baseFetch: fetch,
-      paceMs: 1_000,
-    });
-    expect(snapshot(CASSETTES)).toBe(cassettesBefore);
-    for (const line of formatVariantReport(variantReport(variant, model, results, expected, stoppedBy))) console.log(line);
+describe.runIf(mode === "wai-variants")("HITL-055: o modo das variantes (encerrado no p4)", () => {
+  it("recusa antes de ler o .env: o diagnóstico terminou e o corpo de produção já é o V5 (ADR-035 §7 e §8)", () => {
+    throw new Error("o modo wai-variants terminou com o p4 (ADR-035 §7 e §8): use S1_MODE=wai-variants-prova (sem cota) ou a regravação do HITL-060");
   });
 });

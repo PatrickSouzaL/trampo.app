@@ -1017,14 +1017,14 @@ describe("composição de produção: a cadeia de LLM do ambiente (Trilha L1; AD
     throw new Error("esperava falha no boot");
   };
 
-  test("a cadeia completa: Groq e Workers AI na ordem da LLM_PROVIDER_CHAIN, com o prompt do código (p3)", () => {
+  test("a cadeia completa: Groq e Workers AI na ordem da LLM_PROVIDER_CHAIN, com o prompt do código (p4)", () => {
     const llm = productionLlmComposition(llmEnv());
     expect(llm.extractors.map(({ provider, model }) => [provider, model])).toEqual([
       ["groq", GROQ_ADAPTER_MODEL],
       ["cloudflare_workers_ai", WORKERS_AI_DEFAULT_MODEL],
     ]);
     expect(llm.promptVersion).toBe(EXTRACTION_PROMPT_VERSION);
-    expect(EXTRACTION_PROMPT_VERSION).toBe("p3");
+    expect(EXTRACTION_PROMPT_VERSION).toBe("p4");
     // Nenhuma credencial aparece no objeto montado (só no closure de cada adapter).
     for (const secret of [GROQ_KEY, CF_TOKEN]) expect(JSON.stringify(llm)).not.toContain(secret);
   });

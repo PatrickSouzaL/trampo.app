@@ -56,7 +56,7 @@ describe('runGate', () => {
   });
 
   it('um arquivo fora das fontes e um cassete recusado na conferência não rodam', async () => {
-    const stale = { ...groqCassette(), versions: { ...VERSIONS, prompt: 'p4' } };
+    const stale = { ...groqCassette(), versions: { ...VERSIONS, prompt: 'p0' } };
     const result = await runGate(input({ cassettes: [{ file: 'outro.json', raw: groqCassette() }, { file: cassetteFileName(GROQ), raw: stale }] }));
     expect([...result.runs.keys()]).toEqual(['gabarito']);
     expect(summary(result.findings).filter((f) => f.startsWith('bloqueio'))).toEqual(['bloqueio cassete_invalido outro -', 'bloqueio cassete_vencido groq__openai-gpt-oss-20b -']);
