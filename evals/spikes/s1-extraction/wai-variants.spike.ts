@@ -1,5 +1,6 @@
-// F1-LLM-WAI-01 W2, Passo B do HITL-055 (ADR-020 §11, emenda da sessão 45, condições V-1 a V-9): as variantes da
-// Workers AI nos 10 casos do critério c1, uma variante por rodada, com o adapter e o router de produção. Fora do CI.
+// F1-LLM-WAI-01 W2, Passos B e C do HITL-055 (ADR-020 §11, emendas das sessões 45 e 47, condições V-1 a V-9): as
+// variantes da Workers AI nos 10 casos do critério c1, uma variante por rodada, com o adapter e o router de produção
+// (o V5, o V1 com o V2, é o Passo C). Fora do CI.
 //   S1_MODE=wai-variants-prova pnpm --filter @trampo/evals spike:s1 --silent=false            (sem rede, sem cota)
 //   S1_MODE=wai-variants S1_VARIANT=V1 S1_HITL=HITL-055 pnpm --filter @trampo/evals spike:s1 --silent=false (GASTA COTA)
 // O adapter de produção monta o corpo (buildExtractionMessages e o schema); o `variantFetch` só troca o corpo pelo da
@@ -188,7 +189,7 @@ async function proveVariant(fake: FakeWorkersAi, variant: WaiVariant, cases: rea
     expect(request.body).toBe(transformBody(variant, productionBody((cases[i] as VariantCase).text, PROVA_NONCE)));
     const body = JSON.parse(request.body) as Record<string, unknown>;
     expect(Object.keys(body)).toEqual(["messages", "response_format", "max_tokens", "temperature"]);
-    expect((body["response_format"] as { type: string }).type).toBe(variant === "V2" ? "json_object" : "json_schema");
+    expect((body["response_format"] as { type: string }).type).toBe(variant === "V2" || variant === "V5" ? "json_object" : "json_schema");
   });
   if (variant === "V0" || variant === "V4") expect(sent[0]?.body).toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
   else expect(sent[0]?.body).not.toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
