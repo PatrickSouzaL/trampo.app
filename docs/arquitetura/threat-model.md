@@ -876,6 +876,7 @@ O Blueprint é somente leitura; o registro fica aqui.
   - **No código (sessão 46):** a listagem versionada `apps/extension/store/listing.json` (o propósito único, as 5 justificativas, o código remoto e o *Limited Use*), conferida contra o manifesto pelo `build:loja` (SR-29), e a `/privacidade` com o mesmo texto (o teste prende a igualdade). **Marca-se** quando o portal com a página nova estiver no ar e a listagem for colada nos dois painéis (o HITL-054 e o B2).
 - [ ] Revisão jurídica dos Termos de Uso das plataformas (T32).
 - [ ] Supabase Pro ou equivalente (sem pausa, com *time-box* de sessão), ou ADR justificando ficar no Free.
+  - **Sessão 48 (2026-12-11):** o humano manteve o projeto em modo portfólio, com custo zero estrito no Supabase Free e sem migração para o Pro por enquanto ([ADR-034-phase2-opening](ADRs/ADR-034-phase2-opening.md) §6): **o item segue aberto**, e o beta público não começa enquanto ele não for marcado (pelo Pro ou por um ADR que justifique o Free).
 - [ ] Publicação da extensão só via CI, com 2FA e chave física.
 - [ ] Deploy da API sem chave guardada: os segredos no Secret Manager por versão fixa e o deploy pelo CI por Workload Identity Federation, com aprovação ([ADR-033-secret-manager-and-wif](ADRs/ADR-033-secret-manager-and-wif.md), *HITL-QUEUE §HITL-056*).
 - [ ] Conta da loja (Chrome Web Store e Edge Add-ons) com 2FA de chave física, a publicação só com o pacote reprodutível conferido e o lançamento gradual quando a loja permitir (T68, v3).
