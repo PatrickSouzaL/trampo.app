@@ -386,7 +386,9 @@ describe("records (ADR-029 D4)", () => {
     expect(over.analyses).toHaveLength(ACCOUNT_EXPORT_MAX_ROWS);
     expect(over.analysesTruncated).toBe(true);
     expect(over.analyses.some((row) => row.id === uuid(ACCOUNT_EXPORT_MAX_ROWS + 1))).toBe(false);
-  });
+    // QA-03 (sessão 47): 22 páginas em socket real levam 0,75 s sozinhas e passaram dos 5 s padrão uma vez sob a suíte
+    // inteira com cobertura (disputa de CPU, não a lógica); o prazo explícito tira a intermitência.
+  }, 20_000);
 
   test("as avaliações também paginam pelo cursor (updated_at, analysis_id)", async () => {
     for (let index = 1; index <= 1_001; index += 1) {
