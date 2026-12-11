@@ -112,7 +112,7 @@ describe("InMemoryTelemetry", () => {
     telemetry.record({ ...analysis, score: 90 } as unknown as TelemetryEvent);
     expect(telemetry.droppedEvents).toBe(1);
     expect(telemetry.counter("analysis_total", { platform: "gupy", mode: "auto", rule: "R2", decision_path: "fallback_deterministico" })).toBe(1);
-    expect(telemetry.counter("analysis_warning_total", { warning: "analise_degradada" })).toBe(1);
+    expect(telemetry.counter("analysis_warning_total", { platform: "gupy", warning: "analise_degradada" })).toBe(1);
     expect(telemetry.histogram("analysis_duration_ms", { decision_path: "fallback_deterministico" })).toEqual({
       count: 1,
       sum: 40,

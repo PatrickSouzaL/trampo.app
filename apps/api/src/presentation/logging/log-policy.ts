@@ -99,7 +99,7 @@ export const UNKNOWN_ROUTE = "rota_desconhecida";
 
 /** Chaves que uma linha pode ter, nos níveis 1 e 2 (a tabela do ADR-010 D1). */
 export const LOG_ALLOWLIST = {
-  top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas", "resumo"],
+  top: ["level", "time", "msg", "reqId", "req", "res", "err", "responseTime", "signal", "suprimidas", "resumo", "alerta"],
   req: ["id", "method", "route"],
   res: ["statusCode"],
   err: ["type", "code", "statusCode"],
@@ -208,7 +208,25 @@ export function enforceLogAllowlist(line: string, knownRoutes: ReadonlySet<strin
   if (Number.isSafeInteger(suppressed) && (suppressed as number) >= 0) out["suprimidas"] = suppressed;
   const summary = projectSummary(parsed["resumo"]);
   if (summary !== undefined) out["resumo"] = summary;
+  const alert = projectAlert(parsed["alerta"]);
+  if (alert !== undefined) out["alerta"] = alert;
   return `${JSON.stringify(out)}\n`;
+}
+
+const ALERT_KEYS = ["analises", "fallback", "fallback_permil", "cota_ou_circuito"] as const;
+
+/**
+ * O campo `alerta` da linha `telemetria_resumo` (B4; emenda da sessão 47 ao ADR-010): exatamente as quatro chaves, em
+ * ordem, cada uma um inteiro seguro >= 0, os milésimos até 1000 e o fallback até as análises. Fora disso, o campo cai.
+ */
+function projectAlert(value: unknown): Fields | undefined {
+  if (!isFields(value)) return undefined;
+  const keys = Object.keys(value);
+  if (keys.length !== ALERT_KEYS.length || !ALERT_KEYS.every((key, index) => keys[index] === key)) return undefined;
+  if (!ALERT_KEYS.every((key) => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0)) return undefined;
+  const counts = value as Record<(typeof ALERT_KEYS)[number], number>;
+  if (counts.fallback_permil > 1000 || counts.fallback > counts.analises) return undefined;
+  return Object.fromEntries(ALERT_KEYS.map((key) => [key, counts[key]]));
 }
 
 /**

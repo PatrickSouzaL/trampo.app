@@ -7,9 +7,11 @@ import type { CassetteDiagnostics } from './gate/cassette.js';
  * variante é uma transformação pura e declarada do corpo EXATO que o adapter de produção monta (V-1, V-2): o adapter
  * continua igual e o spike `S1_MODE=wai-variants` o usa com o `variantFetch` no lugar do `fetch`. Nada aqui entra na
  * API, no cache ou no gate; o relatório sai só com nomes de campo e números (V-5). Sem I/O.
+ * O V5 (emenda da sessão 47) junta o V1 e o V2: o Passo B mostrou que a 1ª posição esvazia o título mesmo sem a
+ * decodificação guiada, e que só o `json_object` fecha os campos de inferência; a combinação é a hipótese a medir.
  */
 
-export const WAI_VARIANTS = ['V0', 'V1', 'V2', 'V3', 'V4'] as const;
+export const WAI_VARIANTS = ['V0', 'V1', 'V2', 'V3', 'V4', 'V5'] as const;
 export type WaiVariant = (typeof WAI_VARIANTS)[number];
 
 /** A escolha dos casos (V-7). Mudar o critério troca a versão. */
@@ -84,6 +86,23 @@ function titleAfterStack(keys: readonly string[]): string[] | null {
   return keys.filter((k) => k !== 'title').flatMap((k) => (k === 'stackNiceToHave' ? [k, 'title'] : [k]));
 }
 
+type SentSchema = NonNullable<Body['response_format']['json_schema']>;
+
+/** O schema do V1 (e do V5): o `title` depois do `stackNiceToHave`, nas propriedades e no `required`; `null` se faltar um. */
+function titleMoved(schema: SentSchema): SentSchema | null {
+  const order = titleAfterStack(Object.keys(schema.properties));
+  const required = titleAfterStack(schema.required);
+  if (order === null || required === null) return null;
+  return { ...schema, properties: Object.fromEntries(order.map((k) => [k, schema.properties[k]])), required };
+}
+
+/** O corpo do V2 (e do V5): o `json_object`, com o schema dado no fim da mensagem de sistema. */
+function jsonObjectBody(body: Body, schema: SentSchema): string {
+  const [system, user] = body.messages;
+  const messages = [{ ...system, content: `${system.content}\n${V2_SCHEMA_PREFIX}${JSON.stringify(schema)}` }, user];
+  return JSON.stringify({ ...body, messages, response_format: { type: 'json_object' } });
+}
+
 /**
  * O corpo da variante a partir do corpo de produção, ou `null` (o `variantFetch` recusa sem chamar) quando o corpo não
  * tem a forma de produção ou passa do teto depois da transformação. A ordem das chaves do corpo original fica (o
@@ -98,18 +117,14 @@ export function transformBody(variant: WaiVariant, bodyText: string): string | n
   }
   if (!ProductionBodySchema.safeParse(raw).success) return null;
   const body = raw as Body;
-  const schema = body.response_format.json_schema as NonNullable<Body['response_format']['json_schema']>;
+  const schema = body.response_format.json_schema as SentSchema;
   let out: string;
-  if (variant === 'V1') {
-    const order = titleAfterStack(Object.keys(schema.properties));
-    const required = titleAfterStack(schema.required);
-    if (order === null || required === null) return null;
-    const properties = Object.fromEntries(order.map((k) => [k, schema.properties[k]]));
-    out = JSON.stringify({ ...body, response_format: { ...body.response_format, json_schema: { ...schema, properties, required } } });
+  if (variant === 'V1' || variant === 'V5') {
+    const moved = titleMoved(schema);
+    if (moved === null) return null;
+    out = variant === 'V5' ? jsonObjectBody(body, moved) : JSON.stringify({ ...body, response_format: { ...body.response_format, json_schema: moved } });
   } else if (variant === 'V2') {
-    const [system, user] = body.messages;
-    const messages = [{ ...system, content: `${system.content}\n${V2_SCHEMA_PREFIX}${JSON.stringify(schema)}` }, user];
-    out = JSON.stringify({ ...body, messages, response_format: { type: 'json_object' } });
+    out = jsonObjectBody(body, schema);
   } else if (variant === 'V3') {
     const [system, user] = body.messages;
     out = JSON.stringify({ ...body, messages: [{ ...system, content: `${system.content}\n${V3_PROMPT_LINES.join('\n')}` }, user] });
@@ -136,7 +151,7 @@ export function variantFetch(variant: WaiVariant, target: URL, base: typeof fetc
   };
 }
 
-/** O modelo da rodada (V-4): V0 a V3 só o de produção; o V4 só um da lista fechada. */
+/** O modelo da rodada (V-4): V0 a V3 e V5 só o de produção; o V4 só um da lista fechada. */
 export function variantModel(variant: WaiVariant, envModel: string | undefined, productionModel: string): string {
   if (variant !== 'V4') {
     if (envModel !== undefined && envModel !== productionModel) throw new Error('modelo_fora_da_variante');

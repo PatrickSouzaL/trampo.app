@@ -1,0 +1,72 @@
+---
+tipo: adr
+id: ADR-035
+titulo: "A correção das omissões da Workers AI: o json_object com o schema no prompt e o title depois da stack (o V5), com o g4 como único contrato da forma, condicionada à medida do Passo C"
+status: proposto
+aprovacao: "Pendente: o Passo C do HITL-055 (a medida do V5 contra o V0 do mesmo dia) decide pelos critérios do D2, fixados antes da medida; o código nasce no branch wai/w2-correcao e só entra no spike/s1-extraction depois da regravação dos dois cassetes e do aceite pelo ADR-032 (um HITL novo de regravação). O p4 e a perda da garantia do schema no provedor pedem o aval do humano (AGENTS §1.2: p3 e g4 só mudam com HITL e aceite do golden)."
+data: 2026-12-11
+decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[QA_EVALS]", "humano (HITL-055 Passo C e o HITL de regravação)"]
+escopo: "Só o corpo que a API envia à Cloudflare Workers AI (o 2º provedor); o Groq, o g4, a fusão, a nota e o relatório não mudam"
+substitui: null
+relacionados: ["[ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.md)", "[ADR-008-llm-output-guard](ADR-008-llm-output-guard.md)", "[ADR-022-groq-adapter](ADR-022-groq-adapter.md)", "[ADR-032-eval-gate-ci](ADR-032-eval-gate-ci.md)", "[ADR-015-job-facts-cache](ADR-015-job-facts-cache.md)", "*spike-metrics*", "*wai-diagnostico*", "[threat-model](../threat-model.md)"]
+---
+
+# ADR-035: a correção das omissões da Workers AI (o V5)
+
+> **Numeração:** o [ADR-034-phase2-opening](ADR-034-phase2-opening.md) D4 chamava o futuro ADR da cobrança de "ADR-035". Pela regra do prompt da sessão 47 (o próximo número livre, registrado), este ADR fica com o 035; a cobrança (B1) e a publicação nas lojas (B2) levam os próximos livres na ordem em que forem escritos.
+
+## 1. Contexto
+- **O sintoma** (*spike-metrics* §2.12): com o mesmo payload e o mesmo `p3`, o Groq preenche o título em 83 de 83 e a Workers AI em 0 de 83; a Workers AI também deixa vazios a senioridade, o modelo de trabalho, os idiomas e as red flags num número grande de casos. O gate trata isso como aviso (`sr04_omissao_no_cassete`), e a fusão com a Camada 1 recupera parte.
+- **O que já se descartou pelo dado:** o teto de 600 tokens (máximo medido 406), a forma do campo, o payload e, no Passo A, a **H1** (0 valor fora do enum removido pelo `g3` em 83 saídas).
+- **O Passo B** (*HITL-QUEUE §HITL-055*, 10 casos do critério `c1`, o V0 como controle do mesmo dia): o **V1** (só o `title` movido para depois da `stackNiceToHave` no schema enviado) leva o título de 10/10 omitido a **0/10** e reduz a senioridade (8 → 3) e o modelo (9 → 3); o **V2** (o `json_object` com o schema, na ordem do contrato, no fim da mensagem de sistema) leva a senioridade, o modelo, o local, os idiomas e as red flags a **0**, mas o título continua **10/10** vazio; o **V4** (o modelo de 8B) é recusado pelo `g4` em 3 de 10. **Duas causas independentes:** a 1ª posição do schema esvazia o título com ou sem a decodificação guiada (H3), e a decodificação guiada esvazia os campos de inferência (H2).
+- **O que falta:** a combinação (o **V5**: o `json_object` do V2 com o schema na ordem do V1) **nunca foi medida**. Escolher o V1 ou o V2 sozinho deixaria campos vazios que o dado já mostra como corrigíveis; escolher o V5 sem medir seria escolher por gosto.
+
+## 2. Decisões
+
+### D1. A correção candidata é o V5, só na Workers AI
+O corpo da Workers AI passa de `response_format: {type: "json_schema", json_schema: <schema>}` para `response_format: {type: "json_object"}`, com o schema do contrato **na ordem do V5** (o `title` logo depois da `stackNiceToHave`, nas `properties` e no `required`) no fim da mensagem de sistema, depois de uma linha fixa. As 4 chaves do corpo, o `max_tokens` 600, a `temperature` 0, o envelope `<vaga id=NONCE>` na mensagem do usuário e o envelope `result.response` da resposta ficam iguais. **O Groq não muda** (o `json_schema` estrito, na ordem do contrato, [ADR-022-groq-adapter](ADR-022-groq-adapter.md)).
+
+### D2. A decisão pelo Passo C, com os critérios fixados antes da medida
+O Passo C do *HITL-QUEUE §HITL-055* roda o **V5** e o **V0** no mesmo dia, nos mesmos 10 casos do `c1` (20 chamadas, perto de 1.750 neurônios, dentro dos 10.000 gratuitos do dia). Contra o V0 do mesmo dia:
+1. **O V5 é aceito** se: o título com no máximo 1/10 omitido; a senioridade, o modelo de trabalho, os idiomas e as red flags com no máximo **1 omissão acima do V2** cada (o V2 deu 0 em todos); no máximo 1 recusa do `g4` em 10; 0 valor fora do enum removido; o máximo de tokens de saída abaixo de 450 (o teto é 600). Segue para o D5.
+2. **Se o V5 fechar o título e não os campos de inferência** (algum acima do limite do item 1): a correção cai para o **V1** sozinho (o [ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.md) §11 (b): a ordem no schema enviado, a decodificação guiada mantida), e este ADR fica rejeitado.
+3. **Se o V5 fechar os campos de inferência e não o título:** o título continua vindo da fusão com a Camada 1 (o `titleHint` não vai ao modelo); a escolha entre o V2 e o V1 vai ao humano como HITL de decisão, com as duas tabelas lado a lado.
+4. **Se o V5 tiver 2 ou mais recusas do `g4`:** o `json_object` não sustenta o contrato neste modelo; cai para o V1 (item 2).
+5. **Se o Passo C parar** (429, prazo, erro): nada se decide; a rodada recomeça no dia seguinte, do zero.
+
+### D3. O `g4` como único contrato da forma
+Sob o `json_object`, o provedor garante só um JSON válido, não o schema. **O `g4` já é o portão** ([ADR-008-llm-output-guard](ADR-008-llm-output-guard.md)): o `z.strictObject` do contrato recusa chave desconhecida ou ausente, os enums e os limites são conferidos, o `g3` tira valor fora do enum (e conta), as URLs saem dos campos de texto. Nada do `g4` relaxa. O efeito da perda da garantia no provedor é de **disponibilidade**: uma saída fora da forma vira recusa do `g4` e o router cai para o próximo da cadeia (o fallback determinístico), nunca um fato errado aceito. O critério do D2 (no máximo 1 recusa em 10) e o do D5 (no máximo 2 em 83) medem essa perda.
+
+### D4. A versão e o custo
+O schema enviado entra no hash do prompt (o teste do hash do `extraction-prompt.ts`): a correção é o **`p4`**, e vence os dois cassetes do gate (o Groq também, porque a versão do prompt entra na chave). O `FEEDBACK_PROMPT_VERSIONS` ganha o `p4` no mesmo commit (o `p3` fica por 90 dias, cuidado 48). O corpo cresce cerca de 3,1 KiB (o teto de 48 KiB do adapter continua conferido); a entrada sobe perto de 1.000 tokens por chamada, então os neurônios por análise sobem: o `rpd` do ledger ([ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.md) §10) é recalibrado pelo p95 medido na regravação, no mesmo commit do aceite.
+
+### D5. Onde mora o código e como entra
+Pela emenda da sessão 46 do [ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.md) §11: o código nasce no branch **`wai/w2-correcao`** (a partir do `spike/s1-extraction`, push autorizado, sem PR): o adapter monta o corpo novo **sem importar o `evals`** (a condição V-1 e a regra `apps-and-packages-not-to-evals` do `lint:deps` continuam), o teste do corpo exato do adapter troca para a forma nova, e a prova do spike confere que o corpo novo de produção é igual ao `transformBody('V5', corpo do p3)` para os 10 casos (o `evals` pode importar a API; o contrário não). Depois, o HITL novo de regravação dos dois cassetes a partir desse branch (como o *HITL-QUEUE §HITL-053*), e o aceite pelo [ADR-032-eval-gate-ci](ADR-032-eval-gate-ci.md): nenhuma queda acima de 2 pp; 0 achado de SR-04; a lista dos avisos `sr04_omissao_no_cassete` encolhendo no mesmo commit; a troca de faixa da A3 abaixo de 5%; **no máximo 2 recusas do `g4` nos 83 casos da Workers AI**; `EVAL_GATE_UPDATE=1` na estação com a explicação no commit. Só então o branch entra no `spike/s1-extraction`, sem *force*.
+
+### D6. O que NÃO muda
+O Groq, o `g4` (a versão e as regras), a fusão `fr1`, a nota `se1`, o relatório `rc1`, a ordem da cadeia, os prazos (10 s por tentativa da Workers AI) e o modelo de produção (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`). O **V4 sai** (3 recusas em 10 e o dobro dos tokens de saída); além disso, a fonte lida em 2026-12-11 mostra o `@cf/meta/llama-3.1-8b-instruct` **fora do catálogo** da Cloudflare (a página do modelo redireciona para "unavailable") e o `-fp8` dele descontinuado desde 2026-11-20 (*alertas-observabilidade* §3): a lista fechada `WAI_VARIANT_MODELS` do modo `wai-variants` fica como está (é só diagnóstico) e sai na próxima mudança do modo.
+
+## 3. Auditoria do `[APPSEC]` (sem veto, 8 condições)
+- **J-1** o schema colado no prompt é uma **constante do código** (o `EXTRACTION_RESPONSE_SCHEMA` reordenado), nunca dado do usuário nem da vaga; a vaga continua só na mensagem do usuário, no envelope do nonce de 128 bits (SR-01).
+- **J-2** o `g4` não relaxa: a mesma versão, o mesmo `z.strictObject`, os mesmos enums, limites e a remoção de URL; um mutante que relaxe o `g4` tem de morrer pelos testes de hoje.
+- **J-3** o corpo continua de lista fechada (as 4 chaves), sem `tools`, sem `functions`, sem `stream`; o teste do corpo exato do adapter prende a forma nova byte a byte.
+- **J-4** a taxa de recusa do `g4` é medida duas vezes (D2 e D5) e tem teto; acima dele, a correção não entra.
+- **J-5** a injeção: os casos de injeção plantada do `gd1` passam no gate com 0 achado de SR-04 e nenhuma queda na A3; sem a decodificação guiada o modelo segue instrução de formato com mais liberdade, e o `g4` estrito é o que impede uma saída injetada de virar fato.
+- **J-6** o Groq não muda: o teste do corpo do Groq continua com o `json_schema` estrito na ordem do contrato.
+- **J-7** o rollback é o revert do commit do `p4` (o `p3` volta; o cache do `p4` é outra chave, [ADR-015-job-facts-cache](ADR-015-job-facts-cache.md)), sem dado a migrar.
+- **J-8** a mutação: um mutante por condição (o `mut_p4.py`, com o `mut_wai01.py`, o `mut_wai02.py` e o `mut_obs04.py` de novo).
+
+**Risco residual:** nenhum novo de integridade (o `g4` é o mesmo portão); a perda da garantia do schema no provedor é de disponibilidade, coberta pela T28 (troca de prompt ou de modelo só pelo gate do golden) e medida pelos tetos de recusa. Nenhuma linha nova na §9 do [threat-model](../threat-model.md).
+
+## 4. Alternativas consideradas
+- **O V1 sozinho** (a ordem, a decodificação guiada mantida): fecha o título e reduz parte das omissões, mas o dado mostra 3/9 e 3/10 ainda vazios onde o V2 dá 0. Fica como queda (D2 itens 2 e 4).
+- **O V2 sozinho:** fecha os campos de inferência e deixa o título vazio em 10/10, que o V1 já mostrou corrigível.
+- **O V4** (outro modelo): 3 recusas do `g4` em 10 e os tokens no dobro; fora.
+- **Tirar a Workers AI da cadeia:** perde o 2º provedor (o Groq sozinho cai no determinístico em qualquer 429); só se o Passo C e a queda para o V1 falharem.
+- **O V5 sem medir:** escolha por gosto; recusada.
+
+## 5. Emendas a outros documentos
+O [ADR-020-cloudflare-workers-ai-adapter](ADR-020-cloudflare-workers-ai-adapter.md) §11 (emenda da sessão 47: a leitura do Passo B e o V5 no modo `wai-variants`); o *spike-metrics* §2.12 (a tabela do Passo B); o *wai-diagnostico* (o Passo C); o *HITL-QUEUE §HITL-055* (o Passo C); o [ADR-034-phase2-opening](ADR-034-phase2-opening.md) §5 (a numeração).
+
+## 6. Implementação sem cota (sessão 47, 2026-12-11)
+O **V5** no modo `wai-variants` (`evals/src/wai-variants.ts`: as funções `titleMoved` e `jsonObjectBody`, compartilhadas com o V1 e o V2, e a lista `WAI_VARIANTS` com seis variantes; a prova do spike reconhece o `json_object` do V5). As condições V-1 a V-9 da emenda da sessão 45 valem para o V5 como para as outras: o adapter de produção não muda, o V5 só aceita o corpo com a forma exata de produção, o teto de 48 KiB vale depois da transformação, o V5 só roda no modelo de produção, nada é gravado. **Prova:** `evals` 112 testes a 100%; a prova `S1_MODE=wai-variants-prova` com as seis variantes contra a Workers AI simulada; `mut_wai02.py` **37/37** (U- 27, P- 7, A- 3; os U-23 a U-27 e o P-07 novos, um por condição do V5). Nenhuma chamada real; a linha de base do gate não muda.

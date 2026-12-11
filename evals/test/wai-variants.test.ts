@@ -54,8 +54,8 @@ interface SentBody {
 const parsed = (text: string | null): SentBody => JSON.parse(text ?? 'null') as SentBody;
 
 describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de produção)', () => {
-  it('as cinco variantes, na ordem', () => {
-    expect(WAI_VARIANTS).toEqual(['V0', 'V1', 'V2', 'V3', 'V4']);
+  it('as seis variantes, na ordem (o V5 da sessão 47)', () => {
+    expect(WAI_VARIANTS).toEqual(['V0', 'V1', 'V2', 'V3', 'V4', 'V5']);
   });
 
   it('V0 e V4 devolvem o corpo byte a byte', () => {
@@ -75,17 +75,20 @@ describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de p
     expect(Object.keys(out)).toEqual(['messages', 'response_format', 'max_tokens', 'temperature']);
   });
 
-  it('V1 recusa um schema sem o title ou sem o stackNiceToHave', () => {
-    for (const drop of ['title', 'stackNiceToHave']) {
-      const properties = Object.fromEntries(Object.entries(SCHEMA.properties).filter(([k]) => k !== drop));
-      const body = productionBody({ response_format: { type: 'json_schema', json_schema: { ...SCHEMA, properties, required: Object.keys(properties) } } });
-      expect(transformBody('V1', JSON.stringify(body))).toBeNull();
+  it('V1 e V5 recusam um schema sem o title ou sem o stackNiceToHave', () => {
+    for (const variant of ['V1', 'V5'] as const) {
+      for (const drop of ['title', 'stackNiceToHave']) {
+        const properties = Object.fromEntries(Object.entries(SCHEMA.properties).filter(([k]) => k !== drop));
+        const body = productionBody({ response_format: { type: 'json_schema', json_schema: { ...SCHEMA, properties, required: Object.keys(properties) } } });
+        expect(transformBody(variant, JSON.stringify(body)), `${variant} sem ${drop}`).toBeNull();
+      }
     }
   });
 
-  it('V1 recusa um required sem o title', () => {
+  it('V1 e V5 recusam um required sem o title', () => {
     const body = productionBody({ response_format: { type: 'json_schema', json_schema: { ...SCHEMA, required: ['seniorityLevels'] } } });
     expect(transformBody('V1', JSON.stringify(body))).toBeNull();
+    expect(transformBody('V5', JSON.stringify(body))).toBeNull();
   });
 
   it('V2 troca o response_format por json_object e leva o mesmo schema no fim da mensagem de sistema', () => {
@@ -96,6 +99,26 @@ describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de p
     expect(system.endsWith(JSON.stringify(SCHEMA))).toBe(true);
     expect(out['messages'][1]).toEqual({ role: 'user', content: USER });
     expect(out['max_tokens']).toBe(600);
+  });
+
+  it('V5 junta o V1 e o V2: o json_object com o schema do V1 (o title depois da stack) no fim da mensagem de sistema', () => {
+    const v1Schema = parsed(transformBody('V1', JSON.stringify(productionBody())))['response_format'].json_schema;
+    const out = parsed(transformBody('V5', JSON.stringify(productionBody())));
+    expect(out['response_format']).toEqual({ type: 'json_object' });
+    expect(out['messages'][0].content).toBe(`${SYSTEM}\nSchema JSON da resposta (siga as chaves, os tipos e os enums): ${JSON.stringify(v1Schema)}`);
+    const embedded = JSON.parse((out['messages'][0].content as string).slice(SYSTEM.length + 1).replace(/^[^{]*/, '')) as typeof v1Schema;
+    expect(Object.keys(embedded.properties)).toEqual(['seniorityLevels', 'stackRequired', 'stackNiceToHave', 'title', 'benefits']);
+    expect(embedded.required).toEqual(['seniorityLevels', 'stackRequired', 'stackNiceToHave', 'title', 'benefits']);
+    expect(embedded.additionalProperties).toBe(false);
+    expect(out['messages'][1]).toEqual({ role: 'user', content: USER });
+    expect(out['max_tokens']).toBe(600);
+    expect(out['temperature']).toBe(0);
+    expect(Object.keys(out)).toEqual(['messages', 'response_format', 'max_tokens', 'temperature']);
+    // O V2 leva o schema na ordem do contrato; o V5 só difere dele na ordem.
+    const v2 = parsed(transformBody('V2', JSON.stringify(productionBody())));
+    expect(v2['messages'][0].content.endsWith(JSON.stringify(SCHEMA))).toBe(true);
+    expect(out['messages'][0].content).not.toBe(v2['messages'][0].content);
+    expect(out['messages'][0].content.length).toBe(v2['messages'][0].content.length);
   });
 
   it('V3 acrescenta só as linhas dos enums à mensagem de sistema, e o resto fica igual', () => {
@@ -142,16 +165,18 @@ describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de p
     expect(Buffer.byteLength(atCap, 'utf8')).toBe(VARIANT_MAX_REQUEST_BYTES);
     expect(transformBody('V0', atCap)).toBe(atCap);
     expect(transformBody('V2', atCap)).toBeNull();
+    expect(transformBody('V5', atCap)).toBeNull();
     const roomForSchema = JSON.stringify(productionBody({ messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: fill(VARIANT_MAX_REQUEST_BYTES - schemaBytes - 200) }] }));
     expect(transformBody('V2', roomForSchema)).not.toBeNull();
+    expect(transformBody('V5', roomForSchema)).not.toBeNull();
     const over = JSON.stringify(productionBody({ messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: fill(VARIANT_MAX_REQUEST_BYTES + 1) }] }));
     expect(transformBody('V0', over)).toBeNull();
   });
 });
 
 describe('V-4: o modelo de cada variante', () => {
-  it('V0 a V3 usam só o modelo de produção; uma variável com outro modelo é recusada', () => {
-    for (const variant of ['V0', 'V1', 'V2', 'V3'] as const) {
+  it('V0 a V3 e V5 usam só o modelo de produção; uma variável com outro modelo é recusada', () => {
+    for (const variant of ['V0', 'V1', 'V2', 'V3', 'V5'] as const) {
       expect(variantModel(variant, undefined, PRODUCTION)).toBe(PRODUCTION);
       expect(variantModel(variant, PRODUCTION, PRODUCTION)).toBe(PRODUCTION);
       expect(() => variantModel(variant, WAI_VARIANT_MODELS[0], PRODUCTION)).toThrow('modelo_fora_da_variante');

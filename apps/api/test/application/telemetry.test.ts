@@ -275,7 +275,7 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       analysis_cache_total: { type: "counter", labels: ["cache"] },
       analysis_injection_level_total: { type: "counter", labels: ["level"] },
       analysis_accept_eligible_total: { type: "counter", labels: ["eligible"] },
-      analysis_warning_total: { type: "counter", labels: ["warning"] },
+      analysis_warning_total: { type: "counter", labels: ["platform", "warning"] },
       auth_troca_total: { type: "counter", labels: ["resultado"] },
       auth_renovacao_total: { type: "counter", labels: ["resultado"] },
       auth_logout_total: { type: "counter", labels: ["resultado"] },
@@ -442,15 +442,15 @@ describe("evento analysis (ADR-017 D5)", () => {
     expect(TelemetryEventSchema.safeParse(event).success).toBe(false);
   });
 
-  test("métricas: análise, duração, cache, injection, aceite e um contador por aviso", () => {
+  test("métricas: análise, duração, cache, injection, aceite e um contador por aviso, com a plataforma (B4)", () => {
     expect(telemetryMetricSamples(ANALYSIS)).toEqual([
       { name: "analysis_total", labels: { platform: "linkedin", mode: "auto", rule: "R4", decision_path: "extracao_llm" }, value: 1 },
       { name: "analysis_duration_ms", labels: { decision_path: "extracao_llm" }, value: 1_800 },
       { name: "analysis_cache_total", labels: { cache: "ausente" }, value: 1 },
       { name: "analysis_injection_level_total", labels: { level: "media" }, value: 1 },
       { name: "analysis_accept_eligible_total", labels: { eligible: "sim" }, value: 1 },
-      { name: "analysis_warning_total", labels: { warning: "possivel_prompt_injection" }, value: 1 },
-      { name: "analysis_warning_total", labels: { warning: "texto_truncado" }, value: 1 },
+      { name: "analysis_warning_total", labels: { platform: "linkedin", warning: "possivel_prompt_injection" }, value: 1 },
+      { name: "analysis_warning_total", labels: { platform: "linkedin", warning: "texto_truncado" }, value: 1 },
     ]);
     expect(telemetryMetricSamples({ ...ANALYSIS, acceptEligible: false, warnings: [] }).map((s) => s.labels)).toContainEqual({ eligible: "nao" });
     expect(telemetryMetricSamples({ ...ANALYSIS, mode: "aprofundada" })[0]?.labels).toEqual({

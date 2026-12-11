@@ -114,10 +114,12 @@ Para maximizar a velocidade técnica sem enfraquecer o Zero Trust, toda decisão
 - **🟡 Nível Amarelo — Autonomia Condicionada a Portão Automatizado:**
   - `git commit` e `git push` no branch de trabalho (nunca `master`, nunca `--force`): permitidos autonomamente ao fim de cada etapa — salvo instrução explícita em contrário no prompt da sessão — desde que passem limpos: `git fetch`, portão de build/lint/typecheck/testes/depcruise e `prepush.sh` (`gitleaks 8.30.1` com 0 achados + `scan_public.py` revisado).
   - Subida de versão de dependência (patch/minor) por CVE: permitida após triagem escrita no `ADR-001 §10.2` e `pnpm audit` conferido.
+  - Execução local via CLI/PowerShell de diagnósticos, spikes, variantes (`S1_MODE=wai-variants`), gravação de cassetes (`S1_MODE=cassette`) e scripts de manutenção local, **só dentro da cota gratuita**, sob quatro travas: (1) zero cobrança financeira (nenhum plano pago, nenhum excedente cobrado; na dúvida sobre o custo, não roda); (2) credenciais carregadas só pelos scripts e *adapters* oficiais, em memória, sem jamais ler, ecoar ou commitar o `.env`, um segredo ou o texto de uma vaga; (3) parada imediata no HTTP 429 (`limite_de_taxa`), sem nova tentativa no mesmo dia; (4) o `ADR-032` inteiro para qualquer atualização de cassete ou de linha de base (regeneração local com `EVAL_GATE_UPDATE=1`, a explicação no commit, nenhum cassete editado à mão). Esta regra é a autorização do §3.5 só para a cota gratuita; o prompt da sessão pode proibi-la (ex.: "nada gasta cota de LLM"), e a proibição vence.
 - **🔴 Nível Vermelho — HITL Obrigatório (Proibido Autonomia):**
-  - Abrir ou fazer merge de PR na `master`, ou alterar Rulesets/Settings do GitHub.
-  - Qualquer escrita ou configuração em infraestrutura real (Supabase real, Cloud Run, Vercel, Upstash real, painéis da Chrome Web Store / Edge Add-ons).
-  - Qualquer execução que gaste cota real de LLM (ex.: gravar cassetes ou rodar spikes reais).
+  - Aprovações de decisão, de risco ou de negócio (os HITL de decisão).
+  - Abrir ou fazer merge de PR na `master`, ou alterar Rulesets/Settings do GitHub; aprovar (ou rejeitar) um deploy no Environment `production`.
+  - Qualquer ação em painel externo ou infraestrutura real (Supabase real, Cloud Run e Google Cloud, Vercel, Upstash real, Groq, Cloudflare, painéis da Chrome Web Store / Edge Add-ons).
+  - Qualquer ação com custo financeiro real (cota paga de LLM, plano pago, excedente cobrado); a execução dentro da cota gratuita segue o Nível Amarelo acima.
   - Aceitar risco residual novo de segurança, sobrepor veto do `[APPSEC]`, alterar regra central de negócio (pesos/fórmula de nota) ou alterar este próprio `./AGENTS.md` (a equipe pode sugerir diff, mas só aplica com aval explícito do humano).
 
 ---

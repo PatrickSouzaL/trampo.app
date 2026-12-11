@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.490-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.513-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -97,7 +97,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 | **Nada abre quando algo cai** | Banco, Redis ou chaves de login fora do ar viram 503, nunca "liberado". A IA fora do ar vira análise determinística, e você recebe um relatório mesmo assim. | [ADR-014](./docs/arquitetura/ADRs/ADR-014-rate-limit-and-quota.md), [ADR-009](./docs/arquitetura/ADRs/ADR-009-llm-provider-router.md) |
 | **Banco que se defende sozinho** | RLS habilitada **e forçada** em todas as tabelas; a API só fala com o banco com o token do próprio usuário. Um hook de token recusa sessões com mais de 24 h. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), [ADR-026](./docs/arquitetura/ADRs/ADR-026-custom-access-token-hook.md) |
 | **Um fato errado da IA não fica preso no cache** | Quando três pessoas diferentes dizem que um fato daquela vaga veio errado, a entrada compartilhada é apagada e a próxima análise extrai de novo, guardando só pseudônimos. | [ADR-015](./docs/arquitetura/ADRs/ADR-015-job-facts-cache.md) |
-| **Telemetria sem dado pessoal** | Logs e métricas aceitam só uma lista fechada de campos e rótulos; nenhum id, e-mail, IP ou texto de vaga sai da API. | [ADR-010](./docs/arquitetura/ADRs/ADR-010-log-allowlist-and-telemetry.md) |
+| **Telemetria sem dado pessoal** | Logs e métricas aceitam só uma lista fechada de campos e rótulos; nenhum id, e-mail, IP ou texto de vaga sai da API. Os alertas de custo e de falha (cota esgotada, fallback sem IA acima de 20%) leem só números do intervalo, com o filtro do Cloud Logging provado por teste contra a linha real. | [ADR-010](./docs/arquitetura/ADRs/ADR-010-log-allowlist-and-telemetry.md) |
 | **A política de privacidade não pode mentir** | Cada número da página `/privacidade` (retenções, teto do texto, operadores, países) é conferido contra o código por teste; o texto da loja (propósito único, permissões, Uso Limitado) é um arquivo versionado que o empacotador confere contra o manifesto e que a página repete palavra por palavra; "não treina com seus dados" só aparece onde os termos do provedor confirmam. | [ADR-031 §7.12](./docs/arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) |
 
 <details>
@@ -170,7 +170,7 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.490** (API 4.807 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 466 · evals 111 · sonda 30) |
+| Testes automatizados | **9.513** (API 4.829 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 466 · evals 112 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
 | Banco de verdade | 249 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth |
@@ -183,7 +183,7 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 <br/>
 
-*Conferido em 2026-12-08. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-11. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -193,10 +193,10 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
-| Diagnóstico das omissões da Workers AI | 🟡 a 1ª rodada com cota medida (a hipótese da guarda descartada: a omissão é do modelo); as variantes esperam a 2ª rodada |
+| Diagnóstico das omissões da Workers AI | 🟡 as variantes medidas: duas causas independentes (a posição do título no schema e a decodificação guiada); a combinação proposta no [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md), com o critério de aceite fixado antes da última medida |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
-| Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3 aceitos): B0a (privacidade e listagem da loja) ✅ no código; B3 (deploy sem chave) ✅ no código; B4 (custo e falha) desenhada; B2 (lojas) espera o rascunho; B1 (cobrança) depois do beta fechado gratuito |
-| Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 no código ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9: o job `deploy` e a exceção da política); a ativação no Google Cloud é um passo humano |
+| Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3 aceitos): B0a (privacidade e listagem da loja) ✅ no código, com o ZDR do Groq e o treino do Vercel desligado; B3 (deploy sem chave) ✅ no código; B4 (custo e falha) ✅ no código, os alertas esperam o passo humano; B2 (lojas) espera o rascunho; B1 (cobrança) depois do beta fechado gratuito |
+| Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 no código ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9 e §10: o job `deploy`, a exceção da política e a falha fechada já vista no real); a ativação no Google Cloud é um passo humano |
 | Busca automática, carta e currículo (Fase 2, depois do beta) e Firefox (Fase 3) | 🧊 ([roadmap](./docs/arquitetura/roadmap-fase2-expansao.md)) |
 
 </details>
@@ -240,6 +240,6 @@ pnpm lint:deps
 ## 📚 Aprofundamento
 
 - 🗺️ **Comece pelo guia:** [`docs/guia/00-indice-e-visao-geral.md`](./docs/guia/00-indice-e-visao-geral.md): a visão geral, a jornada dos dados, a infraestrutura e a segurança explicadas sem jargão, o mapa de arquivos e a operação da esteira.
-- 🏛️ **Arquitetura:** [`docs/arquitetura/`](./docs/arquitetura/): 33 ADRs (as decisões e as suas emendas), o *threat model*, os contratos Zod e o roadmap da Fase 2.
+- 🏛️ **Arquitetura:** [`docs/arquitetura/`](./docs/arquitetura/): 34 ADRs (as decisões e as suas emendas), o *threat model*, os contratos Zod e o roadmap da Fase 2.
 - 🔐 **Segurança:** [`SECURITY.md`](./SECURITY.md): a política de divulgação de vulnerabilidades.
 - 🤝 **Como o projeto é construído:** por uma equipe multiagente com 6 personas (`[ORCHESTRATOR]`, `[ARCHITECT]`, `[APPSEC]` com poder de veto, `[DEV]`, `[QA_EVALS]` e `[SCRIBE]`), em sessões de 5 fases com toda ação humana registrada numa fila HITL. As regras estão em [`AGENTS.md`](./AGENTS.md); o estado operacional fica num cofre privado, e a pasta `docs/` é o espelho público e sanitizado dele.

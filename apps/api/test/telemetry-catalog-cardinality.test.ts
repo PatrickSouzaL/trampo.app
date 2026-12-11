@@ -44,7 +44,7 @@ const DOMAINS: Readonly<Record<string, Readonly<Record<string, readonly string[]
   analysis_cache_total: { cache: CACHE },
   analysis_injection_level_total: { level: LEVEL },
   analysis_accept_eligible_total: { eligible: ["sim", "nao"] },
-  analysis_warning_total: { warning: WARNING },
+  analysis_warning_total: { platform: PLATFORM, warning: WARNING },
   auth_troca_total: { resultado: AUTH_RESULT },
   auth_renovacao_total: { resultado: AUTH_RESULT },
   auth_logout_total: { resultado: AUTH_RESULT },
@@ -96,9 +96,9 @@ describe("o teto do resumo cobre o catálogo inteiro (emenda da sessão 44 ao AD
     expect(DOMAINS["rate_limited_total"]?.["limit"]).toEqual([...RATE_LIMITED_LIMITS]);
   });
 
-  test("a soma das séries possíveis (529) cabe no teto de 768, com folga para crescer", () => {
+  test("a soma das séries possíveis (553, com a plataforma nos avisos da B4) cabe no teto de 768, com folga para crescer", () => {
     const total = Object.values(DOMAINS).reduce((sum, labels) => sum + Object.values(labels).reduce((product, values) => product * values.length, 1), 0);
-    expect(total).toBe(529);
+    expect(total).toBe(553);
     expect(SUMMARY_MAX_SERIES).toBe(768);
     expect(total).toBeLessThanOrEqual(SUMMARY_MAX_SERIES);
   });
