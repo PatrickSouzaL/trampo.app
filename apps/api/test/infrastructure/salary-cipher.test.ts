@@ -69,7 +69,7 @@ describe("seal e open: ida e volta", () => {
     const envelope = cipher.seal(A, salary);
     expect(envelope).toMatch(COLUMN_PATTERN);
     expect(envelope.startsWith(`${SALARY_ENVELOPE_VERSION}.k1.`)).toBe(true);
-    expect(cipher.open(A, envelope)).toEqual({ ok: true, salary });
+    expect(cipher.open(A, envelope)).toEqual({ ok: true, salary, stale: false });
   });
 
   test("o envelope não contém o texto claro, e o IV é único por cifragem", () => {
@@ -93,7 +93,7 @@ describe("seal e open: ida e volta", () => {
     const envelope = cipher.seal(A, worst);
     expect(envelope).toMatch(COLUMN_PATTERN);
     expect(envelope.length).toBeLessThanOrEqual(SALARY_CIPHER_POLICY.envelopeMaxChars);
-    expect(cipher.open(A, envelope)).toEqual({ ok: true, salary: worst });
+    expect(cipher.open(A, envelope)).toEqual({ ok: true, salary: worst, stale: false });
   });
 });
 
@@ -161,10 +161,18 @@ describe("rotação de chave", () => {
   test("a escrita usa a ativa e a leitura aceita qualquer kid do anel", () => {
     const old = createSalaryCipher(ring({ k1 }, "k1")).seal(A, SALARY);
     const rotated = createSalaryCipher(ring({ k1, k2 }, "k2"));
-    expect(rotated.open(A, old)).toEqual({ ok: true, salary: SALARY });
+    // F1-SEC-02 (ADR-018, emenda da sessão 49): o kid fora do ativo marca a linha para a recifragem preguiçosa.
+    expect(rotated.open(A, old)).toEqual({ ok: true, salary: SALARY, stale: true });
     const fresh = rotated.seal(A, SALARY);
     expect(fresh.split(".")[1]).toBe("k2");
-    expect(rotated.open(A, fresh)).toEqual({ ok: true, salary: SALARY });
+    expect(rotated.open(A, fresh)).toEqual({ ok: true, salary: SALARY, stale: false });
+  });
+
+  test("o stale olha o kid do envelope aberto, não a posição no anel: a ativa listada antes também não é stale", () => {
+    const both = createSalaryCipher(ring({ k2, k1 }, "k2"));
+    expect(both.open(A, both.seal(A, null))).toEqual({ ok: true, salary: null, stale: false });
+    const back = createSalaryCipher(ring({ k1, k2 }, "k1"));
+    expect(back.open(A, both.seal(A, null))).toEqual({ ok: true, salary: null, stale: true });
   });
 
   test("chave retirada do anel: o cifrado antigo não abre (503 no repositório, nunca 409)", () => {
@@ -271,8 +279,9 @@ describe("formato s1 estável depois da generalização em AEAD por finalidade (
     expect(cipher.open(VECTOR_OWNER, VECTOR_SALARY)).toEqual({
       ok: true,
       salary: { minimum: 12_345, currency: "BRL", period: "mes", importance: { level: "obrigatorio" } },
+      stale: false,
     });
-    expect(cipher.open(VECTOR_OWNER, VECTOR_NULL)).toEqual({ ok: true, salary: null });
+    expect(cipher.open(VECTOR_OWNER, VECTOR_NULL)).toEqual({ ok: true, salary: null, stale: false });
     expect(cipher.open(B, VECTOR_SALARY)).toEqual({ ok: false });
   });
 });

@@ -450,6 +450,22 @@ describe("rotas de critérios (F1-API-05 commit 5; ADR-021 §4)", () => {
     expect((await criteriaRequest(instance, "GET", auth)).json()).toEqual(criteria({ salary: SALARY }));
   });
 
+  test("F1-SEC-02 (ADR-018, emenda da sessão 49): com a k2 ativa no anel, o GET responde igual, a linha volta recifrada em k2 e o resumo conta aceita", async () => {
+    const token = await storeOwnerCriteria();
+    const stored = postgrest.rows[0]?.salary_ciphertext;
+    const telemetry = new InMemoryTelemetry();
+    const instance = boot({ CRITERIA_SALARY_KEYS: `k1:${SALARY_KEY},k2:${randomBytes(32).toString("base64url")}`, CRITERIA_SALARY_ACTIVE_KEY: "k2" }, { telemetry });
+    const auth = { authorization: `Bearer ${token}` };
+    const res = await criteriaRequest(instance, "GET", auth);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(criteria({ salary: SALARY }));
+    await vi.waitFor(() => expect(telemetry.counterSummary()["criteria_rewrap_total{outcome=aceita}"]).toBe(1));
+    expect(postgrest.rows[0]?.salary_ciphertext).not.toBe(stored);
+    expect(postgrest.rows[0]?.salary_ciphertext.split(".")[1]).toBe("k2");
+    expect((await criteriaRequest(instance, "GET", auth)).json()).toEqual(criteria({ salary: SALARY }));
+    expect(postgrest.requests.filter((request) => request.method === "PATCH")).toHaveLength(1);
+  });
+
   test("PostgREST que recusa a gravação ecoando a linha: 503 sem eco e só `criterios_gravacao_indisponivel` no log", async () => {
     const token = await ownerToken();
     postgrest.mode = { kind: "status", status: 409, body: JSON.stringify({ details: "Failing row contains (9000, nota-canaria)" }) };

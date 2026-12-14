@@ -16,14 +16,16 @@ import {
 } from "@trampo/contracts";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { CriteriaGuard, type CriteriaRepository } from "../../src/application/index.js";
+import { CriteriaGuard, type CriteriaRepository, type TelemetryEvent } from "../../src/application/index.js";
 import { createSalaryCipher, parseSalaryKeyring, type SalaryCipher } from "../../src/infrastructure/crypto/salary-cipher.js";
 import {
+  CRITERIA_REWRAP_TIMEOUT_MS,
   USER_CRITERIA_COLUMNS,
   USER_CRITERIA_SELECT,
   createSupabaseCriteriaRepository,
+  type SupabaseCriteriaRepositoryDeps,
 } from "../../src/infrastructure/persistence/supabase-criteria-repository.js";
-import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
+import { createPostgrestUserClient, type PostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
 import { systemClock } from "../../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../../src/presentation/build-app.js";
 import { CLEAN_TEXT, JobHarness, REQUEST_ID } from "../application/fakes/analyze-job-harness.js";
@@ -376,7 +378,7 @@ describe("escrita do dono", () => {
     expect(raw).not.toContain('"salary"');
     expect(raw).not.toContain('"minimum"');
     const sealed = sentBody()["salary_ciphertext"] as string;
-    expect(cipher.open(OWNER, sealed)).toEqual({ ok: true, salary: CANARY_SALARY });
+    expect(cipher.open(OWNER, sealed)).toEqual({ ok: true, salary: CANARY_SALARY, stale: false });
     expect(cipher.open(OTHER, sealed)).toEqual({ ok: false });
   });
 
@@ -384,7 +386,7 @@ describe("escrita do dono", () => {
     await save(criteria({ salary: null }));
     const sealed = sentBody()["salary_ciphertext"] as string;
     expect(sealed).toMatch(/^s1\.k1\./);
-    expect(cipher.open(OWNER, sealed)).toEqual({ ok: true, salary: null });
+    expect(cipher.open(OWNER, sealed)).toEqual({ ok: true, salary: null, stale: false });
   });
 
   test("ida e volta: save e depois load devolvem os mesmos critérios", async () => {
@@ -514,3 +516,182 @@ describe("escrita: falha fechado (unavailable, nunca rejeita)", () => {
     }
   });
 });
+
+describe("recifragem preguiçosa na rotação (F1-SEC-02; ADR-018, emenda da sessão 49)", () => {
+  const KEY_NEW = key();
+  let events: TelemetryEvent[];
+  let rotated: SalaryCipher;
+
+  beforeEach(() => {
+    events = [];
+    // O anel novo: a k1 continua (a leitura abre), e a k2 é a ativa (a escrita e a recifragem usam ela).
+    rotated = createSalaryCipher(parseSalaryKeyring(`k1:${KEY_A},k2:${KEY_NEW}`, "k2"));
+  });
+
+  const baseClient = (): PostgrestUserClient => createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS });
+  const lazyRepository = (overrides: Partial<SupabaseCriteriaRepositoryDeps> = {}): CriteriaRepository =>
+    createSupabaseCriteriaRepository({ now, client: baseClient(), cipher: rotated, telemetry: { record: (event) => events.push(event) }, ...overrides });
+  const lazyLoad = (repo: CriteriaRepository, signal?: AbortSignal) => repo.load({ userId: OWNER, accessToken: TEST_TOKEN }, signal);
+  const patches = () => postgrest.requests.filter((request) => request.method === "PATCH");
+  const rewraps = () => events.filter((event) => event.kind === "criteria_rewrap");
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** A recifragem sai em segundo plano: espera o evento dela (ou a condição dada) com um teto. */
+  async function until(done: () => boolean): Promise<void> {
+    const end = performance.now() + 5_000;
+    while (!done()) {
+      if (performance.now() > end) throw new Error("a recifragem não terminou");
+      await pause(5);
+    }
+  }
+
+  test("L-2, L-3 e L-5: lê com k1, regrava com k2 por um PATCH condicional só da pretensão, e a 2ª leitura abre em k2 sem regravar", async () => {
+    const value = criteria({ salary: CANARY_SALARY });
+    store(OWNER, value);
+    const before = { ...postgrest.rows[0] } as CriteriaRowCopy;
+    const repo = lazyRepository();
+    await expect(lazyLoad(repo)).resolves.toEqual({ found: true, criteria: value });
+    await until(() => rewraps().length === 1);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "aceita" }]);
+    const [patch] = patches();
+    const url = new URL(patch?.url ?? "", "http://x");
+    expect(url.pathname).toBe("/rest/v1/user_criteria");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ user_id: `eq.${OWNER}`, salary_ciphertext: `eq.${before.salary_ciphertext}` });
+    expect(patch).toMatchObject({ apikey: PUBLISHABLE, authorization: `Bearer ${TEST_TOKEN}`, prefer: "return=minimal" });
+    const after = postgrest.rows[0];
+    expect(after?.salary_ciphertext.split(".")[1]).toBe("k2");
+    expect(patch?.body).toBe(JSON.stringify({ salary_ciphertext: after?.salary_ciphertext }));
+    // Canário: o valor da pretensão nunca no corpo cru; a criteria, a versão e o resto da linha intactos.
+    expect(patch?.body).not.toContain("31415");
+    expect({ ...after, salary_ciphertext: before.salary_ciphertext }).toEqual(before);
+    // O AAD do dono no envelope novo: abre com o dono, não com outro.
+    expect(rotated.open(OWNER, after?.salary_ciphertext)).toEqual({ ok: true, salary: CANARY_SALARY, stale: false });
+    expect(rotated.open(OTHER, after?.salary_ciphertext)).toEqual({ ok: false });
+    // L-5: a 2ª leitura abre em k2 e não regrava.
+    await expect(lazyLoad(repo)).resolves.toEqual({ found: true, criteria: value });
+    await pause(50);
+    expect(patches()).toHaveLength(1);
+    expect(rewraps()).toHaveLength(1);
+  });
+
+  test("a pretensão null também é recifrada, e continua null", async () => {
+    const value = criteria({ salary: null });
+    store(OWNER, value);
+    await expect(lazyLoad(lazyRepository())).resolves.toEqual({ found: true, criteria: value });
+    await until(() => rewraps().length === 1);
+    expect(rotated.open(OWNER, postgrest.rows[0]?.salary_ciphertext)).toEqual({ ok: true, salary: null, stale: false });
+  });
+
+  test("a linha já na chave ativa não regrava", async () => {
+    store(OWNER, criteria({ salary: SALARY }), { salary_ciphertext: rotated.seal(OWNER, SALARY) });
+    await expect(lazyLoad(lazyRepository())).resolves.toMatchObject({ found: true });
+    await pause(50);
+    expect(patches()).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  test.each<[string, (row: CriteriaRowCopy) => CriteriaRowCopy]>([
+    ["a pretensão em claro na coluna criteria", (row) => ({ ...row, criteria: { ...(row.criteria as object), salary: null } })],
+    ["a criteria que o UserCriteriaSchema recusa", (row) => ({ ...row, criteria: { ...(row.criteria as object), extra: 1 } })],
+    ["o cifrado de outro dono (não abre)", (row) => ({ ...row, salary_ciphertext: cipher.seal(OTHER, SALARY) })],
+  ])("L-7: %s com o kid antigo: unavailable e nenhum PATCH", async (_name, change) => {
+    store(OWNER, criteria({ salary: SALARY }));
+    postgrest.rows[0] = change({ ...postgrest.rows[0] } as CriteriaRowCopy);
+    await expect(lazyLoad(lazyRepository())).resolves.toEqual(UNAVAILABLE);
+    await pause(50);
+    expect(patches()).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  test("L-4: o PATCH que falha (500) não muda a leitura, e a telemetria conta falhou", async () => {
+    const value = criteria({ salary: SALARY });
+    store(OWNER, value);
+    const stored = postgrest.rows[0]?.salary_ciphertext;
+    postgrest.patchMode = { kind: "status", status: 500 };
+    await expect(lazyLoad(lazyRepository())).resolves.toEqual({ found: true, criteria: value });
+    await until(() => rewraps().length === 1);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "falhou" }]);
+    expect(postgrest.rows[0]?.salary_ciphertext).toBe(stored);
+  });
+
+  test("L-4: o PATCH travado não atrasa a leitura, e o prazo próprio o encerra como falhou", async () => {
+    expect(CRITERIA_REWRAP_TIMEOUT_MS).toBe(300);
+    store(OWNER, criteria({ salary: SALARY }));
+    postgrest.patchMode = { kind: "trava" };
+    const start = performance.now();
+    await expect(lazyLoad(lazyRepository({ rewrapTimeoutMs: 1_500 }))).resolves.toMatchObject({ found: true });
+    expect(performance.now() - start).toBeLessThan(1_000);
+    await until(() => rewraps().length === 1);
+    expect(performance.now() - start).toBeGreaterThanOrEqual(1_400);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "falhou" }]);
+  });
+
+  test("L-4: o prazo padrão vale sem a opção", async () => {
+    store(OWNER, criteria({ salary: SALARY }));
+    postgrest.patchMode = { kind: "trava" };
+    const start = performance.now();
+    await expect(lazyLoad(lazyRepository())).resolves.toMatchObject({ found: true });
+    await until(() => rewraps().length === 1);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "falhou" }]);
+  });
+
+  test("L-4: o seal que lança vira falhou, sem PATCH, e a leitura responde igual", async () => {
+    const value = criteria({ salary: SALARY });
+    store(OWNER, value);
+    const throwing: SalaryCipher = {
+      open: (userId, envelope) => rotated.open(userId, envelope),
+      seal: () => {
+        throw new Error("falha na cifragem");
+      },
+    };
+    await expect(lazyLoad(lazyRepository({ cipher: throwing }))).resolves.toEqual({ found: true, criteria: value });
+    await until(() => rewraps().length === 1);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "falhou" }]);
+    expect(patches()).toEqual([]);
+  });
+
+  test("L-4: o fim do pedido (o signal abortado) não cancela a regravação", async () => {
+    store(OWNER, criteria({ salary: SALARY }));
+    postgrest.patchMode = { kind: "lento", delayMs: 100 };
+    const controller = new AbortController();
+    await expect(lazyLoad(lazyRepository(), controller.signal)).resolves.toMatchObject({ found: true });
+    controller.abort();
+    await until(() => rewraps().length === 1);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "aceita" }]);
+  });
+
+  test("L-2: o dono gravou entre a leitura e o PATCH: a troca condicional não casa, e a gravação nova fica", async () => {
+    store(OWNER, criteria({ salary: SALARY }));
+    const saved = rotated.seal(OWNER, null);
+    const base = baseClient();
+    const racing: PostgrestUserClient = {
+      ...base,
+      update: (table, write, token, signal) => {
+        postgrest.rows[0] = { ...(postgrest.rows[0] as CriteriaRowCopy), salary_ciphertext: saved };
+        return base.update(table, write, token, signal);
+      },
+    };
+    await expect(lazyLoad(lazyRepository({ client: racing }))).resolves.toMatchObject({ found: true });
+    await until(() => rewraps().length === 1);
+    expect(postgrest.rows[0]?.salary_ciphertext).toBe(saved);
+  });
+
+  test("sem a telemetria, a regravação acontece do mesmo jeito", async () => {
+    store(OWNER, criteria({ salary: SALARY }));
+    const repo = createSupabaseCriteriaRepository({ now, client: baseClient(), cipher: rotated });
+    await expect(lazyLoad(repo)).resolves.toMatchObject({ found: true });
+    await until(() => postgrest.rows[0]?.salary_ciphertext.split(".")[1] === "k2");
+  });
+
+  test("L-4: pelo CriteriaGuard (o mesmo das rotas de critérios e de análise), com o PATCH falhando, a leitura é igual", async () => {
+    const value = criteria({ salary: SALARY });
+    store(OWNER, value);
+    postgrest.patchMode = { kind: "corta" };
+    const guard = new CriteriaGuard(lazyRepository(), systemClock, HAPPY_PATH_TIMEOUT_MS);
+    await expect(guard.load({ userId: OWNER, accessToken: TEST_TOKEN })).resolves.toEqual({ found: true, criteria: value });
+    await until(() => rewraps().length === 1);
+    expect(rewraps()).toEqual([{ kind: "criteria_rewrap", outcome: "falhou" }]);
+  });
+});
+
+type CriteriaRowCopy = { user_id: string; schema_version: number; criteria: unknown; salary_ciphertext: string; updated_at?: string };

@@ -205,6 +205,8 @@ O formato comum é `<versão>.<kid>.<iv>.<cifrado>.<tag>` em base64url. O IV (*n
 
 Cada finalidade tem o **próprio anel de chaves**: de 1 a 4 chaves, e a ativa sela. Duas finalidades **não podem** repetir o material da chave (`assertDisjointKeyrings`). A troca de chave é sem quebra: adicione a nova, mude a ativa, e as antigas continuam abrindo.
 
+**E como a chave antiga sai do anel da pretensão? (F1-SEC-02, sessão 49)** Pela **recifragem preguiçosa**: quando você lê os seus critérios (no portal ou numa análise) e a sua linha ainda está lacrada com a chave antiga, a API devolve a resposta normalmente e, **em segundo plano**, regrava só o envelope com a chave ativa, usando o **seu** token (nunca uma chave mestra). O pedido é condicional: se você salvou os critérios no meio, a troca não casa e nada é sobrescrito. Se a regravação falhar, a sua leitura não muda; ela tenta de novo na próxima. O contador `criteria_rewrap_total` mostra ao operador quando quase ninguém mais está na chave antiga ([ADR-018-postgres-schema-rls-and-criteria](../arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), emenda da sessão 49).
+
 | Envelope | O que guarda | AAD (o rótulo) | Quem consegue abrir | Variáveis (só os nomes) |
 |---|---|---|---|---|
 | **`s1`**, `SalaryCipher` (`crypto/salary-cipher.ts`) | a **pretensão salarial** dos seus critérios, **sempre**, até quando é `null`, para a coluna não revelar quem informou | `trampo:user_criteria.salary:s1:<userId>` | só o processo da API | `CRITERIA_SALARY_KEYS`, `CRITERIA_SALARY_ACTIVE_KEY` |

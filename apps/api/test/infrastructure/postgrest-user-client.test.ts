@@ -87,6 +87,7 @@ describe("construtor: só a chave publishable", () => {
       insertRefusedStatuses: [400, 403, 409],
       insertNoConsentStatus: 412,
       upsertDeniedStatuses: [403, 409],
+      updateSuccessStatuses: [204],
     });
   });
 });
@@ -514,6 +515,117 @@ describe("upsert: falha fechado, sem ler o corpo da resposta", () => {
     postgrest = await startFakePostgrest(PUBLISHABLE);
     const closed = createPostgrestUserClient({ url, publishableKey: PUBLISHABLE, timeoutMs: 300 });
     await expect(closed.upsert("user_criteria", UPSERT, TOKEN)).resolves.toEqual(FAILURE);
+  });
+});
+
+// ---------- update (F1-SEC-02; ADR-018, emenda da sessão 49) ----------
+
+const NEW_ENVELOPE = "s1.k2.novo.cifrado.tag";
+const UPDATE = { match: { user_id: USER, salary_ciphertext: ROW.salary_ciphertext }, columns: ["salary_ciphertext"], row: { salary_ciphertext: NEW_ENVELOPE } } as const;
+const update = (token = TOKEN, signal?: AbortSignal, write: Parameters<PostgrestUserClient["update"]>[1] = UPDATE) =>
+  client.update("user_criteria", write, token, signal);
+
+describe("update: protocolo (a troca condicional, L-2 e L-6)", () => {
+  test("PATCH /rest/v1/user_criteria com um filtro eq. por coluna; o 204 é sucesso e só a coluna declarada muda", async () => {
+    await expect(update()).resolves.toEqual(WRITTEN);
+    const url = new URL(postgrest.requests[0]?.url ?? "", "http://x");
+    expect(postgrest.requests[0]?.method).toBe("PATCH");
+    expect(url.pathname).toBe("/rest/v1/user_criteria");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ user_id: `eq.${USER}`, salary_ciphertext: `eq.${ROW.salary_ciphertext}` });
+    expect(postgrest.rows).toEqual([{ ...ROW, salary_ciphertext: NEW_ENVELOPE }]);
+  });
+
+  test("o filtro que não casa (a linha mudou no meio) também é 204, e nada muda", async () => {
+    const stale = { ...UPDATE, match: { user_id: USER, salary_ciphertext: "s1.k1.outro.envelope.x" } };
+    await expect(update(TOKEN, undefined, stale)).resolves.toEqual(WRITTEN);
+    expect(postgrest.rows).toEqual([ROW]);
+  });
+
+  test("cabeçalhos exatos: publishable, Bearer do dono, JSON e só o return=minimal", async () => {
+    await update();
+    expect(postgrest.requests[0]).toMatchObject({ apikey: PUBLISHABLE, authorization: `Bearer ${TOKEN}`, contentType: "application/json", prefer: "return=minimal" });
+  });
+
+  test("o corpo leva exatamente as colunas declaradas, mesmo com chave a mais no row", async () => {
+    const row = { salary_ciphertext: NEW_ENVELOPE, criteria: { salary: "CANARIO-PRETENSAO" }, user_id: "outro" };
+    await update(TOKEN, undefined, { ...UPDATE, row });
+    expect(postgrest.requests[0]?.body).toBe(JSON.stringify({ salary_ciphertext: NEW_ENVELOPE }));
+  });
+
+  test("o valor do filtro com & e = não injeta outro parâmetro", async () => {
+    await update(TOKEN, undefined, { ...UPDATE, match: { user_id: `${USER}&user_id=eq.outro` } });
+    const url = new URL(postgrest.requests[0]?.url ?? "", "http://x");
+    expect([...url.searchParams.keys()]).toEqual(["user_id"]);
+    expect(postgrest.rows).toEqual([ROW]);
+  });
+
+  test("a linha de outro dono não muda (a RLS), e o 204 vem igual", async () => {
+    postgrest.rows.push({ ...ROW, user_id: "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a" });
+    await update(TOKEN, undefined, { ...UPDATE, match: { salary_ciphertext: ROW.salary_ciphertext } });
+    expect(postgrest.rows[1]).toEqual({ ...ROW, user_id: "0d9c8b7a-6f5e-4d3c-8b2a-1f0e9d8c7b6a" });
+  });
+
+  test("a lista de status de sucesso é congelada e só tem o 204", () => {
+    expect(POSTGREST_CLIENT_POLICY.updateSuccessStatuses).toEqual([204]);
+    expect(Object.isFrozen(POSTGREST_CLIENT_POLICY.updateSuccessStatuses)).toBe(true);
+  });
+});
+
+describe("update: nada é enviado fora da forma", () => {
+  test("sem filtro nenhum (L-6): nunca um PATCH da tabela inteira", async () => {
+    await expect(update(TOKEN, undefined, { ...UPDATE, match: {} })).resolves.toEqual(FAILURE);
+    expect(postgrest.requests).toHaveLength(0);
+  });
+
+  test.each([
+    ["vazio", ""],
+    ["com quebra de linha", `${TOKEN}\r\nx-injetado: 1`],
+  ])("token %s", async (_name, token) => {
+    await expect(update(token)).resolves.toEqual(FAILURE);
+    expect(postgrest.requests).toHaveLength(0);
+  });
+
+  test("corpo acima de 32 KiB", async () => {
+    await expect(update(TOKEN, undefined, { ...UPDATE, row: { salary_ciphertext: "a".repeat(POSTGREST_CLIENT_POLICY.maxRequestBytes) } })).resolves.toEqual(FAILURE);
+    expect(postgrest.requests).toHaveLength(0);
+  });
+});
+
+describe("update: falha fechado, sem ler o corpo da resposta", () => {
+  test.each([
+    ["200 (não é o status fixado)", 200],
+    ["201", 201],
+    ["400", 400],
+    ["403", 403],
+    ["500", 500],
+  ])("%s → { ok: false }", async (_name, status) => {
+    postgrest.mode = { kind: "status", status };
+    await expect(update()).resolves.toStrictEqual(FAILURE);
+  });
+
+  test("lento além do prazo, socket cortado e redirecionamento", async () => {
+    postgrest.mode = { kind: "lento", delayMs: 1_000 };
+    const start = performance.now();
+    await expect(short.update("user_criteria", UPDATE, TOKEN)).resolves.toEqual(FAILURE);
+    expect(performance.now() - start).toBeLessThan(900);
+    postgrest.mode = { kind: "corta" };
+    await expect(update()).resolves.toEqual(FAILURE);
+    other = await startFakePostgrest(PUBLISHABLE);
+    other.sessions.set(TOKEN, USER);
+    postgrest.mode = { kind: "redireciona", location: `${other.url.origin}/rest/v1/user_criteria` };
+    await expect(update()).resolves.toEqual(FAILURE);
+    expect(other.requests).toHaveLength(0);
+  });
+
+  test("o signal do chamador aborta a requisição", async () => {
+    postgrest.mode = { kind: "trava" };
+    const slow = createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: 10_000 });
+    const controller = new AbortController();
+    const pending = slow.update("user_criteria", UPDATE, TOKEN, controller.signal);
+    setTimeout(() => controller.abort(), 20);
+    const start = performance.now();
+    await expect(pending).resolves.toEqual(FAILURE);
+    expect(performance.now() - start).toBeLessThan(2_000);
   });
 });
 

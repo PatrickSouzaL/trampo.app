@@ -55,6 +55,11 @@ export const POSTGREST_CLIENT_POLICY = {
    * análise de outro dono que já tem avaliação, 409 `23503` na de outro dono sem avaliação ou no id que não existe.
    */
   upsertDeniedStatuses: Object.freeze([403, 409] as const),
+  /**
+   * O status de sucesso do `update` com `return=minimal` (F1-SEC-02; ADR-018, emenda da sessão 49, L-6), fixado contra o
+   * PostgREST real pelo `test:db`: 204, também quando o filtro não casa nenhuma linha.
+   */
+  updateSuccessStatuses: Object.freeze([204] as const),
 } as const;
 
 /**
@@ -100,6 +105,16 @@ export type PostgrestInsertOutcome = "gravada" | "recusada" | "limite" | "sem_co
 /** O resultado do upsert classificado, só pelo status (ADR-031 D4). */
 export type PostgrestUpsertOutcome = "gravada" | "negada" | "indisponivel";
 
+/**
+ * Um `UPDATE` com filtros `eq.` (F1-SEC-02; ADR-018, emenda da sessão 49): `match` precisa de pelo menos uma coluna
+ * (nunca um PATCH da tabela inteira, L-6), e o corpo leva só as colunas de `columns`, na ordem delas.
+ */
+export interface PostgrestUpdate<T extends PostgrestWritableTable> {
+  readonly match: Readonly<Partial<Record<PostgrestWritableColumns[T], string>>>;
+  readonly columns: readonly PostgrestWritableColumns[T][];
+  readonly row: Readonly<Partial<Record<PostgrestWritableColumns[T], unknown>>>;
+}
+
 /** Um `INSERT ... ON CONFLICT DO UPDATE` com as colunas explícitas. */
 export interface PostgrestUpsert<T extends PostgrestWritableTable> {
   readonly columns: readonly PostgrestWritableColumns[T][];
@@ -142,6 +157,17 @@ export interface PostgrestUserClient {
   ): Promise<PostgrestUpsertOutcome>;
   rpc(name: PostgrestFunction, accessToken: string, signal?: AbortSignal): Promise<PostgrestRead>;
   /**
+   * `PATCH /rest/v1/<table>?<coluna>=eq.<valor>&...` com o token do dono e `Prefer: return=minimal`. Sem filtro, nada
+   * sai. Sucesso só no 204 (que também vem quando o filtro não casa nenhuma linha). Nunca rejeita, e o corpo da
+   * resposta nunca é lido.
+   */
+  update<T extends PostgrestWritableTable>(
+    table: T,
+    update: PostgrestUpdate<T>,
+    accessToken: string,
+    signal?: AbortSignal,
+  ): Promise<PostgrestWrite>;
+  /**
    * `POST /rest/v1/<table>?columns=<lista>` com o token do dono e `Prefer: return=minimal`. O corpo leva só as colunas
    * de `columns`, na ordem delas. Nunca rejeita, e o corpo da resposta nunca é lido.
    */
@@ -181,6 +207,7 @@ const UPSERT_PREFER = "resolution=merge-duplicates,return=minimal";
 const UPSERT_SUCCESS: ReadonlySet<number> = new Set(POSTGREST_CLIENT_POLICY.upsertSuccessStatuses);
 const INSERT_REFUSED: ReadonlySet<number> = new Set(POSTGREST_CLIENT_POLICY.insertRefusedStatuses);
 const UPSERT_DENIED: ReadonlySet<number> = new Set(POSTGREST_CLIENT_POLICY.upsertDeniedStatuses);
+const UPDATE_SUCCESS: ReadonlySet<number> = new Set(POSTGREST_CLIENT_POLICY.updateSuccessStatuses);
 const FUNCTIONS: ReadonlySet<string> = new Set(POSTGREST_FUNCTIONS);
 
 /** Token fora da forma nem sai daqui (e nunca vira cabeçalho com quebra de linha). */
@@ -341,6 +368,35 @@ export function createPostgrestUserClient(config: PostgrestUserClientConfig): Po
     async upsertClassified(table, upsert, accessToken, signal) {
       const status = await sendUpsert(table, upsert, accessToken, signal);
       return status === null ? "indisponivel" : upsertOutcome(status);
+    },
+
+    async update(table, update, accessToken, signal) {
+      const filters = Object.entries(update.match);
+      if (filters.length === 0 || !isAccessToken(accessToken)) return FAILURE;
+      const body = rowBody(update.columns, update.row);
+      if (body === null) return FAILURE;
+      const endpoint = new URL(table, base);
+      // URLSearchParams codifica cada valor: um filtro não injeta outro parâmetro.
+      endpoint.search = new URLSearchParams(filters.map(([column, value]): [string, string] => [column, `eq.${String(value)}`])).toString();
+      try {
+        const response = await fetch(endpoint, {
+          method: "PATCH",
+          headers: {
+            apikey: publishableKey,
+            authorization: `Bearer ${accessToken}`,
+            "content-type": "application/json",
+            prefer: "return=minimal",
+          },
+          body,
+          // Seguir um redirecionamento levaria o token e o envelope do usuário para outro host.
+          redirect: "error",
+          signal: deadline(signal),
+        });
+        await response.body?.cancel();
+        return UPDATE_SUCCESS.has(response.status) ? WRITTEN : FAILURE;
+      } catch {
+        return FAILURE;
+      }
     },
 
     async insert(table, insert, accessToken, signal) {

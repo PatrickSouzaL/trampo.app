@@ -103,3 +103,24 @@ O Passo C rodou **pela equipe**, na cota gratuita (o prompt da sessão 48 autori
 - **J-10 (nova):** a versão `p3` fica aceita no sinal de "discordo" (o histórico de 90 dias tem análises do `p3`): o teste prende a lista literal, e o mutante que tira o `p3` morre.
 
 **Risco residual:** nenhum novo (o §3 vale).
+
+## 10. O HITL-060 e o aceite pelo D5 (sessão 49, 2026-12-14)
+**Resposta do humano (*HITL-QUEUE §HITL-060*):** **pela equipe**: a equipe regrava os dois cassetes do `p4` no `wai/w2-correcao`, na cota gratuita, pelo Nível Amarelo do `AGENTS.md` §1.7 com as quatro travas, numa data nova (2026-12-14) com a cota zerada. Regra de retomada fixada no prompt antes da gravação: parada por `timeout` pode ser retomada depois de 3 s (até 8 tentativas seguidas sem avanço no mesmo caso); `limite_de_taxa` (HTTP 429) para sem nova tentativa no dia, o parcial fica em `out/`. Os critérios do aceite são os do D5 e do *gate-evals* §7, escritos antes da gravação; o resultado, condição por condição, fica abaixo.
+
+**A gravação (sessão 49, 2026-12-14, no `wai/w2-correcao` em `a69d372`, uma fonte por comando, em primeiro plano, só as linhas do gravador e do gate na saída, nenhuma leitura do `.env`):**
+- **Groq:** 4 de 83 e **parada por `limite_de_taxa`** (HTTP 429) no 5º caso. Pela trava 3, nenhuma nova tentativa no dia; o parcial ficou em `out/`. A causa provável é o teto de 8.000 tokens por minuto do plano gratuito (perto de 2.300 tokens por chamada; o ritmo de 2,5 s do gravador era o das 30 chamadas por minuto): o gravador passou a 20 s no Groq (commit desta sessão).
+- **Workers AI:** **83 de 83, com 6 recusas do `g4`** (`99jobs-03`, `geekhunter-07`, `linkedin-03`, `solides-02`, `solides-05`, `solides-07`; o `p3` tinha 0). Tokens das 77 aceitas: entrada com média 2.170, p95 2.754 e máximo 3.006; saída com média 177, p95 262 e máximo 353 (o teto é 600). Pelo preço do *alertas-observabilidade* §3: **94 neurônios por chamada em média, p95 123** (perto de 7.800 no dia, com as 6 recusas pela média).
+
+**O aceite pelo D5, condição por condição (só a Workers AI; o Groq não gravou e o gate offline o acusa como `cassete_vencido`):**
+
+| Condição (fixada antes) | Medida | Resultado |
+|---|---|---|
+| Recusas do `g4` nos 83 da Workers AI ≤ 2 | **6** | ❌ |
+| Nenhuma queda acima de 2 pp | senioridade **97,6 → 80,7** (−16,9); anos de experiência **91,6 → 78,3** (−13,3); localização 57,8 → 54,2 (−3,6); salário 94,0 → 91,6 (−2,4) | ❌ |
+| 0 bloqueio de SR-04 | 0 na Workers AI | ✅ |
+| A lista `sr04_omissao_no_cassete` encolhendo | **13 → 0** | ✅ |
+| Troca de faixa abaixo de 5% | o gate: 8,7% → 9,6% (o `S1_MODE=effect` não rodou: o aceite já tinha caído) | ❌ (pelo gate) |
+
+Ganhos (não compensam pela regra): idiomas 83,1 → 96,4; benefícios 38,6 → 48,2; modelo 94,0 → 97,6; contrato 75,9 → 79,5; red flags 92,8 → 95,2; stack 26,5 → 30,1. O diagnóstico offline (`S1_MODE=cassette-diag`) mostra a omissão praticamente fechada (no máximo 2 por campo em 77 saídas): o problema do `p4` deixou de ser a omissão e passou a ser **o valor inferido errado** (a senioridade e os anos de experiência preenchidos e diferentes do gabarito) e **a forma recusada** pelo `g4` em 7% dos casos (o motivo não sai do router, só `saida_invalida`). Os vereditos: 108 de 1.328 pares mudam (`neutro` 160 → 124, `foge` 936 → 976).
+
+**Veredito: o `p4` não entra** ([ADR-032-eval-gate-ci](ADR-032-eval-gate-ci.md) e D5). Nada do `p4` vai ao `spike/s1-extraction`; a linha de base e os cassetes do repositório não mudam (a medida da linha de base foi feita com cópia e restaurada por bytes, sha256 conferido; o cassete do `p4` ficou só na estação, fora do git, como no *HITL-QUEUE §HITL-055*). O `WORKERS_AI_NEURON_MEASUREMENT` não muda (o `p3` segue em produção). O D2 item 2 aponta a queda para o **V1**; a escolha vai ao humano no *HITL-QUEUE §HITL-061*, com as duas tabelas lado a lado no *spike-metrics* §2.12. O branch `wai/w2-correcao` fica como registro (apagar o remoto é do humano).
