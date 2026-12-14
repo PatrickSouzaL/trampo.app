@@ -293,3 +293,27 @@ Refinamentos do desenho, sem mudar decisão:
 
 ## Emenda da F1-API-06 (sessão 33, 2026-11-16)
 O [ADR-031-analysis-history-and-feedback](ADR-031-analysis-history-and-feedback.md) D2 e D3 completam o D2 deste ADR: o banco força o `created_at` das análises e o `updated_at` do feedback por gatilho (medido: um `created_at` futuro mandado direto passava), aplica o teto de 100 análises por usuário em 24 h e apaga as análises com mais de 90 dias por uma função agendada no `pg_cron`, que só o dono (`postgres`, com `BYPASSRLS`) executa. **A previsão do §3.3 de dar à retenção um grant ao `service_role` cai:** nenhuma chave de alto privilégio entra. O "dono pode inserir `analyses` falsas para si" do §3 continua, limitado pelo teto (T55).
+
+## Emenda da sessão 49 (2026-12-14): a recifragem preguiçosa da pretensão na rotação (F1-SEC-02; o D4, passo 3 da rotação)
+**Problema.** Pelo D4, a escrita sempre usa a chave ativa, mas uma linha que o dono não grava de novo fica para sempre com o `kid` antigo, e a chave antiga não pode sair do anel ([ADR-030-hosting](ADR-030-hosting.md) D5). A varredura com `service_role` está fora (a API não tem chave de alto privilégio, [ADR-029-account-export-and-delete](ADR-029-account-export-and-delete.md)).
+
+**Desenho (`[ARCHITECT]`, antes do código).** A recifragem acontece na **leitura do próprio dono**, com o token dele:
+1. **O sinal:** o `SalaryCipher.open` devolve, junto da pretensão, `stale: true` quando o envelope abriu com um `kid` do anel diferente do `activeKid` (o `kid` lido do envelope que acabou de passar pela tag). Nenhuma outra peça muda (o `aead-envelope` e o `r1` ficam iguais).
+2. **Quando:** só no `load` do `SupabaseCriteriaRepository`, só se a linha inteira passou (a pretensão abriu **e** o `UserCriteriaSchema` aceitou): uma linha que vai dar 503 nunca é regravada.
+3. **Como:** um `PATCH /rest/v1/user_criteria?user_id=eq.<sub>&salary_ciphertext=eq.<envelope lido>` com o JWT do dono e a *publishable* (o cliente de usuário de sempre, ganhando o método `update`), corpo **só** com o `salary_ciphertext` novo (`seal(userId, pretensão aberta)`, a chave ativa, o mesmo AAD do dono) e `Prefer: return=minimal`. O filtro pelo envelope lido é uma **troca condicional**: se o dono gravou no meio, a linha não casa e nada muda (0 linha, também 204). A `criteria`, a `schema_version` e o `updated_at` ficam intactos. Nenhuma coluna nova, nenhuma migration: o `grant update` e a policy `user_criteria_update` (D3) já cobrem o dono.
+4. **Sem atrasar nem quebrar a leitura:** a regravação sai **em segundo plano**, depois que o `load` já tem a resposta, com prazo próprio e curto (300 ms) e **sem** o `signal` do pedido (o fim do pedido não a cancela; o `CriteriaGuard` de 1.000 ms não a espera). O resultado da leitura não depende dela; nada rejeita (o `seal` que lança e o cliente que falha viram `falhou`).
+5. **O sinal sem PII:** o evento de telemetria `criteria_rewrap` com `outcome` em `aceita` (o PATCH respondeu 204) ou `falhou`, e a métrica `criteria_rewrap_total{outcome}` (2 séries: o catálogo vai de 553 a 555, abaixo do teto de 768). Nenhuma linha de log nova, nenhum id, `kid` ou envelope.
+6. **Quando retirar a chave antiga:** depois de um período (o operador olha o `criteria_rewrap_total` e espera os usuários ativos passarem pela leitura); quem não voltar fica com a linha ilegível (503) e regrava os critérios no portal, o caminho de recuperação do D2. A varredura com chave de alto privilégio continua fora.
+
+**Auditoria do `[APPSEC]` (sem veto; condições numeradas):**
+- **L-1:** zero `service_role`: o PATCH só com o token do dono e a *publishable*; a RLS continua a segunda barreira (o filtro `user_id=eq.<sub>` é a primeira).
+- **L-2:** a troca condicional pelo envelope lido (nunca um PATCH só por `user_id`): uma gravação concorrente do dono não é sobrescrita pela pretensão antiga.
+- **L-3:** o corpo do PATCH só com a coluna `salary_ciphertext`; o canário da pretensão nunca no corpo cru (só o envelope); o AAD do dono no envelope novo (abre com o dono, não com outro).
+- **L-4:** a leitura e a análise nunca quebram pela regravação: o `GET /v1/criteria` e o `POST /v1/analyze` respondem igual com o PATCH falhando, travado ou lançando, e o tempo da leitura não espera o PATCH.
+- **L-5:** a 2ª leitura depois da regravação abre com a chave ativa e **não** regrava (nenhum PATCH).
+- **L-6:** nenhum PATCH sem pelo menos um filtro (o `update` do cliente recusa `match` vazio sem chamar); o status de sucesso fixado contra o PostgREST real pelo `test:db` (204).
+- **L-7:** a linha que não abre, a que tem `salary` em claro e a que o schema recusa nunca são regravadas.
+- **L-8:** zero canário da pretensão no log; o evento só com o enum; o teto de 768 séries respeitado no teste do catálogo.
+- **L-9:** 100% de cobertura nas 4 métricas, o `test:db` com a troca condicional na pilha local (se as portas deixarem) e o `mut_sec02.py` com um mutante por condição.
+
+**Risco residual:** o token do dono fica em memória até 300 ms depois do fim do pedido (a promessa da regravação); é o mesmo token que acabou de ser usado, nunca guardado em objeto de vida longa (o critério 4 do §3).
