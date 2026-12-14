@@ -182,10 +182,23 @@ export const CacheInvalidatedEventSchema = z.strictObject({
 });
 export type CacheInvalidatedEvent = z.infer<typeof CacheInvalidatedEventSchema>;
 
+/** O resultado da recifragem preguiçosa: o PATCH respondeu 204 (`aceita`) ou não saiu, falhou ou estourou o prazo. */
+export const CRITERIA_REWRAP_OUTCOMES = ["aceita", "falhou"] as const;
+
+/**
+ * A pretensão aberta com uma chave antiga do anel e regravada com a ativa (F1-SEC-02; ADR-018, emenda da sessão 49):
+ * só o resultado. Nenhum id, `kid`, envelope ou valor (SR-12; L-8).
+ */
+export const CriteriaRewrapEventSchema = z.strictObject({
+  kind: z.literal("criteria_rewrap"),
+  outcome: z.enum(CRITERIA_REWRAP_OUTCOMES),
+});
+export type CriteriaRewrapEvent = z.infer<typeof CriteriaRewrapEventSchema>;
+
 /**
  * União fechada: um tipo novo de evento entra por ADR (ADR-010 D5; `analysis` pelo ADR-017 D5; `auth` pelo ADR-004 D8;
  * `analysis_record` e `analysis_feedback` pelo ADR-031 D7; `account` pelo ADR-029 §7; `analysis_cache_invalidated`
- * pelo ADR-015, emenda da sessão 43).
+ * pelo ADR-015, emenda da sessão 43; `criteria_rewrap` pelo ADR-018, emenda da sessão 49).
  */
 export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   LlmExtractionEventSchema,
@@ -196,6 +209,7 @@ export const TelemetryEventSchema = z.discriminatedUnion("kind", [
   AccountEventSchema,
   CacheInvalidatedEventSchema,
   RateLimitedEventSchema,
+  CriteriaRewrapEventSchema,
 ]);
 export type TelemetryEvent =
   | LlmExtractionEvent
@@ -205,7 +219,8 @@ export type TelemetryEvent =
   | AnalysisFeedbackEvent
   | AccountEvent
   | CacheInvalidatedEvent
-  | RateLimitedEvent;
+  | RateLimitedEvent
+  | CriteriaRewrapEvent;
 
 export interface Telemetry {
   /** Nunca lança: a contabilidade não pode derrubar uma análise. */

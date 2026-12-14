@@ -6,11 +6,16 @@
 // Falha de decifragem é `unavailable` (503), NUNCA `found: false` (409): quem perdeu a chave não pode ver
 // "configure seus critérios" e sobrescrever o que tinha (critério 3 do [APPSEC]). O mesmo vale para `salary` em
 // claro na coluna `criteria`, linha fora da forma ou mais de uma linha. Nunca rejeita.
+//
+// Recifragem preguiçosa (F1-SEC-02; ADR-018, emenda da sessão 49): a linha que abriu com uma chave antiga do anel e
+// passou inteira é regravada com a ativa, em segundo plano, por um PATCH condicional (o envelope lido no filtro) só da
+// coluna `salary_ciphertext`, com o token do dono. A leitura nunca espera nem depende dele.
 import { UserCriteriaSchema } from "@trampo/contracts";
 import { z } from "zod";
 
-import type { CriteriaLookup, CriteriaRepository, CriteriaSave } from "../../application/ports/criteria-repository.js";
-import type { SalaryCipher } from "../crypto/salary-cipher.js";
+import type { CriteriaLookup, CriteriaRepository, CriteriaSave, CriteriaSubject } from "../../application/ports/criteria-repository.js";
+import type { CriteriaRewrapEvent, Telemetry } from "../../application/ports/telemetry.js";
+import type { SalaryCipher, SalaryValue } from "../crypto/salary-cipher.js";
 import type { PostgrestUserClient, PostgrestWritableColumns } from "../supabase/postgrest-user-client.js";
 
 /** As colunas do D2, e só elas: nada de `updated_at` nem do `user_id` (o filtro já é o dono). */
@@ -27,6 +32,15 @@ export const USER_CRITERIA_COLUMNS = [
   "salary_ciphertext",
   "updated_at",
 ] as const satisfies readonly PostgrestWritableColumns["user_criteria"][];
+
+/**
+ * O prazo próprio da recifragem (L-4): curto, e sem o `signal` do pedido (o fim do pedido não a cancela, e o
+ * CriteriaGuard de 1.000 ms não a espera).
+ */
+export const CRITERIA_REWRAP_TIMEOUT_MS = 300;
+
+/** A única coluna que a recifragem grava (L-3). */
+const REWRAP_COLUMNS = ["salary_ciphertext"] as const;
 
 /** 0 ou 1 linha (o `user_id` é a chave primária). Duas linhas é resposta fora do contrato. */
 const RowsSchema = z
@@ -58,10 +72,36 @@ export interface SupabaseCriteriaRepositoryDeps {
    * renova a coluna. Ela é só informativa: nada decide por ela (ADR-018 §3.3).
    */
   readonly now: () => number;
+  /** O resultado da recifragem preguiçosa (L-8): só o enum. Sem ela, a recifragem acontece do mesmo jeito. */
+  readonly telemetry?: Telemetry;
+  /** Padrão: `CRITERIA_REWRAP_TIMEOUT_MS`. */
+  readonly rewrapTimeoutMs?: number;
 }
 
 export function createSupabaseCriteriaRepository(deps: SupabaseCriteriaRepositoryDeps): CriteriaRepository {
-  const { client, cipher, now } = deps;
+  const { client, cipher, now, telemetry } = deps;
+  const rewrapTimeoutMs = deps.rewrapTimeoutMs ?? CRITERIA_REWRAP_TIMEOUT_MS;
+
+  /** Em segundo plano e sem rejeitar: o `seal` que lança e o PATCH que falha viram `falhou` (L-4). */
+  const rewrap = (subject: CriteriaSubject, current: string, salary: SalaryValue): void => {
+    void (async () => {
+      let outcome: CriteriaRewrapEvent["outcome"] = "falhou";
+      try {
+        const update = {
+          // A troca condicional (L-2): se o dono gravou no meio, o envelope não casa e nada muda.
+          match: { user_id: subject.userId, salary_ciphertext: current },
+          columns: REWRAP_COLUMNS,
+          row: { salary_ciphertext: cipher.seal(subject.userId, salary) },
+        };
+        const write = await client.update("user_criteria", update, subject.accessToken, AbortSignal.timeout(rewrapTimeoutMs));
+        if (write.ok) outcome = "aceita";
+      } catch {
+        // A SalarySealError: a pretensão aberta não volta a selar; fica com a chave antiga.
+      }
+      telemetry?.record({ kind: "criteria_rewrap", outcome });
+    })();
+  };
+
   return {
     async load(subject, signal) {
       const query = { select: USER_CRITERIA_SELECT, user_id: `eq.${subject.userId}` };
@@ -80,7 +120,10 @@ export function createSupabaseCriteriaRepository(deps: SupabaseCriteriaRepositor
         schemaVersion: row.schema_version,
         salary: salary.salary,
       });
-      return criteria.success ? { found: true, criteria: criteria.data } : UNAVAILABLE;
+      if (!criteria.success) return UNAVAILABLE;
+      // Só a linha que passou inteira é recifrada (L-7); a resposta já está pronta e não espera (L-4).
+      if (salary.stale) rewrap(subject, row.salary_ciphertext, salary.salary);
+      return { found: true, criteria: criteria.data };
     },
 
     async save(subject, criteria, signal) {

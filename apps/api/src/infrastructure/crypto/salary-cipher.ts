@@ -55,7 +55,11 @@ export class SalarySealError extends Error {
 
 export type SalaryKeyring = AeadKeyring;
 
-export type SalaryOpenResult = { readonly ok: true; readonly salary: SalaryValue } | { readonly ok: false };
+/**
+ * `stale`: o envelope abriu com uma chave do anel que não é a ativa (F1-SEC-02; ADR-018, emenda da sessão 49), e a
+ * leitura do dono pode recifrá-lo com a ativa.
+ */
+export type SalaryOpenResult = { readonly ok: true; readonly salary: SalaryValue; readonly stale: boolean } | { readonly ok: false };
 
 export interface SalaryCipher {
   /** Lança `SalarySealError` se o dono ou a pretensão saírem do contrato. */
@@ -98,7 +102,9 @@ export function createSalaryCipher(keyring: SalaryKeyring): SalaryCipher {
         return { ok: false };
       }
       const salary = SalarySchema.safeParse(decoded);
-      return salary.success ? { ok: true, salary: salary.data } : { ok: false };
+      // O kid é o do envelope que acabou de passar pela tag: a 2ª parte de `s1.<kid>.<iv>.<cifrado>.<tag>`.
+      const stale = envelope.split(".")[1] !== keyring.activeKid;
+      return salary.success ? { ok: true, salary: salary.data, stale } : { ok: false };
     },
   };
 }

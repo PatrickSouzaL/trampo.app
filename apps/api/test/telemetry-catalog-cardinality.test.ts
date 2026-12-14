@@ -16,6 +16,7 @@ import {
   LlmExtractionEventSchema,
   METRIC_CATALOG,
   RATE_LIMITED_LIMITS,
+  CRITERIA_REWRAP_OUTCOMES,
 } from "../src/application/index.js";
 import { SUMMARY_MAX_SERIES } from "../src/presentation/logging/log-policy.js";
 
@@ -57,6 +58,8 @@ const DOMAINS: Readonly<Record<string, Readonly<Record<string, readonly string[]
   },
   analysis_cache_invalidated_total: {},
   rate_limited_total: { limit: ["padrao", "analise", "criterios", "conta", "feedback", "historico", "cota_diaria"] },
+  // F1-SEC-02 (ADR-018, emenda da sessão 49): a recifragem preguiçosa da pretensão, só pelo resultado.
+  criteria_rewrap_total: { outcome: ["aceita", "falhou"] },
 };
 
 /** Os valores de um enum, literal, união ou opcional do Zod 4 (só para conferir as listas literais). */
@@ -94,11 +97,12 @@ describe("o teto do resumo cobre o catálogo inteiro (emenda da sessão 44 ao AD
     expect(DOMAINS["account_total"]?.["operation"]).toEqual([...ACCOUNT_OPERATIONS]);
     expect(DOMAINS["account_total"]?.["result"]).toEqual([...ACCOUNT_RESULTS]);
     expect(DOMAINS["rate_limited_total"]?.["limit"]).toEqual([...RATE_LIMITED_LIMITS]);
+    expect(DOMAINS["criteria_rewrap_total"]?.["outcome"]).toEqual([...CRITERIA_REWRAP_OUTCOMES]);
   });
 
-  test("a soma das séries possíveis (553, com a plataforma nos avisos da B4) cabe no teto de 768, com folga para crescer", () => {
+  test("a soma das séries possíveis (555: a plataforma nos avisos da B4 e a recifragem da pretensão) cabe no teto de 768, com folga para crescer", () => {
     const total = Object.values(DOMAINS).reduce((sum, labels) => sum + Object.values(labels).reduce((product, values) => product * values.length, 1), 0);
-    expect(total).toBe(553);
+    expect(total).toBe(555);
     expect(SUMMARY_MAX_SERIES).toBe(768);
     expect(total).toBeLessThanOrEqual(SUMMARY_MAX_SERIES);
   });

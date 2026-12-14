@@ -3,6 +3,9 @@
 // barreira furada de propósito (a RLS recusa o user_id de outro dono), o status de sucesso do upsert, o perfil
 // válido mais pesado no check de 16 KiB, duas gravações concorrentes do mesmo dono e a vírgula codificada do
 // `columns=`. Roda só no job db do CI, pelo `pnpm --filter @trampo/api test:db`, em série com o rls.db.test.ts.
+// F1-SEC-02 (ADR-018, emenda da sessão 49): a recifragem preguiçosa na rotação, pelo adapter real: o PATCH condicional
+// do dono responde 204 (o status fixado no cliente), troca só o `salary_ciphertext`, não casa quando a linha mudou e
+// não alcança a linha de outro dono (a RLS do update).
 import { randomBytes } from "node:crypto";
 
 import { USER_CRITERIA_MAX_JSON_BYTES, userCriteriaJsonBytes, type UserCriteria } from "@trampo/contracts";
@@ -23,7 +26,8 @@ import { PostgrestErrorSchema, psqlJson, rest, signUp, upsert, type RestResponse
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 // Chave gerada no teste: nenhum anel real entra no runner.
-const cipher = createSalaryCipher(parseSalaryKeyring(`k1:${randomBytes(32).toString("base64url")}`, "k1"));
+const KEY_ONE = randomBytes(32).toString("base64url");
+const cipher = createSalaryCipher(parseSalaryKeyring(`k1:${KEY_ONE}`, "k1"));
 const client = createPostgrestUserClient({ url: stack.apiUrl, publishableKey: stack.publishableKey });
 const repository = createSupabaseCriteriaRepository({ now: () => Date.now(), client, cipher });
 
@@ -222,4 +226,74 @@ describe("duas gravações concorrentes do mesmo dono (D7)", () => {
       }
     },
   );
+});
+
+describe("a recifragem preguiçosa na rotação (F1-SEC-02; ADR-018, emenda da sessão 49)", () => {
+  const rotated = createSalaryCipher(parseSalaryKeyring(`k2:${randomBytes(32).toString("base64url")},k1:${KEY_ONE}`, "k2"));
+  const rewraps: string[] = [];
+  const lazy = createSupabaseCriteriaRepository({
+    now: () => Date.now(),
+    client,
+    cipher: rotated,
+    telemetry: { record: (event) => rewraps.push(event.kind === "criteria_rewrap" ? event.outcome : event.kind) },
+  });
+  let d: StackUser;
+  let e: StackUser;
+
+  beforeAll(async () => {
+    d = await signUp(stack);
+    e = await signUp(stack);
+  });
+
+  async function until(done: () => boolean): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (!done()) {
+      if (Date.now() > end) throw new Error("a recifragem não terminou");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  test("o PATCH condicional do dono é 204 no PostgREST real, e só o envelope muda", async () => {
+    const written = row(d, FIRST);
+    expect((await upsert(stack, `user_criteria?${ADAPTER_QUERY}`, d, written)).status).toBe(201);
+    const before = (await rawRowOf(d)).body as Record<string, unknown>[];
+    const response = await rest(stack, "PATCH", `user_criteria?user_id=eq.${d.userId}&salary_ciphertext=eq.${String(written.salary_ciphertext)}`, d, {
+      salary_ciphertext: rotated.seal(d.userId, FIRST.salary),
+    });
+    expect(response.status).toBe(200);
+    // O helper pede `return=representation`; o cliente pede `return=minimal`, cujo sucesso é o 204 fixado.
+    expect(POSTGREST_CLIENT_POLICY.updateSuccessStatuses).toEqual([204]);
+    const write = await client.update(
+      "user_criteria",
+      { match: { user_id: d.userId, salary_ciphertext: "s1.k1.nao.casa.nada" }, columns: ["salary_ciphertext"], row: { salary_ciphertext: "s1.k1.a.b.c" } },
+      d.accessToken,
+    );
+    expect(write).toEqual({ ok: true });
+    const after = (await rawRowOf(d)).body as Record<string, unknown>[];
+    expect(String(after[0]?.["salary_ciphertext"]).split(".")[1]).toBe("k2");
+    expect({ ...after[0], salary_ciphertext: before[0]?.["salary_ciphertext"] }).toEqual(before[0]);
+  });
+
+  test("pelo adapter: a leitura com k1 recifra com k2 em segundo plano, e a 2ª leitura abre igual", async () => {
+    expect((await upsert(stack, `user_criteria?${ADAPTER_QUERY}`, e, row(e, FIRST))).status).toBe(201);
+    await expect(lazy.load(subject(e))).resolves.toEqual({ found: true, criteria: FIRST });
+    await until(() => rewraps.length === 1);
+    expect(rewraps).toEqual(["aceita"]);
+    const stored = (await rawRowOf(e)).body as Record<string, unknown>[];
+    expect(String(stored[0]?.["salary_ciphertext"]).split(".")[1]).toBe("k2");
+    await expect(lazy.load(subject(e))).resolves.toEqual({ found: true, criteria: FIRST });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(rewraps).toEqual(["aceita"]);
+  });
+
+  test("a RLS do update: o PATCH de D com o filtro da linha de E não muda a linha de E", async () => {
+    const before = (await rawRowOf(e)).body as Record<string, unknown>[];
+    const write = await client.update(
+      "user_criteria",
+      { match: { user_id: e.userId }, columns: ["salary_ciphertext"], row: { salary_ciphertext: rotated.seal(d.userId, null) } },
+      d.accessToken,
+    );
+    expect(write).toEqual({ ok: true });
+    expect((await rawRowOf(e)).body).toEqual(before);
+  });
 });

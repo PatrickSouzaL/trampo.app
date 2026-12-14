@@ -13,6 +13,8 @@ import {
   AccountEventSchema,
   AnalysisEventSchema,
   CacheInvalidatedEventSchema,
+  CRITERIA_REWRAP_OUTCOMES,
+  CriteriaRewrapEventSchema,
   RATE_LIMITED_LIMITS,
   RateLimitedEventSchema,
   AnalysisFeedbackEventSchema,
@@ -176,6 +178,7 @@ describe("TelemetryEventSchema (estrito)", () => {
       AccountEventSchema,
       CacheInvalidatedEventSchema,
       RateLimitedEventSchema,
+      CriteriaRewrapEventSchema,
     ]);
   });
 
@@ -285,7 +288,24 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
       account_total: { type: "counter", labels: ["operation", "result"] },
       analysis_cache_invalidated_total: { type: "counter", labels: [] },
       rate_limited_total: { type: "counter", labels: ["limit"] },
+      criteria_rewrap_total: { type: "counter", labels: ["outcome"] },
     });
+  });
+
+  test("evento criteria_rewrap (F1-SEC-02, ADR-018 emenda da sessão 49): só o resultado, uma série por resultado", () => {
+    expect(CRITERIA_REWRAP_OUTCOMES).toEqual(["aceita", "falhou"]);
+    for (const outcome of ["aceita", "falhou"] as const) {
+      const event = { kind: "criteria_rewrap", outcome } as const;
+      expect(CriteriaRewrapEventSchema.parse(event)).toEqual(event);
+      expect(telemetryMetricSamples(event)).toEqual([{ name: "criteria_rewrap_total", labels: { outcome }, value: 1 }]);
+    }
+    for (const bad of [
+      { kind: "criteria_rewrap", outcome: "recifrada" },
+      { kind: "criteria_rewrap", outcome: "aceita", kid: "k1" },
+      { kind: "criteria_rewrap", outcome: "aceita", userId: "3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b" },
+    ]) {
+      expect(TelemetryEventSchema.safeParse(bad).success).toBe(false);
+    }
   });
 
   test("evento rate_limited (emenda da sessão 44): a lista literal das classes e uma série por classe", () => {

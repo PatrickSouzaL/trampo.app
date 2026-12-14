@@ -102,6 +102,8 @@ export const METRIC_CATALOG = {
   analysis_cache_invalidated_total: { type: "counter", labels: [] },
   // Emenda da sessão 44 ao ADR-010: o 429 do rate limit e da cota, só pela classe (no máximo 7 séries).
   rate_limited_total: { type: "counter", labels: ["limit"] },
+  // ADR-018, emenda da sessão 49 (F1-SEC-02): a recifragem preguiçosa da pretensão, só pelo resultado (2 séries).
+  criteria_rewrap_total: { type: "counter", labels: ["outcome"] },
 } as const;
 export type MetricName = keyof typeof METRIC_CATALOG;
 
@@ -137,6 +139,8 @@ export function telemetryMetricSamples(event: TelemetryEvent): MetricSample[] {
       return [{ name: "analysis_cache_invalidated_total", labels: {}, value: 1 }];
     case "rate_limited":
       return [{ name: "rate_limited_total", labels: { limit: event.limit }, value: 1 }];
+    case "criteria_rewrap":
+      return [{ name: "criteria_rewrap_total", labels: { outcome: event.outcome }, value: 1 }];
   }
 }
 

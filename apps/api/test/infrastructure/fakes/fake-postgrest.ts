@@ -6,6 +6,10 @@
 // `content-type` escolhido), corpo gigante, redirecionamento, socket cortado e corpo que nunca termina. Registra cada requisição, com o
 // corpo cru recebido (para os canários).
 //
+// F1-SEC-02 (ADR-018, emenda da sessão 49): `PATCH /rest/v1/user_criteria` com a RLS do update (só as linhas do dono)
+// e os filtros `eq.` (todos têm de casar), gravando as chaves do corpo e respondendo 204 sem corpo, também quando
+// nenhuma linha casa (como o real). O `patchMode` falha só o PATCH, para provar que a leitura não depende dele.
+//
 // Conta (ADR-029): `GET /rest/v1/analyses` e `/rest/v1/analysis_feedback` com a mesma RLS, o filtro e o `limit`, e
 // `POST /rest/v1/rpc/delete_own_account`, que só aceita o corpo `{}` (com argumento, 404 `PGRST202`, como o real),
 // devolve a palavra de `deleteResult` e, com `excluida`, apaga as linhas do dono nas três tabelas.
@@ -100,6 +104,8 @@ export interface FakePostgrest {
    */
   users: Map<string, unknown>;
   mode: PostgrestMode;
+  /** O modo de falha só do PATCH (F1-SEC-02); `normal` = o do `mode`. */
+  patchMode: PostgrestMode;
   jwks: JWK[] | null;
   close(): Promise<void>;
 }
@@ -146,7 +152,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
   const sessions = new Map<string, string>();
   const settings = new Map<string, boolean>();
   const consentCalls: { owner: string; name: string }[] = [];
-  const fake = { users: new Map<string, unknown>(), mode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
+  const fake = { users: new Map<string, unknown>(), mode: { kind: "normal" } as PostgrestMode, patchMode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
   const lists: Readonly<Record<string, OwnedRow[]>> = { "/rest/v1/analyses": analyses, "/rest/v1/analysis_feedback": feedback };
   const RPC_PATH = "/rest/v1/rpc/delete_own_account";
   const CONSENT_RPC: Readonly<Record<string, boolean>> = {
@@ -189,7 +195,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
         prefer: header("prefer"),
         body,
       });
-      const mode = fake.mode;
+      const mode = request.method === "PATCH" && fake.patchMode.kind !== "normal" ? fake.patchMode : fake.mode;
       if (mode.kind === "trava") return;
       if (mode.kind === "corta") return request.socket.destroy();
       if (mode.kind === "sem_fim") {
@@ -212,7 +218,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
       const settingsRead = method === "GET" && url.pathname === "/rest/v1/user_settings";
       const analysisInsert = method === "POST" && url.pathname === "/rest/v1/analyses";
       const feedbackUpsert = method === "POST" && url.pathname === "/rest/v1/analysis_feedback";
-      if (list === undefined && !rpc && !consentRpc && !settingsRead && !analysisInsert && !feedbackUpsert && (!["GET", "POST"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
+      if (list === undefined && !rpc && !consentRpc && !settingsRead && !analysisInsert && !feedbackUpsert && (!["GET", "POST", "PATCH"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
         return send(response, 404, '{"message":"not found"}');
       }
       if (header("apikey") !== publishableKey) return send(response, 401, '{"message":"Invalid API key"}');
@@ -309,6 +315,17 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
         const among = (row: OwnedRow): boolean => inIds === null || String(inIds[1]).split(",").includes(String(row["analysis_id"]));
         const visible = ordered.filter((row) => row.user_id === owner && wanted === `eq.${row.user_id}` && after(row) && among(row)).slice(0, limit);
         return send(response, 200, JSON.stringify(visible.map((row) => Object.fromEntries(listed.filter((column) => column in row).map((column) => [column, row[column]])))));
+      }
+      if (method === "PATCH") {
+        // Os filtros `eq.` (todos) e a RLS do update (`using (auth.uid() = user_id)`): só as linhas do dono que casam.
+        const filters = [...url.searchParams].map(([column, value]) => [column, value.startsWith("eq.") ? value.slice(3) : null] as const);
+        if (filters.some(([, value]) => value === null)) return send(response, 400, '{"code":"PGRST100","message":"failed to parse filter"}');
+        const sent = JSON.parse(body) as Partial<CriteriaRow>;
+        rows.forEach((row, index) => {
+          const matches = filters.every(([column, value]) => String(row[column as keyof CriteriaRow]) === value);
+          if (row.user_id === owner && matches) rows[index] = { ...row, ...sent };
+        });
+        return send(response, 204, "", null);
       }
       if (method === "POST") {
         // O PostgREST só olha as chaves de `columns=`; as outras do corpo são ignoradas.

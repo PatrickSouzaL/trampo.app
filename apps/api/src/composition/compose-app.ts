@@ -167,20 +167,24 @@ export function composeApp(source: Environment, options: ComposeOptions = {}): C
   const supabaseOrigin = new URL("/", auth.issuer);
   const publishableKey = source["SUPABASE_PUBLISHABLE_KEY"] ?? "";
 
-  // Critérios (ADR-018 D5 e D6): cliente de usuário só com a publishable, e o adapter sempre dentro do guarda.
+  // Uma telemetria só por processo: a análise, o BFF de autenticação, a conta e os critérios contam no mesmo lugar
+  // (ADR-010 D6; 07i).
+  const telemetry = options.telemetry ?? new InMemoryTelemetry();
+
+  // Critérios (ADR-018 D5 e D6): cliente de usuário só com a publishable, e o adapter sempre dentro do guarda. A
+  // recifragem preguiçosa da pretensão conta no criteria_rewrap_total (F1-SEC-02; ADR-018, emenda da sessão 49).
   const criteria = new CriteriaGuard(
     createSupabaseCriteriaRepository({
       client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey }),
       cipher: createSalaryCipher(salaryKeyring),
       now,
+      telemetry,
     }),
     systemClock,
   );
 
   // Conta (ADR-029 D3 e D4): outro cliente de usuário, com a mesma publishable e sem chave de alto privilégio, só com o
   // prazo e o teto de leitura da exportação e da exclusão. Os critérios da exportação saem do mesmo guarda de cima.
-  // Uma telemetria só por processo: a análise, o BFF de autenticação e a conta contam no mesmo lugar (ADR-010 D6; 07i).
-  const telemetry = options.telemetry ?? new InMemoryTelemetry();
   const account = new AccountService({
     store: createSupabaseAccountStore({
       client: createPostgrestUserClient({ url: supabaseOrigin, publishableKey, ...ACCOUNT_POSTGREST_CLIENT }),
