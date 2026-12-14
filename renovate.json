@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Renovate endurecido (ADR-019, emenda da sessão 49; T26). Toda regra é conferida pelo @trampo/ci-policy (renovate-policy.ts) no pnpm test.",
+  "enabledManagers": ["npm", "github-actions", "dockerfile"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "automerge": false,
+  "rangeStrategy": "pin",
+  "pinDigests": true,
+  "lockFileMaintenance": { "enabled": false },
+  "vulnerabilityAlerts": { "enabled": true, "automerge": false, "minimumReleaseAge": "3 days", "labels": ["seguranca"] },
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "labels": ["dependencias"],
+  "packageRules": [
+    {
+      "description": "Major dos pacotes críticos de segurança só com a aprovação do humano no Dependency Dashboard.",
+      "matchPackageNames": ["zod", "jose", "fastify", "next", "wxt"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Patch e minor do npm (inclusive o catálogo do pnpm) num PR só, sem os críticos, com a revisão humana e os 5 checks.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["/.+/", "!zod", "!jose", "!fastify", "!next", "!wxt"],
+      "matchUpdateTypes": ["patch", "minor"],
+      "groupName": "patch e minor (exceto os críticos)"
+    }
+  ]
+}
