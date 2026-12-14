@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflow } from "../src/parse-workflow.js";
-import { auditWorkflow, DEPLOY_POLICY } from "../src/workflow-policy.js";
+import { auditWorkflow, DEPLOY_POLICY, E2E_CSP_POLICY } from "../src/workflow-policy.js";
 
 const WORKFLOWS_DIR = fileURLToPath(new URL("../../../.github/workflows/", import.meta.url));
 const ROOT_DIR = fileURLToPath(new URL("../../../", import.meta.url));
@@ -38,8 +38,21 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   const jobs = ci["jobs"] as Record<string, unknown>;
   const env = ci["env"] as Record<string, string>;
 
-  it("tem exatamente os jobs secrets, quality, test, db, image e deploy", () => {
-    expect(Object.keys(jobs).sort()).toEqual(["db", "deploy", "image", "quality", "secrets", "test"]);
+  it("tem exatamente os jobs secrets, quality, test, db, image, deploy e e2e-csp", () => {
+    expect(Object.keys(jobs).sort()).toEqual(["db", "deploy", "e2e-csp", "image", "quality", "secrets", "test"]);
+  });
+
+  it("e2e-csp (ADR-019, emenda da sessão 50): a versão do Edge antes, o build das dependências da extensão e só o teste da CSP; fora do deploy", () => {
+    const e2e = jobs[E2E_CSP_POLICY.job] as { steps: Array<{ run?: string }>; needs?: unknown; permissions?: unknown; env?: unknown };
+    const scripts = e2e.steps.map((step) => step.run?.trim() ?? "").filter((run) => run !== "");
+    expect(scripts).toEqual([
+      "pnpm install --frozen-lockfile",
+      E2E_CSP_POLICY.versionCheck,
+      "pnpm exec turbo run build --filter=@trampo/extension^...",
+      E2E_CSP_POLICY.testCommand,
+    ]);
+    expect([e2e.needs, e2e.permissions, e2e.env]).toEqual([undefined, undefined, undefined]);
+    expect((jobs["deploy"] as { needs: string[] }).needs).not.toContain(E2E_CSP_POLICY.job);
   });
 
   it("deploy (ADR-033 D5): máscaras antes de tudo, a imagem conferida como no image antes do auth, a publicação e o deploy por digest depois, e a revisão servida conferida", () => {
@@ -180,7 +193,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
   });
 
   it("Node 24.22.1, o piso do engines (hotfix de CVE)", () => {
-    for (const name of ["quality", "test", "db", "image", "deploy"]) {
+    for (const name of ["quality", "test", "db", "image", "deploy", "e2e-csp"]) {
       const steps = (jobs[name] as { steps: Array<{ uses?: string; with?: Record<string, unknown> }> }).steps;
       const node = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
       expect(node?.with?.["node-version"]).toBe("24.22.1");
