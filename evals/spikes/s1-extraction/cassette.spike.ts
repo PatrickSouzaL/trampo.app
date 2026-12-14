@@ -41,8 +41,12 @@ import { OUT_DIR } from "./store.js";
 const mode = process.env["S1_MODE"] ?? "plan";
 const providerKey = process.env["S1_PROVIDERS"] ?? "";
 const hitl = process.env["S1_HITL"] ?? RECORDING_HITL;
-/** Intervalo entre chamadas: o Groq gratuito aceita 30 por minuto (2,5 s cobre com folga). */
-const paceMs = Number(process.env["S1_CASSETTE_PACE_MS"] ?? (providerKey === "groq" ? "2500" : "1000"));
+/**
+ * Intervalo entre chamadas. No Groq gratuito quem limita é o teto de 8.000 tokens por minuto, não as 30 chamadas: com
+ * perto de 2.300 tokens por chamada cabem 3 por minuto, e os 2,5 s de antes pararam no 5º caso por `limite_de_taxa`
+ * (sessão 49, HITL-060). 20 s ficam abaixo do teto com folga (83 casos em perto de 30 min).
+ */
+const paceMs = Number(process.env["S1_CASSETTE_PACE_MS"] ?? (providerKey === "groq" ? "20000" : "1000"));
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const VERSIONS: CassetteVersions = {
@@ -68,6 +72,21 @@ const RECORDING_ATTEMPT_TIMEOUT_MAX_MS: AttemptTimeoutMaxMs = Object.freeze({
   cloudflare_workers_ai: 25_000,
 });
 const RECORDING_DEADLINE_MS = 30_000;
+
+interface CallTokens {
+  readonly caseId: string;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+}
+
+/** Soma, média, p95 (o mais próximo acima) e máximo, só inteiros: nada do texto nem da saída. */
+function tokenSummary(values: readonly number[]): string {
+  if (values.length === 0) return "sem chamadas";
+  const sorted = [...values].sort((a, b) => a - b);
+  const sum = sorted.reduce((a, b) => a + b, 0);
+  const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
+  return `soma ${sum}, média ${Math.round(sum / sorted.length)}, p95 ${p95}, máximo ${sorted[sorted.length - 1]}`;
+}
 
 function productionExtractor(): JobFactsExtractor {
   const env = readSpikeEnv();
@@ -95,8 +114,12 @@ describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals 
     const saved = existsSync(partialPath)
       ? (JSON.parse(readFileSync(partialPath, "utf8")) as { cassetteSchemaVersion?: number; versions: CassetteVersions; results: RecordedResult[] })
       : null;
-    const results: RecordedResult[] =
-      saved !== null && saved.cassetteSchemaVersion === CASSETTE_SCHEMA_VERSION && JSON.stringify(saved.versions) === JSON.stringify(VERSIONS) ? saved.results : [];
+    const resumed = saved !== null && saved.cassetteSchemaVersion === CASSETTE_SCHEMA_VERSION && JSON.stringify(saved.versions) === JSON.stringify(VERSIONS);
+    const results: RecordedResult[] = resumed ? saved.results : [];
+    // Os tokens de entrada e de saída de cada chamada aceita (só inteiros, fora do cassete): a medida do rpd da Workers
+    // AI no aceite de um prompt novo (ADR-035 D4), sem ler o painel do provedor.
+    const usagePath = join(OUT_DIR, `cassette.${name}.tokens.json`);
+    const usage: CallTokens[] = resumed && existsSync(usagePath) ? (JSON.parse(readFileSync(usagePath, "utf8")) as CallTokens[]) : [];
 
     const cases = gateCasesFrom(loadCases(join(ROOT, "golden", "cases")).cases);
     const funnel = createEvalFunnel([]);
@@ -121,11 +144,16 @@ describe.runIf(mode === "cassette")("HITL-053: grava o cassete do gate de evals 
         break;
       }
       results.push(result);
+      if (outcome.ok) {
+        usage.push({ caseId: c.id, inputTokens: outcome.usage.inputTokens, outputTokens: outcome.usage.outputTokens });
+        writeFileSync(usagePath, JSON.stringify(usage), "utf8");
+      }
       writeFileSync(partialPath, JSON.stringify({ cassetteSchemaVersion: CASSETTE_SCHEMA_VERSION, versions: VERSIONS, results }), "utf8");
       await new Promise((resolve) => setTimeout(resolve, paceMs));
     }
     const refused = results.filter((r) => r.facts === null).length;
     console.log(`cassete ${name}: ${results.length} de ${cases.length} casos (recusados pelo g4: ${refused})${stopped === null ? "" : `; parou por ${stopped}: rode de novo depois`}`);
+    console.log(`tokens ${name}: ${usage.length} chamadas aceitas; entrada ${tokenSummary(usage.map((u) => u.inputTokens))}; saída ${tokenSummary(usage.map((u) => u.outputTokens))}`);
     if (results.length < cases.length) return;
     const cassette = buildCassette({ ...source, versions: VERSIONS, recordedBy: hitl, recordedOn: new Date().toISOString().slice(0, 10) }, results);
     const file = join(ROOT, "gate", "cassettes", cassetteFileName(source));
