@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.594-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.610-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -98,7 +98,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 | **Banco que se defende sozinho** | RLS habilitada **e forçada** em todas as tabelas; a API só fala com o banco com o token do próprio usuário. Um hook de token recusa sessões com mais de 24 h. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), [ADR-026](./docs/arquitetura/ADRs/ADR-026-custom-access-token-hook.md) |
 | **Um fato errado da IA não fica preso no cache** | Quando três pessoas diferentes dizem que um fato daquela vaga veio errado, a entrada compartilhada é apagada e a próxima análise extrai de novo, guardando só pseudônimos. | [ADR-015](./docs/arquitetura/ADRs/ADR-015-job-facts-cache.md) |
 | **A chave do salário troca sem chave mestra** | Na rotação, a sua pretensão é relacrada com a chave nova na próxima vez que você lê os seus critérios, com o **seu** token e um pedido condicional que nunca sobrescreve uma gravação sua; se falhar, a leitura não muda. Nenhuma varredura com chave de administrador. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md) |
-| **Mudança de prompt só entra pela medida** | Um prompt novo da IA passa por um portão com 83 vagas reais e critérios escritos **antes** da medida. O `p4` da Workers AI venceu numa amostra de 10 vagas e foi **reprovado nas 83** (recusas da guarda e campos inferidos errados): ficou fora da produção. | [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md), [ADR-032](./docs/arquitetura/ADRs/ADR-032-eval-gate-ci.md) |
+| **Mudança de prompt só entra pela medida** | Um prompt novo da IA passa por um portão com 83 vagas reais e critérios escritos **antes** da medida. O `p4` da Workers AI venceu numa amostra de 10 vagas e foi **reprovado nas 83** (recusas da guarda e campos inferidos errados): ficou fora da produção, e a trilha foi encerrada no `p3`. | [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md), [ADR-032](./docs/arquitetura/ADRs/ADR-032-eval-gate-ci.md) |
 | **Telemetria sem dado pessoal** | Logs e métricas aceitam só uma lista fechada de campos e rótulos; nenhum id, e-mail, IP ou texto de vaga sai da API. Os alertas de custo e de falha (cota esgotada, fallback sem IA acima de 20%) leem só números do intervalo, com o filtro do Cloud Logging provado por teste contra a linha real. | [ADR-010](./docs/arquitetura/ADRs/ADR-010-log-allowlist-and-telemetry.md) |
 | **A política de privacidade não pode mentir** | Cada número da página `/privacidade` (retenções, teto do texto, operadores, países) é conferido contra o código por teste; o texto da loja (propósito único, permissões, Uso Limitado) é um arquivo versionado que o empacotador confere contra o manifesto e que a página repete palavra por palavra; "não treina com seus dados" só aparece onde os termos do provedor confirmam. | [ADR-031 §7.12](./docs/arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) |
 
@@ -172,20 +172,20 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.594** (API 4.864 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 512 · evals 112 · sonda 30) |
+| Testes automatizados | **9.610** (API 4.864 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 529 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
 | Banco de verdade | 252 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação e a troca condicional da recifragem) |
-| Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth |
+| Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; o E2E da CSP da extensão (o painel lateral sem rede e o Service Worker só com a API) roda também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
-| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida); e o `deploy`, só no push ao `master`, atrás da aprovação humana |
+| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida); o `e2e-csp` (a CSP da extensão no Edge, com a versão mínima conferida) em todo PR, ainda sem bloquear o merge; e o `deploy`, só no push ao `master`, atrás da aprovação humana. O CI do PR é o portão oficial do monorepo inteiro: a estação local roda só os pacotes mexidos |
 
 <details>
 <summary><b>Status do roadmap (MVP e Fase 2)</b></summary>
 
 <br/>
 
-*Conferido em 2026-12-14. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-15. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -195,9 +195,10 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
-| Cadeia de suprimentos: Renovate com 3 dias de atraso e política verificável | ✅ no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emenda da sessão 49); age quando o app for instalado no repositório |
+| Cadeia de suprimentos: Renovate com 3 dias de atraso e política verificável | ✅ no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emenda da sessão 49); o app instalado só neste repositório |
+| E2E da CSP da extensão no CI | 🟡 no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emendas da sessão 50): o job `e2e-csp` com o Edge da imagem do runner, sem download, e a versão mínima conferida antes; o 1º run caiu antes do navegador (faltava gerar os tipos do WXT) e foi corrigido; vira obrigatório depois de 3 PRs verdes |
 | Rotação da chave da pretensão salarial sem chave mestra | ✅ no código ([ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), emenda da sessão 49): a recifragem preguiçosa na leitura do próprio dono |
-| Correção das omissões da Workers AI | 🟡 medida e **reprovada pelo critério escrito antes**: a combinação (o `json_object` com o schema no prompt e o título depois da stack) zerou as omissões nas 10 vagas do diagnóstico e também nas 7 de injection, mas, nas 83 vagas do gate, teve 6 recusas da guarda e errou mais a senioridade e os anos de experiência ([ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) §10). A produção segue no prompt `p3`, com a fusão com as regras cobrindo as omissões; a próxima variante é uma decisão do humano |
+| Correção das omissões da Workers AI | ✅ encerrada no `p3` (sessão 50; [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) **rejeitado**, §11), depois de medida e **reprovada pelo critério escrito antes**: a combinação (o `json_object` com o schema no prompt e o título depois da stack) zerou as omissões nas 10 vagas do diagnóstico e também nas 7 de injection, mas, nas 83 vagas do gate, teve 6 recusas da guarda e errou mais a senioridade e os anos de experiência ([ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) §10). A produção segue no prompt `p3`, com a fusão com as regras cobrindo as omissões; o modo de variantes com rede saiu do código |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
 | Fase 2, o beta público (privacidade revisada, lojas, cobrança, custo por análise) | 🟡 aberta ([ADR-034](./docs/arquitetura/ADRs/ADR-034-phase2-opening.md) e o *threat model* v3 aceitos): B0a (privacidade e listagem da loja) ✅ no código, com o ZDR do Groq e o treino do Vercel desligado; B3 (deploy sem chave) ✅ no código; B4 (custo e falha) ✅ no código, com o orçamento do Cloud Billing ligado e os alertas de log esperando o próximo deploy; B2 (lojas) espera o rascunho; B1 (cobrança) e o Supabase pago parados: o projeto segue em **modo portfólio**, com custo zero |
 | Deploy sem chave guardada (Secret Manager e Workload Identity Federation) | 🟡 no código ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9 e §10: o job `deploy`, a exceção da política e a falha fechada já vista no real); a ativação no Google Cloud é um passo humano |

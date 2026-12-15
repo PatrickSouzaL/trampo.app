@@ -1,7 +1,8 @@
 // F1-LLM-WAI-01 W2, preparação sem cota (ADR-020 §11, emenda da sessão 45, condições V-1 a V-9): as variantes do
 // diagnóstico da Workers AI como transformações puras e declaradas do corpo de produção, a escolha versionada dos 10
-// casos, a lista fechada de modelos do V4 e o relatório só com nomes de campo e números. A prova em socket real (o
-// adapter de produção contra a Workers AI simulada) fica no modo `S1_MODE=wai-variants-prova` do spike.
+// casos e o relatório só com nomes de campo e números. A prova em socket real (o adapter de produção contra a Workers
+// AI simulada) fica no modo `S1_MODE=wai-variants-prova` do spike. O diagnóstico terminou no p3 (ADR-035 §11): o V4, a
+// lista de modelos dele e o modo real saíram.
 import { JobFactsSchema, SeniorityLevelSchema, WorkModelSchema, type JobFacts } from '@trampo/contracts';
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,15 +13,14 @@ import {
   WAI_VARIANTS,
   WAI_VARIANT_CASES_VERSION,
   WAI_VARIANT_CASE_COUNT,
-  WAI_VARIANT_MODELS,
   formatVariantReport,
   selectVariantCases,
   transformBody,
   variantFetch,
-  variantModel,
   variantReport,
   type VariantResult,
 } from '../src/wai-variants.js';
+import * as waiVariants from '../src/wai-variants.js';
 import { ALL_CASES } from './support/gate-fixtures.js';
 
 const PRODUCTION = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
@@ -54,14 +54,13 @@ interface SentBody {
 const parsed = (text: string | null): SentBody => JSON.parse(text ?? 'null') as SentBody;
 
 describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de produção)', () => {
-  it('as seis variantes, na ordem (o V5 da sessão 47)', () => {
-    expect(WAI_VARIANTS).toEqual(['V0', 'V1', 'V2', 'V3', 'V4', 'V5']);
+  it('as cinco variantes, na ordem (o V5 da sessão 47; o V4, só a troca de modelo, saiu com a trilha encerrada, ADR-035 §11)', () => {
+    expect(WAI_VARIANTS).toEqual(['V0', 'V1', 'V2', 'V3', 'V5']);
   });
 
-  it('V0 e V4 devolvem o corpo byte a byte', () => {
+  it('V0 devolve o corpo byte a byte', () => {
     const body = JSON.stringify(productionBody());
     expect(transformBody('V0', body)).toBe(body);
-    expect(transformBody('V4', body)).toBe(body);
   });
 
   it('V1 move o title para depois do stackNiceToHave, nas propriedades e no required, sem mexer no resto', () => {
@@ -174,22 +173,23 @@ describe('as variantes (V-1 e V-2: transformação declarada do corpo exato de p
   });
 });
 
-describe('V-4: o modelo de cada variante', () => {
-  it('V0 a V3 e V5 usam só o modelo de produção; uma variável com outro modelo é recusada', () => {
-    for (const variant of ['V0', 'V1', 'V2', 'V3', 'V5'] as const) {
-      expect(variantModel(variant, undefined, PRODUCTION)).toBe(PRODUCTION);
-      expect(variantModel(variant, PRODUCTION, PRODUCTION)).toBe(PRODUCTION);
-      expect(() => variantModel(variant, WAI_VARIANT_MODELS[0], PRODUCTION)).toThrow('modelo_fora_da_variante');
-    }
-  });
-
-  it('V4 exige um modelo da lista fechada, diferente do de produção', () => {
-    expect(WAI_VARIANT_MODELS).toEqual(['@cf/meta/llama-3.1-8b-instruct', '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b']);
-    for (const model of WAI_VARIANT_MODELS) expect(variantModel('V4', model, PRODUCTION)).toBe(model);
-    for (const model of [undefined, PRODUCTION, '@cf/meta/llama-3.1-8b-instruct-fast', '@cf/qualquer/modelo', '']) {
-      expect(() => variantModel('V4', model, PRODUCTION), String(model)).toThrow('modelo_fora_da_lista');
-    }
-    expect(() => variantModel('V4', WAI_VARIANT_MODELS[0], WAI_VARIANT_MODELS[0] as string)).toThrow('modelo_fora_da_lista');
+describe('K-1 e K-2: o diagnóstico encerrado no p3 (ADR-035 §11, HITL-061 B)', () => {
+  it('o módulo exporta só as funções puras e as constantes do diagnóstico: sem a lista de modelos do V4 nem a escolha do modelo da rodada real', () => {
+    expect(Object.keys(waiVariants).sort()).toEqual([
+      'ATTACKED_FIELDS',
+      'STOP_REASONS',
+      'V3_ENUM_SPELLINGS',
+      'V3_PROMPT_LINES',
+      'VARIANT_MAX_REQUEST_BYTES',
+      'WAI_VARIANTS',
+      'WAI_VARIANT_CASES_VERSION',
+      'WAI_VARIANT_CASE_COUNT',
+      'formatVariantReport',
+      'selectVariantCases',
+      'transformBody',
+      'variantFetch',
+      'variantReport',
+    ]);
   });
 });
 

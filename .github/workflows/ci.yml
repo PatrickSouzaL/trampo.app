@@ -171,6 +171,34 @@ jobs:
           "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/app" --config .gitleaks.toml --redact --no-banner --exit-code 1
           node packages/ci-policy/src/check-image.ts "$RUNNER_TEMP/app" "$RUNNER_TEMP/inspect.json"
 
+  # SR-02 (ADR-019, emenda da sessão 50; E-1 a E-5): o E2E da CSP no Edge que já vem na imagem, sem baixar navegador,
+  # sem segredo e fora do deploy. A versão do Edge é conferida antes (a imagem muda toda semana; abaixo do mínimo, o job
+  # falha fechado). O global-setup do E2E constrói os builds de produção e sobe os servidores falsos em 127.0.0.1.
+  e2e-csp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Conferir a versão mínima do Edge da imagem
+        run: node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"
+      # O E2E roda fora do turbo, então o ^build não dispara: sem isso, o dist/ do @trampo/contracts não existe.
+      - name: Build das dependências da extensão
+        run: pnpm exec turbo run build --filter=@trampo/extension^...
+      # O tsconfig da extensão estende o .wxt/tsconfig.json, gerado pelo WXT e fora do git: sem ele, o Vite do runner
+      # não transforma o global-setup.ts (o 1º run do PR do 28º ciclo). O mesmo `wxt prepare` que o typecheck roda no quality.
+      - name: Tipos gerados do WXT
+        run: pnpm --filter @trampo/extension exec wxt prepare
+      - name: E2E da CSP
+        run: xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts
+
   # B3 (ADR-033 D5 e D6; T57 a T59): o único job com token OIDC. Só no push ao master, depois dos 5 checks, atrás do
   # Environment production (o humano aprova cada deploy). Constrói e confere a imagem como o job image, sem credencial;
   # só depois autentica por Workload Identity Federation (nenhuma chave), publica no Artifact Registry e troca só a

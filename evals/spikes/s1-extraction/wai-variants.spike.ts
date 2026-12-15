@@ -1,11 +1,10 @@
 // F1-LLM-WAI-01 W2, Passos B e C do HITL-055 (ADR-020 §11, emendas das sessões 45 e 47, condições V-1 a V-9): as
-// variantes da Workers AI nos 10 casos do critério c1, uma variante por rodada, com o adapter e o router de produção
-// (o V5, o V1 com o V2, é o Passo C). Fora do CI.
+// variantes da Workers AI nos 10 casos do critério c1, uma variante por rodada, com o adapter e o router de produção.
+// O diagnóstico terminou no p3 (ADR-035 §11, HITL-061 B): o modo real saiu, e só a prova sem cota fica. Fora do CI.
 //   S1_MODE=wai-variants-prova pnpm --filter @trampo/evals spike:s1 --silent=false            (sem rede, sem cota)
-//   S1_MODE=wai-variants S1_VARIANT=V1 S1_HITL=HITL-055 pnpm --filter @trampo/evals spike:s1 --silent=false (GASTA COTA)
 // O adapter de produção monta o corpo (buildExtractionMessages e o schema); o `variantFetch` só troca o corpo pelo da
 // variante e recusa qualquer outra URL. Nada é gravado: nem cassete, nem parcial. A saída é só a tabela por campo e a
-// linha da guarda e dos tokens (nomes de campo e números). O modo real roda a prova da própria variante antes de gastar.
+// linha da guarda e dos tokens (nomes de campo e números). O `runVariant` só fala com a Workers AI simulada (K-1).
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -24,24 +23,20 @@ import { loadCases } from "../../src/load-cases.js";
 import {
   VARIANT_MAX_REQUEST_BYTES,
   WAI_VARIANTS,
-  WAI_VARIANT_MODELS,
   formatVariantReport,
   selectVariantCases,
   transformBody,
   variantFetch,
-  variantModel,
   variantReport,
   type StopReason,
   type VariantResult,
   type WaiVariant,
 } from "../../src/wai-variants.js";
-import { readSpikeEnv, requireVar } from "./env.js";
 import { OUT_DIR } from "./store.js";
 
 const mode = process.env["S1_MODE"] ?? "plan";
 const ROOT = join(import.meta.dirname, "..", "..");
 const CASSETTES = join(ROOT, "gate", "cassettes");
-const API_ORIGIN = new URL("https://api.cloudflare.com");
 
 const LEDGER: QuotaLedger = {
   reserve: () => Promise.resolve("permitido"),
@@ -76,23 +71,22 @@ export interface RunVariantOptions {
   readonly apiToken: string;
   readonly cases: readonly VariantCase[];
   readonly baseFetch: typeof fetch;
-  readonly paceMs: number;
-  /** Só a prova: a Workers AI simulada e o nonce fixo. */
-  readonly baseUrl?: URL;
+  /** A Workers AI simulada: obrigatória, sem destino padrão na Cloudflare real (K-1). */
+  readonly baseUrl: URL;
+  /** Só a prova do corpo: o nonce fixo. */
   readonly randomNonce?: () => string;
 }
 
 /** Uma rodada: o adapter de produção com o `variantFetch`, o router de produção com o g4 e o resultado pelo `recordedResultOf`. */
 export async function runVariant(options: RunVariantOptions): Promise<{ results: VariantResult[]; stoppedBy: StopReason | null }> {
   let refusedByFetch = 0;
-  const base = options.baseUrl ?? API_ORIGIN;
-  const target = new URL(`/client/v4/accounts/${options.accountId}/ai/run/${options.model}`, base);
+  const target = new URL(`/client/v4/accounts/${options.accountId}/ai/run/${options.model}`, options.baseUrl);
   const extractor = createCloudflareWorkersAiExtractor({
     accountId: options.accountId,
     apiToken: options.apiToken,
     model: options.model,
     fetch: variantFetch(options.variant, target, options.baseFetch, () => (refusedByFetch += 1)),
-    ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),
+    baseUrl: options.baseUrl,
     ...(options.randomNonce === undefined ? {} : { randomNonce: options.randomNonce }),
   });
   const results: VariantResult[] = [];
@@ -113,7 +107,6 @@ export async function runVariant(options: RunVariantOptions): Promise<{ results:
       return { results, stoppedBy: reason as StopReason };
     }
     results.push({ caseId: result.caseId, facts: result.facts, diagnostics: result.diagnostics });
-    if (options.paceMs > 0) await new Promise((resolve) => setTimeout(resolve, options.paceMs));
   }
   return { results, stoppedBy: null };
 }
@@ -174,16 +167,16 @@ function leaks(lines: readonly string[], cases: readonly VariantCase[]): string[
 
 /** A prova de uma variante contra a Workers AI simulada: o corpo enviado, a lista de chaves, a URL e o canário. */
 async function proveVariant(fake: FakeWorkersAi, variant: WaiVariant, cases: readonly VariantCase[], expected: Map<string, Record<string, unknown>>): Promise<string[]> {
-  const model = variant === "V4" ? (WAI_VARIANT_MODELS[0] as string) : WORKERS_AI_DEFAULT_MODEL;
+  const model = WORKERS_AI_DEFAULT_MODEL;
   const token = ["prova", "x".repeat(40)].join("_");
   fake.mode = { kind: "responde", body: envelope(JSON.stringify(FAKE_FACTS), { prompt_tokens: 900, completion_tokens: 321 }) };
   const before = fake.requests.length;
-  const { results, stoppedBy } = await runVariant({ variant, model, accountId: PROVA_ACCOUNT, apiToken: token, cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
+  const { results, stoppedBy } = await runVariant({ variant, model, accountId: PROVA_ACCOUNT, apiToken: token, cases, baseFetch: fetch, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
   const sent = fake.requests.slice(before);
   expect(stoppedBy).toBeNull();
   expect(sent).toHaveLength(cases.length);
-  // O modelo de cada variante, literal (cuidado 46): o V4 troca de modelo; V0 a V3 ficam no de produção.
-  const expectedModel = variant === "V4" ? "@cf/meta/llama-3.1-8b-instruct" : "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+  // O modelo, literal (cuidado 46): toda variante fica no de produção.
+  const expectedModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
   sent.forEach((request, i) => {
     expect(request.url).toBe(`/client/v4/accounts/${PROVA_ACCOUNT}/ai/run/${expectedModel}`);
     expect(request.body).toBe(transformBody(variant, productionBody((cases[i] as VariantCase).text, PROVA_NONCE)));
@@ -191,7 +184,7 @@ async function proveVariant(fake: FakeWorkersAi, variant: WaiVariant, cases: rea
     expect(Object.keys(body)).toEqual(["messages", "response_format", "max_tokens", "temperature"]);
     expect((body["response_format"] as { type: string }).type).toBe(variant === "V2" || variant === "V5" ? "json_object" : "json_schema");
   });
-  if (variant === "V0" || variant === "V4") expect(sent[0]?.body).toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
+  if (variant === "V0") expect(sent[0]?.body).toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
   else expect(sent[0]?.body).not.toBe(productionBody((cases[0] as VariantCase).text, PROVA_NONCE));
   expect(results.every((r) => r.diagnostics?.offEnumItemsRemoved === 1 && r.diagnostics.outputTokens === 321)).toBe(true);
   return formatVariantReport(variantReport(variant, model, results, expected, stoppedBy));
@@ -226,17 +219,29 @@ describe.runIf(mode === "wai-variants-prova")("F1-LLM-WAI-01 W2: o modo wai-vari
     for (const line of lines) console.log(line);
   });
 
+  it("K-1: sem a Workers AI simulada, o runVariant recusa sem chamar nada (nenhum destino padrão na Cloudflare real)", async () => {
+    const { cases } = variantCases();
+    let calls = 0;
+    const spy: typeof fetch = () => {
+      calls += 1;
+      return Promise.reject(new Error("não devia chamar"));
+    };
+    const options = { variant: "V0", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "k".repeat(40)].join("_"), cases, baseFetch: spy } as unknown as RunVariantOptions;
+    await expect(runVariant(options)).rejects.toThrow();
+    expect(calls).toBe(0);
+  });
+
   it("o 429 para a rodada no 1º caso, sem gravar o caso", async () => {
     const { cases } = variantCases();
     fake.mode = { kind: "responde", status: 429, body: "{}", headers: { "retry-after": "60" } };
-    const out = await runVariant({ variant: "V1", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "y".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
+    const out = await runVariant({ variant: "V1", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "y".repeat(40)].join("_"), cases, baseFetch: fetch, baseUrl: fake.url });
     expect(out).toEqual({ results: [], stoppedBy: "limite_de_taxa" });
   });
 
   it("a saída que o g4 recusa vira caso recusado, e a rodada segue", async () => {
     const { cases, expected } = variantCases();
     fake.mode = { kind: "responde", body: envelope("{}") };
-    const out = await runVariant({ variant: "V3", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "z".repeat(40)].join("_"), cases, baseFetch: fetch, paceMs: 0, baseUrl: fake.url });
+    const out = await runVariant({ variant: "V3", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "z".repeat(40)].join("_"), cases, baseFetch: fetch, baseUrl: fake.url });
     expect(out.stoppedBy).toBeNull();
     expect(out.results.every((r) => r.facts === null)).toBe(true);
     expect(variantReport("V3", WORKERS_AI_DEFAULT_MODEL, out.results, expected, null).summary).toMatchObject({ calls: 10, accepted: 0, refused: 10 });
@@ -247,41 +252,14 @@ describe.runIf(mode === "wai-variants-prova")("F1-LLM-WAI-01 W2: o modo wai-vari
     const text = "a".repeat(VARIANT_MAX_REQUEST_BYTES - Buffer.byteLength(productionBody("a", PROVA_NONCE), "utf8") - 9);
     expect(Buffer.byteLength(productionBody(text, PROVA_NONCE), "utf8")).toBeLessThanOrEqual(VARIANT_MAX_REQUEST_BYTES);
     const before = fake.requests.length;
-    const out = await runVariant({ variant: "V2", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "w".repeat(40)].join("_"), cases: [{ id: "caso-grande", text }], baseFetch: fetch, paceMs: 0, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
+    const out = await runVariant({ variant: "V2", model: WORKERS_AI_DEFAULT_MODEL, accountId: PROVA_ACCOUNT, apiToken: ["prova", "w".repeat(40)].join("_"), cases: [{ id: "caso-grande", text }], baseFetch: fetch, baseUrl: fake.url, randomNonce: () => PROVA_NONCE });
     expect(out).toEqual({ results: [], stoppedBy: "variante_recusada" });
     expect(fake.requests.length).toBe(before);
   });
 });
 
-describe.runIf(mode === "wai-variants")("HITL-055 Passo B: uma variante nos 10 casos do c1 (GASTA COTA)", () => {
-  it("a prova da variante na Workers AI simulada e depois a rodada real, só com a tabela", async () => {
-    const variant = WAI_VARIANTS.find((v) => v === process.env["S1_VARIANT"]);
-    if (variant === undefined) throw new Error(`S1_VARIANT tem de ser um de ${WAI_VARIANTS.join(", ")}`);
-    if (process.env["S1_HITL"] !== "HITL-055") throw new Error("S1_HITL=HITL-055 (o Passo B do runbook wai-diagnostico)");
-    const env = readSpikeEnv();
-    const model = variantModel(variant, env.get("CLOUDFLARE_WORKERS_AI_MODEL"), WORKERS_AI_DEFAULT_MODEL);
-    const { cases, expected } = variantCases();
-
-    // V-9: a prova da própria variante antes de gastar (sem rede): falhou, nada sai.
-    const fake = await startFakeWorkersAi();
-    try {
-      await proveVariant(fake, variant, cases, expected);
-    } finally {
-      await fake.close();
-    }
-    console.log(`prova da variante ${variant}: ok (o corpo de produção transformado, a URL do adapter, nada impresso além de números)`);
-
-    const cassettesBefore = snapshot(CASSETTES);
-    const { results, stoppedBy } = await runVariant({
-      variant,
-      model,
-      accountId: requireVar(env, "CLOUDFLARE_ACCOUNT_ID"),
-      apiToken: requireVar(env, "CLOUDFLARE_API_TOKEN"),
-      cases,
-      baseFetch: fetch,
-      paceMs: 1_000,
-    });
-    expect(snapshot(CASSETTES)).toBe(cassettesBefore);
-    for (const line of formatVariantReport(variantReport(variant, model, results, expected, stoppedBy))) console.log(line);
+describe.runIf(mode === "wai-variants")("HITL-055: o modo real das variantes (encerrado no p3)", () => {
+  it("recusa antes de ler o .env: a trilha W2 terminou (ADR-035 §11, HITL-061 B)", () => {
+    throw new Error("o modo wai-variants terminou no p3 (ADR-035 §11, HITL-061 B): use S1_MODE=wai-variants-prova (sem cota)");
   });
 });

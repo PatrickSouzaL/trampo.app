@@ -23,7 +23,8 @@ export type WorkflowRule =
   | "supabase_remoto"
   | "implantacao"
   | "deploy_sem_portao"
-  | "gate_de_evals_regenerado";
+  | "gate_de_evals_regenerado"
+  | "navegador";
 
 export interface WorkflowViolation {
   readonly rule: WorkflowRule;
@@ -67,6 +68,17 @@ export const DEPLOY_POLICY = Object.freeze({
   }),
   /** O `env` dos passos do deploy: só estes nomes, cada um com o valor `${{ vars.<nome> }}`. */
   stepEnv: Object.freeze(["GCP_PROJECT", "GCP_REGION", "GCP_WIF_PROVIDER", "GCP_DEPLOY_SA"]),
+});
+
+/**
+ * A exceção nomeada do job `e2e-csp` (ADR-019, emenda da sessão 50; condições E-1 a E-5): o E2E da CSP com o Edge da
+ * imagem. O `xvfb-run` só nele e só com o comando exato do teste, e a versão do navegador conferida antes. Todo o resto
+ * da política continua valendo nele; o `deploy` não depende dele.
+ */
+export const E2E_CSP_POLICY = Object.freeze({
+  job: "e2e-csp",
+  versionCheck: 'node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"',
+  testCommand: "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts",
 });
 
 type Doc = Readonly<Record<string, unknown>>;
@@ -143,6 +155,12 @@ const SUPABASE_REMOTE =
  * 2 pp é ato local, visível no diff do PR. Vale em valor e em chave, em qualquer lugar do documento.
  */
 const EVAL_GATE_UPDATE = /\bEVAL_GATE_(?:UPDATE|ACEITAR)\b/;
+
+/** Nenhum job instala pacote do sistema nem navegador (E-1): o E2E usa o Edge que já vem na imagem. */
+const SYSTEM_INSTALL = /\bapt(?:-get)?\s|\bdpkg\b|\bsnap\s+install\b|\bplaywright\s+install\b/;
+const XVFB = /\bxvfb-run\b/;
+/** A variável que troca o navegador do E2E (E-1): o caminho fixo da imagem, sem desvio. */
+const BROWSER_OVERRIDE = /\bTRAMPO_E2E_BROWSER\b/;
 
 function isRecord(value: unknown): value is Doc {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -338,8 +356,10 @@ function deployRunAllowed(run: string): boolean {
   return [...script.matchAll(GCLOUD)].every((match) => gcloudAllowed(shellWords(script.slice(match.index + match[0].length))));
 }
 
-function auditRun(run: string, where: string, deploy: boolean, out: WorkflowViolation[]): void {
+function auditRun(run: string, where: string, deploy: boolean, e2e: boolean, out: WorkflowViolation[]): void {
   if (run.includes("${{")) out.push({ rule: "interpolacao_em_run", where });
+  const exactTest = e2e && run.trim() === E2E_CSP_POLICY.testCommand;
+  if (SYSTEM_INSTALL.test(run) || (XVFB.test(run) && !exactTest)) out.push({ rule: "navegador", where });
   const lines = run.split("\n");
   const unfrozen = lines.some(
     (line) => OTHER_INSTALL.test(line) || (PNPM_INSTALL.test(line) && !line.includes("--frozen-lockfile")),
@@ -354,7 +374,7 @@ function auditRun(run: string, where: string, deploy: boolean, out: WorkflowViol
   }
 }
 
-function auditStep(step: unknown, where: string, deploy: boolean, out: WorkflowViolation[]): void {
+function auditStep(step: unknown, where: string, deploy: boolean, e2e: boolean, out: WorkflowViolation[]): void {
   if (!isRecord(step)) {
     out.push({ rule: "passo", where });
     return;
@@ -362,7 +382,7 @@ function auditStep(step: unknown, where: string, deploy: boolean, out: WorkflowV
   const uses = step["uses"];
   const run = step["run"];
   if (typeof uses === "string" && run === undefined) auditUses(uses, step, where, deploy, out);
-  else if (typeof run === "string" && uses === undefined) auditRun(run, where, deploy, out);
+  else if (typeof run === "string" && uses === undefined) auditRun(run, where, deploy, e2e, out);
   else out.push({ rule: "passo", where });
   if (deploy) auditDeployStepEnv(step["env"], where, out);
 }
@@ -392,7 +412,18 @@ function auditJob(job: unknown, name: string, out: WorkflowViolation[]): void {
     out.push({ rule: "job", where: `${where}.steps` });
     return;
   }
-  steps.forEach((step, index) => auditStep(step, `${where}.steps[${index}]`, deploy, out));
+  const e2e = name === E2E_CSP_POLICY.job;
+  steps.forEach((step, index) => auditStep(step, `${where}.steps[${index}]`, deploy, e2e, out));
+  if (e2e) auditE2eOrder(steps, where, out);
+}
+
+/** No `e2e-csp`, o passo da versão do navegador existe e vem antes do passo do teste (E-2). */
+function auditE2eOrder(steps: readonly unknown[], where: string, out: WorkflowViolation[]): void {
+  const runs = steps.map((step) => (isRecord(step) && typeof step["run"] === "string" ? step["run"].trim() : ""));
+  const version = runs.indexOf(E2E_CSP_POLICY.versionCheck);
+  const test = runs.indexOf(E2E_CSP_POLICY.testCommand);
+  // O teste ausente dá -1, menor que qualquer índice da versão: a mesma comparação recusa a falta e a ordem trocada.
+  if (version === -1 || test < version) out.push({ rule: "navegador", where });
 }
 
 export function auditWorkflow(document: unknown): readonly WorkflowViolation[] {
@@ -413,6 +444,9 @@ export function auditWorkflow(document: unknown): readonly WorkflowViolation[] {
   }
   if ([...strings, ...keys].some((text) => EVAL_GATE_UPDATE.test(text))) {
     out.push({ rule: "gate_de_evals_regenerado", where: "" });
+  }
+  if ([...strings, ...keys].some((text) => BROWSER_OVERRIDE.test(text))) {
+    out.push({ rule: "navegador", where: "" });
   }
   return out;
 }

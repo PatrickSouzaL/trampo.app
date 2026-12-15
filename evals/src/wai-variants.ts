@@ -5,13 +5,15 @@ import type { CassetteDiagnostics } from './gate/cassette.js';
 /*
  * As variantes do diagnóstico das omissões da Workers AI (F1-LLM-WAI-01 W2, ADR-020 §11, emenda da sessão 45). Cada
  * variante é uma transformação pura e declarada do corpo EXATO que o adapter de produção monta (V-1, V-2): o adapter
- * continua igual e o spike `S1_MODE=wai-variants` o usa com o `variantFetch` no lugar do `fetch`. Nada aqui entra na
+ * continua igual e a prova `S1_MODE=wai-variants-prova` o usa com o `variantFetch` no lugar do `fetch`. Nada aqui entra na
  * API, no cache ou no gate; o relatório sai só com nomes de campo e números (V-5). Sem I/O.
  * O V5 (emenda da sessão 47) junta o V1 e o V2: o Passo B mostrou que a 1ª posição esvazia o título mesmo sem a
  * decodificação guiada, e que só o `json_object` fecha os campos de inferência; a combinação é a hipótese a medir.
+ * O diagnóstico terminou no `p3` (ADR-035 §11, HITL-061 B): o modo real saiu, e com ele o V4 (só a troca de modelo) e a
+ * lista de modelos dele. O que fica é a definição declarada das variantes e a prova sem cota; nada aqui chama a rede.
  */
 
-export const WAI_VARIANTS = ['V0', 'V1', 'V2', 'V3', 'V4', 'V5'] as const;
+export const WAI_VARIANTS = ['V0', 'V1', 'V2', 'V3', 'V5'] as const;
 export type WaiVariant = (typeof WAI_VARIANTS)[number];
 
 /** A escolha dos casos (V-7). Mudar o critério troca a versão. */
@@ -19,13 +21,6 @@ export const WAI_VARIANT_CASES_VERSION = 'c1';
 export const WAI_VARIANT_CASE_COUNT = 10;
 /** Os campos que a Workers AI omite no cassete do HITL-053 (spike-metrics §2.12). */
 export const ATTACKED_FIELDS = ['title', 'seniorityLevels', 'workModels', 'languageRequirements', 'redFlagSignals'] as const;
-
-/**
- * Os modelos do V4 (V-4): os de chat que restam na lista do modo JSON da Cloudflare, fora o de produção. O humano
- * confere na página do modo JSON antes da rodada; um modelo que responda fora do envelope `result.response` (ADR-020
- * D6) dá `erro_permanente` na 1ª chamada, e a variante para.
- */
-export const WAI_VARIANT_MODELS: readonly string[] = Object.freeze(['@cf/meta/llama-3.1-8b-instruct', '@cf/deepseek-ai/deepseek-r1-distill-qwen-32b']);
 
 /** O mesmo teto do corpo do adapter (WORKERS_AI_POLICY.maxRequestBytes, ADR-020 D4), conferido no spike (V-3). */
 export const VARIANT_MAX_REQUEST_BYTES = 48 * 1024;
@@ -106,7 +101,7 @@ function jsonObjectBody(body: Body, schema: SentSchema): string {
 /**
  * O corpo da variante a partir do corpo de produção, ou `null` (o `variantFetch` recusa sem chamar) quando o corpo não
  * tem a forma de produção ou passa do teto depois da transformação. A ordem das chaves do corpo original fica (o
- * `JSON.parse` a preserva): o V0 e o V4 saem byte a byte.
+ * `JSON.parse` a preserva): o V0 sai byte a byte.
  */
 export function transformBody(variant: WaiVariant, bodyText: string): string | null {
   let raw: unknown;
@@ -149,16 +144,6 @@ export function variantFetch(variant: WaiVariant, target: URL, base: typeof fetc
     }
     return base(input, { ...init, body });
   };
-}
-
-/** O modelo da rodada (V-4): V0 a V3 e V5 só o de produção; o V4 só um da lista fechada. */
-export function variantModel(variant: WaiVariant, envModel: string | undefined, productionModel: string): string {
-  if (variant !== 'V4') {
-    if (envModel !== undefined && envModel !== productionModel) throw new Error('modelo_fora_da_variante');
-    return productionModel;
-  }
-  if (envModel === undefined || envModel === productionModel || !WAI_VARIANT_MODELS.includes(envModel)) throw new Error('modelo_fora_da_lista');
-  return envModel;
 }
 
 const isEmpty = (v: unknown): boolean => v === null || v === undefined || (Array.isArray(v) && v.length === 0);

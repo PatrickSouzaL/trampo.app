@@ -362,3 +362,5 @@ As 3 fatias num commit só, com TDD por fatia (o teste vermelho pelo motivo cert
 **Respostas do *HITL-QUEUE §HITL-058* (sessão 47, 2026-12-11):** `groq_zdr` sim e `vercel_treino` sim (o item 1 do portão do [threat-model](../threat-model.md) §8 marcado pela declaração do humano); `contato_configurado` não (a página segue sem a seção do controlador, como a configuração opcional prevê); D-B0a-1 **revisão jurídica primeiro** (o mecanismo do art. 33 continua "em revisão" na página, pela P-6; o item 2 do §8 segue aberto). Nenhum código muda: o D6 continua afirmando "sem treino" só para o Groq e a Cloudflare, porque a saída do treino do Vercel é uma configuração do time, não um termo do provedor.
 
 **Sessão 49 (2026-12-14), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas da sessão 47). A página segue com o mecanismo do art. 33 "em revisão" (P-6) e o contato vazio; nada muda no código.
+
+**Sessão 50 (2026-12-14), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47 e 49). Nada muda no código; a P-6 segue.
