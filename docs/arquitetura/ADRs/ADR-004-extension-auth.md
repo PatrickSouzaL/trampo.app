@@ -1514,3 +1514,5 @@ Hoje nenhum SR cobre T9 nem T22, e o guardrail do F1-EXT-05 é justamente "T9 e 
 **Por que nessa ordem:** a F1-AUTH-02 tirou o Site URL do caminho do login, então os passos 2 e 3 são independentes do login (o 3 só muda o destino de um fluxo que não case a lista, o T48); acrescentar antes de apagar mantém o login de desenvolvimento vivo até a prova (L4); o CORS vem antes do E1 porque a análise pela extensão precisa da origem nova. **O que não muda:** nenhuma linha de código; nenhum par RSA gerado (D-L1). **Condição nova (L7):** o Site URL de produção é conferido no bloco 0.2 do *spike-s3* depois da troca.
 
 **Sessão 49 (2026-12-14):** o *HITL-QUEUE §HITL-054* segue **pendente** (o rascunho nas duas lojas não foi criado; com o modo portfólio, a taxa de cadastro da Chrome Web Store também espera). A ordem da emenda da sessão 43 vale sem mudança.
+
+**Sessão 50 (2026-12-14):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.

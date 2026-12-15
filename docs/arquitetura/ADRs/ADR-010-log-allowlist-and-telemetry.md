@@ -224,3 +224,6 @@ Com o D-F2-1 = C ([ADR-034-phase2-opening](ADR-034-phase2-opening.md) §6), a B4
 
 ## Emenda da sessão 49 (2026-12-14): o *HITL-QUEUE §HITL-059* de novo
 - **Respostas:** `linha_alerta` **sem_deploy**, `metricas` **0**, `politicas` **0**; os números agregados do §3 do *alertas-observabilidade* **pendentes**. O run do `master` do merge do PR #44 (`db50f0e`) teve o `deploy` rejeitado de novo, sem nenhum passo executado (conferido pela API): a revisão no ar continua anterior à B4. A leitura da sessão 48 vale inteira; nada muda no código, no catálogo nem no portão do [threat-model](../threat-model.md) §8.
+
+## Emenda da sessão 50 (2026-12-14): o *HITL-QUEUE §HITL-059* de novo
+- **Respostas:** `linha_alerta` **sem_deploy**, `metricas` **0**, `politicas` **0**; os números do §3 do *alertas-observabilidade* **pendentes**. O run do `master` do merge do PR #45 (`da1e639`, run `49342247980`) teve o `deploy` rejeitado de novo, sem nenhum passo executado (conferido pela API). A leitura da sessão 48 vale inteira; nada muda no código, no catálogo nem no portão do [threat-model](../threat-model.md) §8.
