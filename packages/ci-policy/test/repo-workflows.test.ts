@@ -42,13 +42,16 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     expect(Object.keys(jobs).sort()).toEqual(["db", "deploy", "e2e-csp", "image", "quality", "secrets", "test"]);
   });
 
-  it("e2e-csp (ADR-019, emenda da sessão 50): a versão do Edge antes, o build das dependências da extensão e só o teste da CSP; fora do deploy", () => {
+  it("e2e-csp (ADR-019, emendas da sessão 50): a versão do Edge antes, o build das dependências, os tipos do WXT e só o teste da CSP; fora do deploy", () => {
     const e2e = jobs[E2E_CSP_POLICY.job] as { steps: Array<{ run?: string }>; needs?: unknown; permissions?: unknown; env?: unknown };
     const scripts = e2e.steps.map((step) => step.run?.trim() ?? "").filter((run) => run !== "");
+    // O `wxt prepare` gera o .wxt/tsconfig.json que o tsconfig da extensão estende: sem ele, o Vite do runner não
+    // transforma o global-setup.ts do E2E (o 1º run do PR do 28º ciclo). Fica entre o build e o teste.
     expect(scripts).toEqual([
       "pnpm install --frozen-lockfile",
       E2E_CSP_POLICY.versionCheck,
       "pnpm exec turbo run build --filter=@trampo/extension^...",
+      "pnpm --filter @trampo/extension exec wxt prepare",
       E2E_CSP_POLICY.testCommand,
     ]);
     expect([e2e.needs, e2e.permissions, e2e.env]).toEqual([undefined, undefined, undefined]);

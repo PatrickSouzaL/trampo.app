@@ -192,6 +192,10 @@ jobs:
       # O E2E roda fora do turbo, então o ^build não dispara: sem isso, o dist/ do @trampo/contracts não existe.
       - name: Build das dependências da extensão
         run: pnpm exec turbo run build --filter=@trampo/extension^...
+      # O tsconfig da extensão estende o .wxt/tsconfig.json, gerado pelo WXT e fora do git: sem ele, o Vite do runner
+      # não transforma o global-setup.ts (o 1º run do PR do 28º ciclo). O mesmo `wxt prepare` que o typecheck roda no quality.
+      - name: Tipos gerados do WXT
+        run: pnpm --filter @trampo/extension exec wxt prepare
       - name: E2E da CSP
         run: xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts
 
