@@ -302,3 +302,11 @@ O resto da política vale no job novo como em todos (actions da lista fechada po
 **Auditoria do `[APPSEC]` (sem veto):** E-1 a E-7 intactos: nenhum download de navegador nem `apt-get`, nenhum segredo, as permissões só de leitura do topo, a versão do Edge conferida antes do teste e fora do `needs` do `deploy`. O `wxt prepare` só gera tipos a partir do código do repositório e das dependências já travadas pelo `--frozen-lockfile`. Nenhuma linha nova na §9 do [threat-model](../threat-model.md).
 
 **A implementação:** o `ci.yml` (o passo "Tipos gerados do WXT") e o `repo-workflows.test.ts`. `ci-policy` **529** a 100%; lint e typecheck limpos; `lint:deps` limpo (783 módulos); o `wxt prepare` na estação gerou o `.wxt/` completo. O `mut_csp_ci.py` não roda de novo (a política não mudou); o controle é o vermelho do `repo-workflows.test.ts` sem o passo. A prova é o `e2e-csp` verde no PR #46, e a contagem do *HITL-QUEUE §HITL-063* começa nesse verde.
+
+## Emenda da sessão 51 (2026-12-15): o 1º PR com o `e2e-csp` verde, o *HITL-QUEUE §HITL-063* e o Renovate parado
+
+**O `e2e-csp` no PR #46 (conferido pelo `gh`, só leitura):** o run `49640268152` (head `277dada`) todo verde; o passo da versão imprimiu `navegador: Microsoft Edge 158.0.4370.45 (mínimo 155)` e o teste terminou com `Tests 10 passed (10)`. O run do push do merge no `master` (`49642686816`, `f45fc24`) também teve o `e2e-csp` verde (13 de 13 passos). O 1º run do mesmo PR caiu antes do merge (o `.wxt/` ausente, a emenda do hotfix acima); a contagem vale por PR mergeado com o job verde no head, então o PR #46 é o 1º de 3.
+
+**O *HITL-QUEUE §HITL-063*:** a resposta é "ainda não: menos de 3 verdes". O ruleset `CI Check` segue com os 5 checks (pela API: `secrets`, `quality`, `test`, `db`, `image`); o `e2e-csp` informa sem bloquear. **Contagem: 1 de 3.**
+
+**O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** cerca de um dia depois da instalação, nenhuma issue *Dependency Dashboard* e nenhum PR aberto ou mergeado pelo app (as issues e os 50 PRs mais recentes conferidos; nenhum branch `renovate/` no remoto). Nada foi mergeado sozinho (o `automerge: false` vale). A causa não se vê pelo `gh`; o *renovate-app* §4 tem a conferência do humano se a issue não aparecer até 2026-12-17.
