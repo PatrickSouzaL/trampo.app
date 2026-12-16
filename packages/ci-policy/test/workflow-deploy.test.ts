@@ -8,7 +8,8 @@ const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const SETUP_NODE = "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1";
 const AUTH = "google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093";
 const CONDITION = "github.event_name == 'push' && github.ref == 'refs/heads/master'";
-const NEEDS = ["secrets", "quality", "test", "db", "image"];
+// Os 6 checks obrigatórios do ruleset (o e2e-csp desde a sessão 53, HITL-063; ADR-019, emenda da sessão 53).
+const NEEDS = ["secrets", "quality", "test", "db", "image", "e2e-csp"];
 
 const IMAGE = '"${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api';
 const TAGGED = IMAGE + ':${GITHUB_SHA}"';
@@ -176,9 +177,10 @@ describe("deploy: o portão (deploy_sem_portao, condição 11)", () => {
 
   it.each([
     ["ausente", undefined],
-    ["sem o db", ["secrets", "quality", "test", "image"]],
-    ["sem o image", ["secrets", "quality", "test", "db"]],
-    ["com um repetido no lugar de outro", ["secrets", "quality", "test", "db", "db"]],
+    ["sem o db", ["secrets", "quality", "test", "image", "e2e-csp"]],
+    ["sem o image", ["secrets", "quality", "test", "db", "e2e-csp"]],
+    ["sem o e2e-csp (os 5 de antes da sessão 53)", ["secrets", "quality", "test", "db", "image"]],
+    ["com um repetido no lugar de outro", ["secrets", "quality", "test", "db", "db", "e2e-csp"]],
     ["com um a mais", [...NEEDS, "extra"]],
     ["como texto", "secrets"],
   ])("recusa os needs %s", (_label, needs) => {
