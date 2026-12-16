@@ -34,6 +34,8 @@ export interface HistoryRow {
   readonly id: string;
   readonly quando: string;
   readonly nota: number;
+  /** O valor do enum do veredito, só para a cor da faixa na tela (`data-faixa`); o texto é o `veredito`. */
+  readonly faixa: AccountAnalysisItem["verdict"];
   readonly veredito: string;
   readonly caminho: string;
   readonly avaliacao: { readonly acordo: "concordo" | "discordo"; readonly texto: string } | null;
@@ -136,6 +138,7 @@ function toRow(item: AccountAnalysisItem): HistoryRow {
     id: item.id,
     quando: formatBrasilia(item.createdAt),
     nota: item.score,
+    faixa: item.verdict,
     veredito: VERDICT_LABELS[item.verdict],
     caminho: DECISION_PATH_LABELS[item.decisionPath],
     avaliacao: item.feedback === null ? null : { acordo: item.feedback.agreement, texto: feedbackText(item.feedback) },

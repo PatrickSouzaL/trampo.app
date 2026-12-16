@@ -6,9 +6,10 @@ import { connection } from "next/server";
 export default async function NotFound() {
   await connection();
   return (
-    <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">Página não encontrada</h1>
-      <Link href="/" prefetch={false} className="underline">
+    <main className="page max-w-md items-start">
+      <h1 className="page-title">Página não encontrada</h1>
+      <p className="lead">O endereço não existe ou mudou.</p>
+      <Link href="/" prefetch={false} className="btn-primary">
         Voltar ao início
       </Link>
     </main>

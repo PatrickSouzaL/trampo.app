@@ -176,7 +176,7 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
     const again = await get("/privacidade");
     expect(nonceOf(again)).not.toBe(nonceOf(page));
     const html = await page.text();
-    expect(html).toContain(`<h1 class="text-2xl font-semibold">${PRIVACY_PAGE.titulo}</h1>`);
+    expect(html).toMatch(new RegExp(`<h1 class="[^"]*">${PRIVACY_PAGE.titulo}</h1>`));
     // O catálogo inteiro, com o controlador e o contato da configuração, só como texto (P-3).
     for (const section of privacySections(PRIVACY_CONTACT)) {
       expect(html, section.id).toContain(`data-privacidade="${section.id}"`);
@@ -189,8 +189,41 @@ describe("cabeçalhos em toda resposta (SR-26)", () => {
     expect(page.headers.get("set-cookie")).toBeNull();
     for (const path of ["/", "/privacidade", "/nao-existe", "/conta/dados"]) {
       const response = await get(path, path === "/conta/dados" ? { headers: { cookie: `${COOKIE_NAMES.sessao}=${await login()}` } } : {});
-      expect(await response.text(), path).toMatch(/<footer\b[^>]*><a href="\/privacidade" class="underline">Política de privacidade<\/a><\/footer>/);
+      expect(await response.text(), path).toMatch(/<footer\b[^>]*><a href="\/privacidade" class="[^"]*">Política de privacidade<\/a><\/footer>/);
     }
+  });
+
+  it("o design system (sessão 53): nenhum estilo em linha nem script sem nonce em página nenhuma; a navegação da conta só com links e a página ativa marcada", async () => {
+    const session = await login();
+    const withCookie = { headers: { cookie: `${COOKIE_NAMES.sessao}=${session}` } };
+    const pages: Array<[string, string]> = [
+      ["/", ""],
+      ["/privacidade", ""],
+      ["/nao-existe", ""],
+      ["/conta", "/conta"],
+      ["/conta/criterios", "/conta/criterios"],
+      ["/conta/dados", "/conta/dados"],
+      ["/conta/dados/excluir", "/conta/dados"],
+      ["/conta/sair-de-tudo", "/conta"],
+    ];
+    for (const [path, active] of pages) {
+      const html = await (await get(path, active === "" ? {} : withCookie)).text();
+      // A CSP com nonce não aceita estilo em linha sem nonce: nenhum atributo `style=` e nenhum `<style>` sem nonce.
+      expect(html, path).not.toMatch(/<[a-z][^>]*\sstyle=/i);
+      for (const tag of html.match(/<style\b[^>]*>/g) ?? []) expect(tag, path).toMatch(/\bnonce="/);
+      const nav = /<nav aria-label="Conta"[^>]*>(.*?)<\/nav>/s.exec(html)?.[1];
+      if (active === "") {
+        expect(nav, path).toBeUndefined();
+        continue;
+      }
+      expect(nav, path).toBeDefined();
+      expect(nav, path).not.toMatch(/<(form|input|button|script)\b/);
+      expect([...(nav as string).matchAll(/<a href="([^"]+)"/g)].map((match) => match[1]), path).toEqual(["/conta", "/conta/criterios", "/conta/analises", "/conta/dados"]);
+      expect([...(nav as string).matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]), path).toEqual([active]);
+    }
+    // Controle positivo: os detectores acham o que foi plantado.
+    expect('<div style="color:red">').toMatch(/<[a-z][^>]*\sstyle=/i);
+    expect('<p class="x" data-style="y">').not.toMatch(/<[a-z][^>]*\sstyle=/i);
   });
 
   it("rotas de auth e a conta não vão para cache", async () => {
@@ -1049,7 +1082,10 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
   it("a /conta e a /conta/dados (com a opção ligada) levam ao histórico por link", async () => {
     const session = await login();
     expect(await (await get("/conta", withSession(session))).text()).toMatch(/<a[^>]*href="\/conta\/analises"[^>]*>Seu histórico de análises<\/a>/);
-    expect(await (await get("/conta/dados", withSession(session))).text()).not.toContain('href="/conta/analises"');
+    // Com a opção desligada, só o link curto da navegação da conta (sessão 53); o link do histórico em Seus dados, não.
+    const off = await (await get("/conta/dados", withSession(session))).text();
+    expect(off).not.toContain(">Seu histórico de análises</a>");
+    expect([...off.matchAll(/href="\/conta\/analises"/g)]).toHaveLength(1);
     api.history.set(OWNER, true);
     expect(await (await get("/conta/dados", withSession(session))).text()).toMatch(/<a[^>]*href="\/conta\/analises"[^>]*>Seu histórico de análises<\/a>/);
   });
@@ -1075,6 +1111,10 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     // A data no fuso de Brasília, o rótulo do veredito e do caminho, e o código da análise.
     expect(first).toContain("20/11/2026 às 07:00");
     expect(first).toContain("Recomendada");
+    // A cor do veredito sai do enum (sessão 53): o `data-faixa` ao lado do rótulo, e a nota num `<meter>` nativo.
+    expect(first).toContain('<span class="verdict" data-faixa="recomendado">Recomendada</span>');
+    expect(first).toMatch(/<meter class="score-meter block" min="0" max="100" low="40" high="70" optimum="100" value="\d+" aria-hidden="true"><\/meter>/);
+    expect(first).toMatch(/<a href="\/conta\/analises" aria-current="page">Histórico<\/a>/);
     expect(first).toContain("Com fatos lidos pela IA");
     expect(first).toContain("Código da análise");
     const next = nextHref(first) as string;
