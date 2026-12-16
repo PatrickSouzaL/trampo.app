@@ -49,14 +49,15 @@ export const WORKFLOW_POLICY = Object.freeze({
 
 /**
  * A exceção nomeada e fechada do job `deploy` (ADR-033 D5 e D6; threat-model T57 a T59): o único job que pede o token
- * OIDC e fala com o Google Cloud. Ele só roda no push ao `master`, depois dos 5 checks, atrás do Environment com a
+ * OIDC e fala com o Google Cloud. Ele só roda no push ao `master`, depois dos 6 checks obrigatórios do ruleset (o
+ * `e2e-csp` desde a sessão 53, ADR-019), atrás do Environment com a
  * aprovação do humano, e só troca a imagem do serviço, por digest. Todo o resto da política continua valendo nele.
  */
 export const DEPLOY_POLICY = Object.freeze({
   job: "deploy",
   condition: "github.event_name == 'push' && github.ref == 'refs/heads/master'",
   environment: "production",
-  needs: Object.freeze(["secrets", "quality", "test", "db", "image"]),
+  needs: Object.freeze(["secrets", "quality", "test", "db", "image", "e2e-csp"]),
   authAction: "google-github-actions/auth",
   /** As entradas exatas da action: os nomes do Google Cloud vêm do Environment, nunca uma chave de conta de serviço. */
   authInputs: Object.freeze({
@@ -73,7 +74,7 @@ export const DEPLOY_POLICY = Object.freeze({
 /**
  * A exceção nomeada do job `e2e-csp` (ADR-019, emenda da sessão 50; condições E-1 a E-5): o E2E da CSP com o Edge da
  * imagem. O `xvfb-run` só nele e só com o comando exato do teste, e a versão do navegador conferida antes. Todo o resto
- * da política continua valendo nele; o `deploy` não depende dele.
+ * da política continua valendo nele. Desde a sessão 53 (HITL-063) ele é obrigatório no ruleset e o `deploy` o espera.
  */
 export const E2E_CSP_POLICY = Object.freeze({
   job: "e2e-csp",
@@ -227,7 +228,7 @@ function auditJobPermissions(permissions: unknown, where: string, deploy: boolea
   if (!readOnly) out.push({ rule: "permissoes", where: `${where}.permissions` });
 }
 
-/** O portão do `deploy` (a regra `deploy_sem_portao`): o `if` exato, o Environment e os 5 checks em `needs`. */
+/** O portão do `deploy` (a regra `deploy_sem_portao`): o `if` exato, o Environment e os 6 checks em `needs`. */
 function auditDeployGate(job: Doc, where: string, out: WorkflowViolation[]): void {
   if (job["if"] !== DEPLOY_POLICY.condition) out.push({ rule: "deploy_sem_portao", where: `${where}.if` });
   const environment = job["environment"];

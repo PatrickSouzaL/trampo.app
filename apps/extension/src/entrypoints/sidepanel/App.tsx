@@ -43,7 +43,14 @@ function PasteForm({ post }: { post: Post }) {
   return (
     <form onSubmit={colar}>
       <label htmlFor="texto-da-vaga">Texto da vaga</label>
-      <textarea id="texto-da-vaga" value={texto} maxLength={PASTE_MAX_UTF16} rows={10} onChange={(e) => setTexto(e.target.value)} />
+      <p className="nota" id="texto-da-vaga-dica">
+        Cole o texto completo da vaga: título, requisitos, benefícios e salário, se houver.
+      </p>
+      <textarea id="texto-da-vaga" value={texto} maxLength={PASTE_MAX_UTF16} rows={12} aria-describedby="texto-da-vaga-dica texto-da-vaga-contador" onChange={(e) => setTexto(e.target.value)} />
+      {/* O contador é só do tamanho do texto: o painel nunca guarda nem envia nada além do `colar` (ADR-024 D4). */}
+      <p className="nota" id="texto-da-vaga-contador" data-contador="">
+        {texto.length} de {PASTE_MAX_UTF16} caracteres
+      </p>
       <button type="submit" disabled={texto.trim() === ""}>
         Usar este texto
       </button>

@@ -318,3 +318,16 @@ O resto da política vale no job novo como em todos (actions da lista fechada po
 **O *HITL-QUEUE §HITL-063*:** a resposta é "ainda não: menos de 3 verdes". O ruleset `CI Check` segue com os 5 checks (pela API). **Contagem: 2 de 3.**
 
 **O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** cerca de dois dias depois da instalação, ainda nenhuma issue *Dependency Dashboard*, nenhum PR e nenhum branch `renovate/`; nada mergeado sozinho. O humano ainda não conferiu o app (o *renovate-app* §4, até 2026-12-17).
+
+## Emenda da sessão 53 (2026-12-16): o 3º verde, o `e2e-csp` obrigatório e no portão do `deploy`
+
+**O `e2e-csp` no PR #48 (conferido pelo `gh`, só leitura):** o run `49824413178` (head `64a685c`) todo verde; `navegador: Microsoft Edge 158.0.4370.45 (mínimo 155)` e `Tests 10 passed (10)`. O PR foi mergeado em `a00685b`; no run do `master` (`49825315841`), os 6 verdes e o `deploy` rejeitado. **Contagem: 3 de 3.**
+
+**O *HITL-QUEUE §HITL-063* fechado com "sim":** o humano incluiu o `e2e-csp` no ruleset `CI Check`; a API `rules/branches/master` lista **6** contextos (`secrets`, `quality`, `test`, `db`, `image`, `e2e-csp`).
+
+**Decisão (Nível Verde, sem contrato público, sem custo e sem residual novo): o `deploy` passa a esperar o `e2e-csp`.** A emenda da sessão 50 deixou o `deploy` fora dele porque o job era informativo: uma troca do Edge na imagem não podia travar a API. Com o job obrigatório no ruleset, nenhum merge chega ao `master` sem ele verde, então o argumento caiu; mantê-lo fora do `needs` só deixaria o `deploy` correr em paralelo a um `e2e-csp` que ainda pode cair no push (a imagem do runner troca entre o PR e o merge). O portão do `deploy` passa a ser exatamente o conjunto do ruleset.
+- **Código:** o `DEPLOY_POLICY.needs` com os 6 (`packages/ci-policy/src/workflow-policy.ts`, a regra `deploy_sem_portao` igual: o conjunto exato, sem subconjunto nem extra); o `needs` do `deploy` no `ci.yml`; o `repo-workflows.test.ts` passa a exigir o `e2e-csp` no `needs` do `deploy` (antes exigia a ausência); o `workflow-deploy.test.ts` com os 6 e o caso negativo "sem o `e2e-csp`" (os 5 de antes).
+- **Custo do lado ruim:** se o Edge da imagem cair abaixo do mínimo no push ao `master`, o `deploy` não roda até o hotfix (falha fechada); o rollback é tirar o `e2e-csp` do `needs` e da constante no mesmo commit (o teste do repositório acusa a divergência).
+- **Prova:** o `@trampo/ci-policy` com **530** testes (529 + 1) e 100% nas 4 métricas; o `mut_csp_ci.py` (Mutação Direcionada, só os mutantes novos e o alterado): D-01 (a constante sem o `e2e-csp`), D-02 (o nome trocado), D-03 (o `needs` conferido como subconjunto) e o Y-03 invertido (o `ci.yml` sem o `e2e-csp` no `deploy`), **4 de 4 mortos**, a árvore limpa pelo `tree_check.py` e 39 âncoras conferidas.
+
+**O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** o humano conferiu que o `trampo.app` está selecionado no app; nenhuma issue, PR ou branch `renovate/`. A triagem segue manual pelo §10.2 do ADR-001.

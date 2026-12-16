@@ -9,6 +9,7 @@ import { SESSION_STATE_HEADER } from "../../../server/edge";
 import { LOGOUT_EVERYWHERE_TEXTS } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
 import { getPortalAuth } from "../../../server/runtime";
+import { AccountNav } from "../nav";
 
 export default async function SairDeTudo() {
   const requestHeaders = await headers();
@@ -16,16 +17,21 @@ export default async function SairDeTudo() {
   if (!session.ok) redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
   return (
-    <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">{LOGOUT_EVERYWHERE_TEXTS.titulo}</h1>
-      <p data-sair-de-tudo="efeito">{LOGOUT_EVERYWHERE_TEXTS.efeito}</p>
-      <p data-sair-de-tudo="prazo">{LOGOUT_EVERYWHERE_TEXTS.prazo}</p>
-      <form method="post" action="/auth/sair-de-tudo">
-        <button type="submit" className="rounded border px-4 py-2">
-          {LOGOUT_EVERYWHERE_TEXTS.confirmar}
-        </button>
-      </form>
-      <a href="/conta" className="underline">
+    <main className="page max-w-2xl">
+      <AccountNav active="painel" />
+      <h1 className="page-title">{LOGOUT_EVERYWHERE_TEXTS.titulo}</h1>
+      <section className="danger-zone flex flex-col gap-4">
+        <p data-sair-de-tudo="efeito">{LOGOUT_EVERYWHERE_TEXTS.efeito}</p>
+        <p data-sair-de-tudo="prazo" className="hint">
+          {LOGOUT_EVERYWHERE_TEXTS.prazo}
+        </p>
+        <form method="post" action="/auth/sair-de-tudo">
+          <button type="submit" className="btn-danger">
+            {LOGOUT_EVERYWHERE_TEXTS.confirmar}
+          </button>
+        </form>
+      </section>
+      <a href="/conta" className="link self-start">
         {LOGOUT_EVERYWHERE_TEXTS.voltar}
       </a>
     </main>

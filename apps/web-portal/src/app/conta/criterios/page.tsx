@@ -10,6 +10,7 @@ import { SESSION_STATE_HEADER } from "../../../server/edge";
 import { CRITERIA_NOTICES, CRITERIA_PAGE_TEXTS } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
 import { getPortalCriteria } from "../../../server/runtime";
+import { AccountNav } from "../nav";
 import { CriteriaForm } from "./form";
 
 export default async function Criterios({ searchParams }: PageProps<"/conta/criterios">) {
@@ -23,24 +24,34 @@ export default async function Criterios({ searchParams }: PageProps<"/conta/crit
   if (view.kind === "sem_sessao") redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
   return (
-    <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">Seus critérios</h1>
+    <main className="page max-w-3xl">
+      <AccountNav active="criterios" />
+      <div className="flex flex-col gap-1">
+        <h1 className="page-title">Seus critérios</h1>
+        <p className="lead">A nota de cada vaga usa só estas regras. Nada daqui vai para a IA.</p>
+      </div>
       {view.notice === null ? null : (
-        <p role="status" data-aviso={view.notice} className="rounded border px-3 py-2">
+        <p role="status" data-aviso={view.notice}>
           {CRITERIA_NOTICES[view.notice]}
           {view.kind === "formulario" && view.draftLost ? ` ${CRITERIA_PAGE_TEXTS.rascunhoPerdido}` : null}
         </p>
       )}
       {view.kind === "indisponivel" ? (
-        <p data-criterios="indisponivel">{CRITERIA_PAGE_TEXTS.indisponivel}</p>
+        <p data-criterios="indisponivel" className="card">
+          {CRITERIA_PAGE_TEXTS.indisponivel}
+        </p>
       ) : (
         <section data-origem={view.origin} className="flex flex-col gap-4">
-          {view.origin === "rascunho" ? <p data-rascunho="sim">{CRITERIA_PAGE_TEXTS.rascunho}</p> : null}
-          {view.origin === "padroes" ? <p>{CRITERIA_PAGE_TEXTS.padroes}</p> : null}
+          {view.origin === "rascunho" ? (
+            <p data-rascunho="sim" className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm font-medium text-warn">
+              {CRITERIA_PAGE_TEXTS.rascunho}
+            </p>
+          ) : null}
+          {view.origin === "padroes" ? <p className="rounded-xl border border-line bg-brand-soft px-4 py-3 text-sm text-ink">{CRITERIA_PAGE_TEXTS.padroes}</p> : null}
           <CriteriaForm values={view.values} fields={view.fields} />
         </section>
       )}
-      <a href="/conta" className="underline">
+      <a href="/conta" className="link self-start">
         Voltar para a sua conta
       </a>
     </main>

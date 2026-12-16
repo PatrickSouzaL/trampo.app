@@ -172,8 +172,9 @@ jobs:
           node packages/ci-policy/src/check-image.ts "$RUNNER_TEMP/app" "$RUNNER_TEMP/inspect.json"
 
   # SR-02 (ADR-019, emenda da sessão 50; E-1 a E-5): o E2E da CSP no Edge que já vem na imagem, sem baixar navegador,
-  # sem segredo e fora do deploy. A versão do Edge é conferida antes (a imagem muda toda semana; abaixo do mínimo, o job
-  # falha fechado). O global-setup do E2E constrói os builds de produção e sobe os servidores falsos em 127.0.0.1.
+  # sem segredo; obrigatório no ruleset e no portão do deploy desde a sessão 53 (HITL-063). A versão do Edge é conferida
+  # antes (a imagem muda toda semana; abaixo do mínimo, o job falha fechado). O global-setup do E2E constrói os builds
+  # de produção e sobe os servidores falsos em 127.0.0.1.
   e2e-csp:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -199,7 +200,7 @@ jobs:
       - name: E2E da CSP
         run: xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts
 
-  # B3 (ADR-033 D5 e D6; T57 a T59): o único job com token OIDC. Só no push ao master, depois dos 5 checks, atrás do
+  # B3 (ADR-033 D5 e D6; T57 a T59): o único job com token OIDC. Só no push ao master, depois dos 6 checks, atrás do
   # Environment production (o humano aprova cada deploy). Constrói e confere a imagem como o job image, sem credencial;
   # só depois autentica por Workload Identity Federation (nenhuma chave), publica no Artifact Registry e troca só a
   # imagem do serviço, por digest. Variáveis, segredos e conta de serviço do serviço são do humano (runbook
@@ -207,7 +208,7 @@ jobs:
   # público), e a URL do serviço também, antes do deploy (T53). A poda das imagens é a política de limpeza do
   # Artifact Registry (a conta do deploy não apaga nada).
   deploy:
-    needs: [secrets, quality, test, db, image]
+    needs: [secrets, quality, test, db, image, e2e-csp]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     environment: production
     permissions:

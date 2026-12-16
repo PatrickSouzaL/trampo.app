@@ -11,21 +11,27 @@ import { PRIVACY_PAGE, privacySections } from "../../server/privacy";
 export default async function Privacidade() {
   await connection();
   return (
-    <main className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">{PRIVACY_PAGE.titulo}</h1>
-      <p data-privacidade="atualizado">{PRIVACY_PAGE.atualizado}</p>
-      <p>{PRIVACY_PAGE.introducao}</p>
-      {privacySections(readPortalConfig().privacyContact).map((section) => (
-        <section key={section.id} data-privacidade={section.id} className="flex flex-col gap-2">
-          <h2 className="text-lg font-semibold">{section.titulo}</h2>
-          <ul className="flex list-disc flex-col gap-2 pl-6">
-            {section.itens.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      <Link href="/" prefetch={false} className="underline">
+    <main className="page max-w-3xl">
+      <div className="flex flex-col gap-2">
+        <h1 className="page-title">{PRIVACY_PAGE.titulo}</h1>
+        <p data-privacidade="atualizado" className="hint">
+          {PRIVACY_PAGE.atualizado}
+        </p>
+      </div>
+      <article className="card flex flex-col gap-8 text-base leading-relaxed">
+        <p className="text-lg text-ink">{PRIVACY_PAGE.introducao}</p>
+        {privacySections(readPortalConfig().privacyContact).map((section) => (
+          <section key={section.id} data-privacidade={section.id} className="flex flex-col gap-3">
+            <h2 className="section-title border-b border-line pb-2">{section.titulo}</h2>
+            <ul className="flex list-disc flex-col gap-2 pl-6 text-ink marker:text-brand">
+              {section.itens.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </article>
+      <Link href="/" prefetch={false} className="link self-start">
         {PRIVACY_PAGE.voltar}
       </Link>
     </main>

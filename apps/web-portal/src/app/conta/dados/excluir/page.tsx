@@ -11,6 +11,7 @@ import { SESSION_STATE_HEADER } from "../../../../server/edge";
 import { ACCOUNT_NOTICES, ACCOUNT_PAGE_TEXTS } from "../../../../server/notices";
 import { homeFor } from "../../../../server/page-state";
 import { getPortalAccount } from "../../../../server/runtime";
+import { AccountNav } from "../../nav";
 
 export default async function ExcluirConta({ searchParams }: PageProps<"/conta/dados/excluir">) {
   const requestHeaders = await headers();
@@ -21,30 +22,39 @@ export default async function ExcluirConta({ searchParams }: PageProps<"/conta/d
   if (view.kind === "sem_sessao") redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
   return (
-    <main className="mx-auto flex max-w-md flex-col gap-6 px-6 py-16">
-      <h1 className="text-2xl font-semibold">{ACCOUNT_PAGE_TEXTS.excluirTitulo}</h1>
+    <main className="page max-w-2xl">
+      <AccountNav active="dados" />
+      <h1 className="page-title text-danger">{ACCOUNT_PAGE_TEXTS.excluirTitulo}</h1>
       {view.notice === null ? null : (
-        <p role="status" data-aviso={view.notice} className="rounded border px-3 py-2">
+        <p role="status" data-aviso={view.notice}>
           {ACCOUNT_NOTICES[view.notice]}
         </p>
       )}
-      <p data-excluir="efeito">{ACCOUNT_PAGE_TEXTS.excluirEfeito}</p>
-      <p data-excluir="sem-volta">{ACCOUNT_PAGE_TEXTS.excluirSemVolta}</p>
-      <p data-excluir="prazo">{ACCOUNT_PAGE_TEXTS.excluirPrazo}</p>
-      {view.recent ? (
-        <form method="post" action="/conta/dados/excluir/confirmar" className="flex flex-col gap-3">
-          <label className="flex flex-col gap-2">
-            {ACCOUNT_PAGE_TEXTS.excluirInstrucao}
-            <input type="text" name={ACCOUNT_POLICY.confirmationField} autoComplete="off" maxLength={64} className="rounded border px-3 py-2" />
-          </label>
-          <button type="submit" className="rounded border px-4 py-2">
-            {ACCOUNT_PAGE_TEXTS.excluirBotao}
-          </button>
-        </form>
-      ) : (
-        <p data-excluir="login-antigo">{ACCOUNT_PAGE_TEXTS.loginAntigo}</p>
-      )}
-      <a href="/conta/dados" className="underline">
+      <section className="danger-zone flex flex-col gap-4">
+        <p data-excluir="efeito">{ACCOUNT_PAGE_TEXTS.excluirEfeito}</p>
+        <p data-excluir="sem-volta" className="font-semibold text-danger">
+          {ACCOUNT_PAGE_TEXTS.excluirSemVolta}
+        </p>
+        <p data-excluir="prazo" className="hint">
+          {ACCOUNT_PAGE_TEXTS.excluirPrazo}
+        </p>
+        {view.recent ? (
+          <form method="post" action="/conta/dados/excluir/confirmar" className="flex flex-col gap-3">
+            <label className="flex flex-col gap-2 text-sm font-medium">
+              {ACCOUNT_PAGE_TEXTS.excluirInstrucao}
+              <input type="text" name={ACCOUNT_POLICY.confirmationField} autoComplete="off" maxLength={64} className="input border-danger/40" />
+            </label>
+            <button type="submit" className="btn-danger self-start">
+              {ACCOUNT_PAGE_TEXTS.excluirBotao}
+            </button>
+          </form>
+        ) : (
+          <p data-excluir="login-antigo" className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-warn">
+            {ACCOUNT_PAGE_TEXTS.loginAntigo}
+          </p>
+        )}
+      </section>
+      <a href="/conta/dados" className="link self-start">
         {ACCOUNT_PAGE_TEXTS.voltarDados}
       </a>
     </main>

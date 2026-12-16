@@ -1,24 +1,165 @@
 @import "tailwindcss";
 
+/*
+ * O design system do portal (sessão 53, MVP Polish). Tema claro, fonte do sistema (a CSP só aceita `font-src 'self'`,
+ * nenhuma fonte remota) e nenhum estilo em linha: as cores por estado saem de atributos `data-*` que o servidor já
+ * escreve (o aviso, a faixa do veredito, a página ativa), nunca de `style=`. Os mesmos tokens vivem no painel da
+ * extensão (`apps/extension/src/entrypoints/sidepanel/style.css`), para as duas superfícies parecerem um produto só.
+ */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+
+  --color-canvas: #f6f7fb;
+  --color-surface: #ffffff;
+  --color-ink: #111827;
+  --color-muted: #4b5563;
+  --color-line: #e5e7eb;
+  --color-brand: #4338ca;
+  --color-brand-strong: #3730a3;
+  --color-brand-soft: #eef2ff;
+  --color-ok: #166534;
+  --color-ok-soft: #f0fdf4;
+  --color-warn: #92400e;
+  --color-warn-soft: #fffbeb;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fef2f2;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+}
+
+/* O foco sempre visível e com contraste, em todo elemento interativo (WCAG 2.4.7). */
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: 0.375rem;
+}
+
+@layer components {
+  .page {
+    @apply mx-auto flex w-full flex-col gap-6 px-4 py-10 sm:px-6 sm:py-12;
+  }
+
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight text-ink sm:text-3xl;
+  }
+
+  .lead {
+    @apply text-base text-muted;
+  }
+
+  .card {
+    @apply rounded-2xl border border-line bg-surface p-5 shadow-sm sm:p-6;
+  }
+
+  .section-title {
+    @apply text-lg font-semibold text-ink;
+  }
+
+  .hint {
+    @apply text-sm text-muted;
+  }
+
+  .link {
+    @apply font-medium text-brand underline decoration-brand/40 underline-offset-4 hover:decoration-brand;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors border-brand bg-brand text-white hover:bg-brand-strong;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors border-line bg-surface text-ink hover:bg-brand-soft;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors border-danger bg-danger text-white hover:bg-red-800;
+  }
+
+  .btn-danger-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors border-danger/40 bg-surface text-danger hover:bg-danger-soft;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink shadow-xs;
+  }
+
+  .tag {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold;
+  }
+
+  /* A zona de perigo: ações que apagam algo, com fundo vermelho suave. */
+  .danger-zone {
+    @apply rounded-2xl border border-danger/30 bg-danger-soft p-5 sm:p-6;
+  }
+}
+
+/* Os avisos do catálogo: o tom vem do código (`data-aviso`). Sucesso em verde; o resto, atenção. */
+[role="status"][data-aviso] {
+  @apply rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-warn;
+}
+
+[role="status"]:is(
+    [data-aviso="saiu"],
+    [data-aviso="saiu_de_tudo"],
+    [data-aviso="conta_excluida"],
+    [data-aviso="historico_ligado"],
+    [data-aviso="historico_apagado"],
+    [data-aviso="avaliacao_registrada"],
+    [data-aviso="criterios_salvos"]
+  ) {
+  @apply border-ok/30 bg-ok-soft text-ok;
+}
+
+/* A navegação da conta: a página ativa vem do `aria-current`. */
+.account-nav a {
+  @apply rounded-lg px-3 py-1.5 text-sm font-medium text-muted hover:bg-brand-soft hover:text-ink;
+}
+
+.account-nav a[aria-current="page"] {
+  @apply bg-brand-soft text-brand;
+}
+
+/* As 5 faixas do veredito (o enum do contrato), na mesma escala do painel da extensão. */
+.verdict {
+  @apply inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold;
+}
+
+.verdict[data-faixa="altamente_recomendado"] {
+  @apply border-ok/30 bg-ok-soft text-ok;
+}
+
+.verdict[data-faixa="recomendado"] {
+  @apply border-teal-700/30 bg-teal-50 text-teal-800;
+}
+
+.verdict[data-faixa="neutro"] {
+  @apply border-line bg-gray-50 text-gray-700;
+}
+
+.verdict[data-faixa="baixo_alinhamento"] {
+  @apply border-warn/30 bg-warn-soft text-warn;
+}
+
+.verdict[data-faixa="foge"] {
+  @apply border-danger/30 bg-danger-soft text-danger;
+}
+
+/* A barra da nota: `<meter>` nativo, sem estilo em linha. */
+meter.score-meter {
+  @apply h-2 w-24;
+}
+
+/* O formulário de critérios: os fieldsets com erro ganham a borda vermelha (`aria-invalid` vem do servidor). */
+fieldset[aria-invalid="true"] {
+  @apply border-danger bg-danger-soft;
 }
