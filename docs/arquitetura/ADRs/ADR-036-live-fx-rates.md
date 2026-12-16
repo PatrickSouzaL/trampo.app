@@ -182,3 +182,7 @@ Cada fatia com 100% nas 4 métricas e o `mut_fx01.py` (F-, um mutante por condi�
 **O controle positivo:** uma vaga sintética de **US$ 760 por mês** (valor único; os outros fatos do `geekhunter-06` pela Camada 1, o funil sem extrator) contra o critério do `p2` (R$ 5 mil, `ponderado`): com a tabela, nota 9 e `foge`; com × 1,2, nota 22 e `baixo_alinhamento`; a mesma função de comparação da medida contou **1** troca de faixa (e 0 com a tabela nos dois lados).
 
 **A consequência:** a medida mostra faixa mudando com ±20%, então a decisão de atualizar a tabela vai ao humano no *HITL-QUEUE §HITL-065* (as taxas são dele; a equipe não consulta nenhuma fonte). A recomendação da equipe é a revisão periódica com gatilho (opção B do HITL): a tabela só muda, num `se` novo com a linha de base regenerada, quando uma taxa se afastar mais de 15% da tabela.
+
+### 8.1 A decisão do humano sobre a tabela (sessão 53, 2026-12-16)
+
+O *HITL-QUEUE §HITL-065* fechou com **B**: a tabela de jul/2026 (USD 5,5; EUR 6,0; ARS 0,0034) fica, com revisão trimestral e gatilho de 15%. A próxima revisão é em **2027-03**: o humano informa as três taxas (números, com a data e a fonte; a equipe não consulta fonte nenhuma) e a tabela só muda, num `se` novo com a linha de base do gate regenerada, se alguma se afastar mais de 15%. O lembrete vive no *TRILHAS* (a linha do F1-FX-01) e no `next-step.md` daquele trimestre.

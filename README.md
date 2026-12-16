@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.610-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.612-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -172,13 +172,13 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.610** (API 4.864 · extensão 2.455 · contratos 820 · portal 801 · ci-policy 529 · evals 111 · sonda 30) |
+| Testes automatizados | **9.612** (API 4.864 · extensão 2.455 · contratos 820 · portal 802 · ci-policy 530 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
 | Banco de verdade | 252 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação e a troca condicional da recifragem) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; o E2E da CSP da extensão (o painel lateral sem rede e o Service Worker só com a API) roda também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
-| CI | **5 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local) e `image` (a imagem da API varrida); o `e2e-csp` (a CSP da extensão no Edge, com a versão mínima conferida) em todo PR, ainda sem bloquear o merge; e o `deploy`, só no push ao `master`, atrás da aprovação humana. O CI do PR é o portão oficial do monorepo inteiro: a estação local roda só os pacotes mexidos |
+| CI | **6 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local), `image` (a imagem da API varrida) e `e2e-csp` (a CSP da extensão no Edge, com a versão mínima conferida); e o `deploy`, só no push ao `master`, depois dos 6 e atrás da aprovação humana. O CI do PR é o portão oficial do monorepo inteiro: a estação local roda só os pacotes mexidos |
 
 <details>
 <summary><b>Status do roadmap (MVP e Fase 2)</b></summary>
@@ -192,12 +192,13 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | Funil da API (domínio, borda, cache, cadeia de LLM, nota e relatório por SSE) | ✅ concluído |
 | Extensão: captura, extratores por plataforma, painel lateral, login e avaliação | ✅ no código, com E2E no Edge |
 | Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel; a política completa (operadores, transferência internacional, Uso Limitado) no código desde 2026-12-08 |
+| Polimento visual e de usabilidade do MVP (portal e painel lateral) | ✅ no código (sessão 53): um design system com Tailwind 4 (tema claro, fonte do sistema, foco visível), a página inicial com os 3 passos e a privacidade, a navegação da conta, os critérios em blocos com dicas, o histórico com a nota e a faixa do veredito em cores, e zonas de perigo nas ações que apagam; o painel da extensão com as mesmas cores, a barra da nota e os avisos de instrução escondida em destaque. Zero JavaScript próprio no portal e nenhum estilo em linha (a CSP com nonce intacta); falta a validação visual no navegador real |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; falta a 1ª análise real com critérios configurados |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
-| Cadeia de suprimentos: Renovate com 3 dias de atraso e política verificável | ✅ no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emenda da sessão 49); o app instalado só neste repositório, ainda sem a 1ª execução (nenhuma issue nem PR dele; nada mergeado sozinho) |
-| E2E da CSP da extensão no CI | 🟡 no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emendas da sessão 50): o job `e2e-csp` com o Edge da imagem do runner, sem download, e a versão mínima conferida antes; o 1º run caiu antes do navegador (faltava gerar os tipos do WXT) e foi corrigido; os PRs #46 e #47 foram verdes (Edge 158, 10 de 10); vira obrigatório depois de 3 PRs verdes (2 de 3) |
-| Câmbio do dia para salários em dólar, euro ou peso | ❌ não implementado por decisão ([ADR-036](./docs/arquitetura/ADRs/ADR-036-live-fx-rates.md), rejeitado na sessão 52): a conversão segue pela tabela fixa da política de nota, sem dependência externa nova. A sensibilidade foi medida antes de decidir a tabela: nos 83 casos do dataset, com o critério em reais, um erro de 20% na taxa muda a faixa de 2 de 1.328 combinações (0,15%), mas nessa vaga a nota salta até 50 pontos; a atualização periódica da tabela é decisão humana |
+| Cadeia de suprimentos: Renovate com 3 dias de atraso e política verificável | ✅ no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emenda da sessão 49); o app instalado só neste repositório, ainda sem a 1ª execução (nenhuma issue nem PR dele; nada mergeado sozinho); enquanto isso, a triagem manual (sessão 53) não achou vulnerabilidade alcançável em produção |
+| E2E da CSP da extensão no CI | ✅ obrigatório ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emendas da sessão 50): o job `e2e-csp` com o Edge da imagem do runner, sem download, e a versão mínima conferida antes; o 1º run caiu antes do navegador (faltava gerar os tipos do WXT) e foi corrigido; os PRs #46, #47 e #48 foram verdes (Edge 158, 10 de 10), e ele é **obrigatório** desde a sessão 53, no ruleset e no portão do `deploy` |
+| Câmbio do dia para salários em dólar, euro ou peso | ❌ não implementado por decisão ([ADR-036](./docs/arquitetura/ADRs/ADR-036-live-fx-rates.md), rejeitado na sessão 52): a conversão segue pela tabela fixa da política de nota, sem dependência externa nova. A sensibilidade foi medida antes de decidir a tabela: nos 83 casos do dataset, com o critério em reais, um erro de 20% na taxa muda a faixa de 2 de 1.328 combinações (0,15%), mas nessa vaga a nota salta até 50 pontos; a tabela tem revisão trimestral com gatilho de 15% (a próxima em 2027-03), por decisão humana |
 | Rotação da chave da pretensão salarial sem chave mestra | ✅ no código ([ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), emenda da sessão 49): a recifragem preguiçosa na leitura do próprio dono |
 | Correção das omissões da Workers AI | ✅ encerrada no `p3` (sessão 50; [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) **rejeitado**, §11), depois de medida e **reprovada pelo critério escrito antes**: a combinação (o `json_object` com o schema no prompt e o título depois da stack) zerou as omissões nas 10 vagas do diagnóstico e também nas 7 de injection, mas, nas 83 vagas do gate, teve 6 recusas da guarda e errou mais a senioridade e os anos de experiência ([ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) §10). A produção segue no prompt `p3`, com a fusão com as regras cobrindo as omissões; o modo de variantes com rede saiu do código |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |
