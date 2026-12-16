@@ -1,5 +1,6 @@
 // Partes da análise no Side Panel (F1-EXT-04 parte 1; ADR-025). Só texto via React: nenhum innerHTML,
-// nenhum <a>, nenhum href (o lint barra). O que chega aqui já passou pelo WorkerToPanelSchema.
+// nenhum <a>, nenhum href (o lint barra). O que chega aqui já passou pelo WorkerToPanelSchema. O visual (sessão 53,
+// MVP Polish) sai só do style.css, pelos atributos `data-*`: a barra da nota é um <meter> nativo, sem estilo em linha.
 import type { AnalysisReport, ReportItem } from "@trampo/contracts/analysis-report";
 import type { ApiError } from "@trampo/contracts/api";
 import { useState } from "react";
@@ -127,20 +128,31 @@ function Items({ titulo, itens, lista }: { titulo: string; itens: readonly Repor
 export function Report({ report }: { report: AnalysisReport }) {
   return (
     <article data-analise="concluida" aria-labelledby="relatorio-titulo">
-      <h2 id="relatorio-titulo">
-        Nota <span data-nota>{report.score}</span> de 100
-      </h2>
-      <p data-veredito={report.verdict}>
-        <strong>{VERDICT_LABELS[report.verdict]}</strong>
-      </p>
-      {report.dealBreakerHit && <p data-eliminatorio>Um dos seus critérios eliminatórios não foi atendido.</p>}
-      <p data-resumo>{report.summary}</p>
+      <header className="placar">
+        <h2 id="relatorio-titulo">
+          <span className="rotulo">Nota</span> <span data-nota>{report.score}</span> <span className="de100">de 100</span>
+        </h2>
+        <meter className="barra-nota" min={0} max={100} low={40} high={70} optimum={100} value={report.score} aria-hidden="true" />
+        <p data-veredito={report.verdict}>
+          <strong>{VERDICT_LABELS[report.verdict]}</strong>
+        </p>
+        {report.dealBreakerHit && <p data-eliminatorio>Um dos seus critérios eliminatórios não foi atendido.</p>}
+      </header>
+      <section data-secao="resumo">
+        <h3>Resumo</h3>
+        <p data-resumo>{report.summary}</p>
+      </section>
       {report.warnings.length > 0 && (
-        <ul data-avisos className="avisos">
-          {report.warnings.map((w) => (
-            <li key={w}>{WARNING_LABELS[w]}</li>
-          ))}
-        </ul>
+        <section data-secao="avisos">
+          <h3>Avisos</h3>
+          <ul data-avisos className="avisos">
+            {report.warnings.map((w) => (
+              <li key={w} data-aviso={w}>
+                {WARNING_LABELS[w]}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <Items titulo="Pontos fortes" itens={report.strengths} lista="fortes" />
       <Items titulo="Pontos de atenção" itens={report.redFlags} lista="atencao" />

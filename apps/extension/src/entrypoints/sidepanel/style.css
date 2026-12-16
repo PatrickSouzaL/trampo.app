@@ -1,25 +1,29 @@
 /* Side Panel (ADR-025 D7). Arquivo servido pela própria extensão: a CSP `default-src 'self'` barra
-   <style> inline. Texto longo sem espaço quebra em qualquer ponto, sem rolagem horizontal. */
+   <style> inline. Texto longo sem espaço quebra em qualquer ponto, sem rolagem horizontal.
+   Os tokens são os mesmos do portal (apps/web-portal/src/app/globals.css, sessão 53): tema claro, fonte do sistema
+   (nenhuma fonte remota) e as cores de cada estado vindas de atributos `data-*` que o React já escreve, nunca de
+   estilo em linha. A barra da nota é um <meter> nativo, pintado só aqui (o painel roda em Chrome e Edge). */
 :root {
-  color-scheme: light dark;
-  --texto: #1b1b1f;
-  --suave: #5c5c66;
-  --fundo: #ffffff;
-  --cartao: #f3f3f6;
-  --borda: #d6d6de;
-  --alerta: #8a1c1c;
-  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --texto: #ececf1;
-    --suave: #a4a4b0;
-    --fundo: #1b1b1f;
-    --cartao: #26262c;
-    --borda: #3a3a44;
-    --alerta: #ff9b9b;
-  }
+  color-scheme: light;
+  --texto: #111827;
+  --suave: #4b5563;
+  --fundo: #f6f7fb;
+  --cartao: #ffffff;
+  --borda: #e5e7eb;
+  --marca: #4338ca;
+  --marca-forte: #3730a3;
+  --marca-suave: #eef2ff;
+  --ok: #166534;
+  --ok-suave: #f0fdf4;
+  --atencao: #92400e;
+  --atencao-suave: #fffbeb;
+  --alerta: #b91c1c;
+  --alerta-suave: #fef2f2;
+  --neutro: #374151;
+  --neutro-suave: #f3f4f6;
+  --sombra: 0 1px 2px rgb(17 24 39 / 6%);
+  --raio: 12px;
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 * {
@@ -33,24 +37,47 @@ body {
 }
 
 main {
-  padding: 12px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 24px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
 
 h1 {
-  font-size: 1.25rem;
-  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.15rem;
+  margin: 0;
+}
+
+/* A marca, igual à do portal: o "T" num quadrado da cor da marca, só CSS. */
+h1::before {
+  content: "T";
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--marca);
+  color: #fff;
+  font-size: 0.85rem;
 }
 
 h2 {
-  font-size: 1.1rem;
-  margin: 16px 0 4px;
+  font-size: 1.05rem;
+  margin: 0 0 6px;
 }
 
 h3 {
-  font-size: 1rem;
-  margin: 12px 0 4px;
+  font-size: 0.95rem;
+  margin: 0 0 6px;
+}
+
+p {
+  margin: 4px 0;
 }
 
 ul,
@@ -60,35 +87,110 @@ ol {
 }
 
 li {
-  margin: 2px 0;
+  margin: 3px 0;
 }
 
-section,
-article {
-  margin-top: 12px;
+/* O estado da conexão, como uma etiqueta discreta. */
+[data-connection] {
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--neutro-suave);
+  color: var(--suave);
+  font-size: 0.85rem;
 }
 
+[data-connection="pronto"] {
+  background: var(--ok-suave);
+  color: var(--ok);
+}
+
+/* Os cartões: cada estado do fluxo num bloco próprio. */
+[data-sessao],
 [data-consentimento],
-[data-analise="erro"],
-[data-analise="concluida"] {
+[data-analise],
+[data-avaliacao],
+[data-acao],
+form {
   background: var(--cartao);
   border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  box-shadow: var(--sombra);
+  padding: 12px 14px;
+}
+
+[data-consentimento] {
+  border-color: var(--marca);
+  background: var(--marca-suave);
+}
+
+[data-analise="erro"],
+[data-sessao-erro] {
+  border-color: var(--alerta);
+  background: var(--alerta-suave);
+}
+
+[data-sessao-erro] {
+  border: 1px solid var(--alerta);
   border-radius: 8px;
-  padding: 8px 12px;
+  padding: 8px 10px;
+  margin-top: 8px;
 }
 
 [data-analise="erro"] strong,
-[data-sessao-erro] strong,
-[data-eliminatorio] {
+[data-sessao-erro] strong {
   color: var(--alerta);
+}
+
+[data-captura] {
+  margin: 0;
+  color: var(--suave);
+  font-size: 0.9rem;
+}
+
+/* O progresso da análise: uma linha do tempo com o estado de cada etapa. */
+.etapas {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.etapas li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.etapas li::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--borda);
+  background: var(--cartao);
 }
 
 .etapas [data-etapa="feita"] {
   color: var(--suave);
 }
 
+.etapas [data-etapa="feita"]::before {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
 .etapas [data-etapa="atual"] {
   font-weight: 600;
+  color: var(--marca);
+}
+
+.etapas [data-etapa="atual"]::before {
+  border-color: var(--marca);
+  background: var(--marca-suave);
+  box-shadow: 0 0 0 3px var(--marca-suave);
 }
 
 .etapas [data-etapa="pendente"] {
@@ -96,29 +198,230 @@ article {
   opacity: 0.7;
 }
 
-.avisos li {
+/* O placar: a nota grande, a barra e a faixa do veredito. */
+.placar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--borda);
+}
+
+.placar h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.placar .rotulo,
+.placar .de100 {
+  color: var(--suave);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+[data-nota] {
+  font-size: 2.25rem;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--texto);
+}
+
+meter.barra-nota {
+  width: 100%;
+  height: 10px;
+  appearance: none;
+}
+
+meter.barra-nota::-webkit-meter-bar {
+  background: var(--neutro-suave);
+  border: none;
+  border-radius: 999px;
+  height: 10px;
+}
+
+meter.barra-nota::-webkit-meter-optimum-value {
+  background: var(--ok);
+  border-radius: 999px;
+}
+
+meter.barra-nota::-webkit-meter-suboptimum-value {
+  background: #d97706;
+  border-radius: 999px;
+}
+
+meter.barra-nota::-webkit-meter-even-less-good-value {
+  background: var(--alerta);
+  border-radius: 999px;
+}
+
+/* As 5 faixas do veredito (o enum do contrato), na mesma escala do portal. */
+[data-veredito] {
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+[data-veredito="altamente_recomendado"] {
+  background: var(--ok-suave);
+  border-color: rgb(22 101 52 / 30%);
+  color: var(--ok);
+}
+
+[data-veredito="recomendado"] {
+  background: #f0fdfa;
+  border-color: rgb(15 118 110 / 30%);
+  color: #115e59;
+}
+
+[data-veredito="neutro"] {
+  background: var(--neutro-suave);
+  border-color: var(--borda);
+  color: var(--neutro);
+}
+
+[data-veredito="baixo_alinhamento"] {
+  background: var(--atencao-suave);
+  border-color: rgb(146 64 14 / 30%);
+  color: var(--atencao);
+}
+
+[data-veredito="foge"] {
+  background: var(--alerta-suave);
+  border-color: rgb(185 28 28 / 30%);
   color: var(--alerta);
+}
+
+[data-eliminatorio] {
+  color: var(--alerta);
+  font-weight: 600;
+}
+
+/* As seções do relatório, separadas por um título e uma borda à esquerda com o tom de cada uma. */
+[data-analise="concluida"] > section {
+  margin-top: 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--borda);
+}
+
+[data-analise="concluida"] > [data-lista="fortes"] {
+  border-left-color: var(--ok);
+}
+
+[data-lista="fortes"] h3 {
+  color: var(--ok);
+}
+
+[data-analise="concluida"] > [data-lista="atencao"] {
+  border-left-color: var(--alerta);
+}
+
+[data-lista="atencao"] h3 {
+  color: var(--alerta);
+}
+
+[data-analise="concluida"] > [data-lista="faltando"] {
+  border-left-color: var(--atencao);
+}
+
+/* Os avisos: o de instrução escondida e o de leitura degradada em destaque. */
+.avisos {
+  list-style: none;
+  padding: 0;
+}
+
+.avisos li {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--atencao-suave);
+  color: var(--atencao);
+}
+
+.avisos li[data-aviso="possivel_prompt_injection"],
+.avisos li[data-aviso="analise_degradada"] {
+  background: var(--alerta-suave);
+  color: var(--alerta);
+  font-weight: 600;
+}
+
+.avisos li[data-aviso="decisao_sem_ia"] {
+  background: var(--neutro-suave);
+  color: var(--neutro);
+}
+
+details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details[open] > summary {
+  margin-bottom: 6px;
 }
 
 .nota {
   color: var(--suave);
-  font-size: 0.9em;
+  font-size: 0.85rem;
 }
 
-textarea {
+label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+textarea,
+select {
   display: block;
   width: 100%;
   margin: 4px 0 8px;
+  padding: 8px 10px;
   font: inherit;
+  color: var(--texto);
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: 8px;
+}
+
+textarea {
+  min-height: 180px;
+  resize: vertical;
 }
 
 button {
   font: inherit;
-  padding: 6px 12px;
+  font-weight: 600;
+  padding: 8px 14px;
   margin-top: 8px;
+  border: 1px solid var(--marca);
+  border-radius: 8px;
+  background: var(--marca);
+  color: #fff;
+  cursor: pointer;
 }
 
-/* Botões da sessão lado a lado, quebrando a linha no painel estreito (320 px). */
+button:hover:not(:disabled) {
+  background: var(--marca-forte);
+}
+
+button:disabled {
+  border-color: var(--borda);
+  background: var(--neutro-suave);
+  color: var(--suave);
+  cursor: not-allowed;
+}
+
+/* O foco sempre visível (WCAG 2.4.7), no mesmo traço do portal. */
+:where(button, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--marca);
+  outline-offset: 2px;
+}
+
+/* Botões da sessão e da avaliação lado a lado, quebrando a linha no painel estreito (320 px). */
 .acoes {
   display: flex;
   flex-wrap: wrap;
@@ -126,11 +429,26 @@ button {
   margin: 0;
 }
 
+[data-avaliar="discordo"] {
+  border-color: var(--alerta);
+  background: var(--cartao);
+  color: var(--alerta);
+}
+
+[data-avaliar="discordo"]:hover:not(:disabled) {
+  background: var(--alerta-suave);
+}
+
 button.secundario {
   background: none;
   border: none;
   padding: 0;
+  font-weight: 400;
   color: var(--suave);
   text-decoration: underline;
-  cursor: pointer;
+}
+
+button.secundario:hover:not(:disabled) {
+  background: none;
+  color: var(--texto);
 }
