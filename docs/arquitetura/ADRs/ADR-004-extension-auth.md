@@ -1518,3 +1518,5 @@ Hoje nenhum SR cobre T9 nem T22, e o guardrail do F1-EXT-05 é justamente "T9 e 
 **Sessão 50 (2026-12-14):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.
 
 **Sessão 51 (2026-12-15):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.
+
+**Sessão 52 (2026-12-16):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.

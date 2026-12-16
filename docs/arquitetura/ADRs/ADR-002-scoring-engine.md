@@ -217,6 +217,7 @@ senão: verdict = faixa(score)
      - nesse cenário, a taxa usada e a data dela entram no `ScoreResult` (a regra "trocar a taxa muda o `engineVersion`" deixa de servir para taxa ao vivo);
      - nada disso entra no F1-DOM-02. Fica como item novo **F1-FX-01** no BACKLOG, sem prioridade, e a escolha da fonte gratuita de câmbio é decisão humana quando ele entrar.
      - **Sessão 51 (2026-12-15):** o desenho está no [ADR-036-live-fx-rates](ADR-036-live-fx-rates.md) (proposto; desligado por padrão, a faixa de fator 2 em torno desta tabela, a tabela como queda em toda falha, o `se2` com a taxa e a data no `ScoreResult`); a fonte é o *HITL-QUEUE §HITL-064*. Esta tabela continua sendo a regra até lá.
+     - **Sessão 52 (2026-12-16):** o [ADR-036-live-fx-rates](ADR-036-live-fx-rates.md) foi **rejeitado** no *HITL-QUEUE §HITL-064* (fonte D, YAGNI). Esta tabela segue como a regra, sem taxa ao vivo; o apodrecimento se trata por versão do motor (`se` novo com taxas decididas pelo humano). A medida da sensibilidade da nota ao câmbio está no ADR-036 §8.
 4. **Período:** tudo vai para **mês**. Hora × `hoursPerMonth` (220, a jornada CLT de 44 h). Ano ÷ `monthsPerYear` (12). Os dois lados são normalizados.
 5. Intervalo da vaga `[lo, hi] = [min ?? max, max ?? min]`, a mesma convenção do ADR-011 D4. Com `m` = mínimo do usuário, já em BRL por mês:
    - `lo ≥ m`: `atende`;

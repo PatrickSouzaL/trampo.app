@@ -2,8 +2,8 @@
 tipo: adr
 id: ADR-036
 titulo: "O câmbio ao vivo opcional (F1-FX-01): a porta FxRateSource na aplicação, a faixa de sanidade por moeda, o cache em dois níveis e a falha fechada para a tabela da ScoringPolicy"
-status: proposto
-aprovacao: "Pendente: a escolha da fonte gratuita e o aceite do residual da T72 no HITL-064. Nenhum código antes do aceite."
+status: rejeitado
+aprovacao: "Rejeitado no HITL-064 (sessão 52, 2026-12-16): fonte D (não implementar), residual_T72 não. Nenhum código; a tabela fixa da ScoringPolicy segue como a regra. O desenho fica como registro."
 data: 2026-12-15
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[QA_EVALS]", "humano (HITL-064: a fonte e o residual)"]
 escopo: "Só a taxa que entra na dimensão `salario` do `se1` quando a moeda da vaga difere da do critério; a extração, o cache de fatos, o funil e as outras dimensões não mudam"
@@ -147,4 +147,38 @@ Cada fatia com 100% nas 4 métricas e o `mut_fx01.py` (F-, um mutante por condi�
 - Mutação: o `mut_fx01.py` com um mutante por condição FX-1 a FX-14.
 
 ## 7. Aceite
-Pendente: o *HITL-QUEUE §HITL-064* (a fonte, a atribuição se houver e o aceite do residual da T72). Até lá, nenhum código e o `FX_LIVE_SOURCE` nem existe.
+**Rejeitado (sessão 52, 2026-12-16, o *HITL-QUEUE §HITL-064*):** `fonte` **D** (não implementar), `atribuicao` ok (sem efeito: nenhuma fonte entra) e `residual_T72` **não**. O motivo do humano é YAGNI: poucas vagas internacionais não justificam uma dependência externa nova, as cinco fatias de código do D9 e a ameaça T72. As consequências:
+- **Nenhum código.** O `FX_LIVE_SOURCE`, a porta `FxRateSource`, o `meta.fx`, o `se2`, o `rc2`, o `aj2` e o contador `fx_lookup_total` não nascem; o `AnalysisReport` e o [contratos-zod](../contratos-zod.md) não mudam, e a soma do catálogo da telemetria segue **555**.
+- **A tabela fixa da `ScoringPolicy`** (o `se1`, [ADR-002-scoring-engine](ADR-002-scoring-engine.md) §4.2.3) continua sendo a regra. O caminho para o apodrecimento é a alternativa do §4: a atualização periódica da tabela por versão do motor (`se` novo), com as taxas decididas pelo humano.
+- **O [threat-model](../threat-model.md):** a TB23, a T72, o SR-34 e a linha proposta da §9 ficam **retirados** (a §11 marcada, sem apagar o texto).
+- **O desenho (D1 a D9, FX-1 a FX-15) fica como registro.** Reabrir o câmbio ao vivo é um HITL novo, com uma fonte e o aceite do residual; este ADR é o ponto de partida.
+- **A medida da sensibilidade da nota ao câmbio** (§8, a Etapa 2C da sessão 52) embasa a proposta da atualização da tabela.
+
+*Antes (sessão 51):* pendente do HITL-064 (a fonte, a atribuição se houver e o aceite do residual da T72); até lá, nenhum código.
+
+## 8. A medida da sensibilidade da nota ao câmbio (sessão 52, 2026-12-16, a Etapa 2C)
+
+**A pergunta:** com o ADR rejeitado (fonte D), quanto uma taxa errada pesa no produto? A resposta embasa a atualização periódica da tabela (o §4 e o §7).
+
+**O método** (um script só no scratchpad; nenhum arquivo do repositório mudou, nenhuma rede, nenhuma cota):
+- o funil do `eval-funnel.ts` copiado com uma só diferença, a `ScoringPolicy` de cada cenário; a Camada 2 pelo replay dos cassetes do gate ([ADR-032-eval-gate-ci](ADR-032-eval-gate-ci.md)): o gabarito e os dois gravados (Groq `gpt-oss-20b` e Workers AI Llama 3.3 70B), pelo próprio `runGate`;
+- os **83 casos do `gd1` × as 8 personas do S-4 × os 2 modos = 1.328 pares por fonte**, com o critério de salário das personas **em BRL** (o caso real do produto) e, à parte, o mesmo mínimo convertido pela tabela e declarado **em USD** (o critério de quem pensa em dólar, hipotético);
+- quatro cenários: a **tabela** de hoje (USD 5,5; EUR 6,0; ARS 0,0034), as três estrangeiras **× 0,8** e **× 1,2**, e o **ARS × 0,7**; cada cenário contra a tabela, par a par (a nota e a faixa);
+- 0 achado de bloqueio do gate em todos os cenários (os mesmos 15 avisos conhecidos do HITL-053).
+
+**Os números (as três fontes deram o mesmo quadro):**
+
+| Critério | Pares com `salario_convertido` | Casos | × 0,8: notas / faixas | × 1,2: notas / faixas | ARS × 0,7 |
+|---|---|---|---|---|---|
+| **BRL** (o produto) | **42 de 1.328 (3,2%)** | 3: `geekhunter-03` (ARS, o único real), `syn-12` (USD por hora) e `syn-13` (EUR por ano) | 2 notas (até 15 a 20 pontos) / **0 faixas** | 2 notas (até 50 pontos) / **2 faixas** (0,15%): `foge → neutro`, o `geekhunter-03` na persona `p5` (salário `obrigatorio` de R$ 15 mil), nos dois modos | 0 / 0 |
+| USD (hipotético) | 279 de 1.328 (21%) | 20 (toda vaga em BRL passa a converter) | 14 a 15 notas (até 38) / 4 a 6 faixas (0,3% a 0,5%) | 24 a 26 notas (até 50) / 10 a 12 faixas (0,8% a 0,9%) | 0 / 0 |
+
+**A leitura:**
+- **No produto, o câmbio quase não pesa:** dos 63 casos reais do `gd1`, **só 1** tem salário em moeda estrangeira (o `geekhunter-03`, ARS), e um erro de 20% na taxa troca a faixa de **2 de 1.328 pares (0,15%)**, todos nesse caso e numa só persona. Isso confirma o YAGNI do HITL-064.
+- **Mas, quando pesa, pesa muito:** a linha do salário é um degrau nas importâncias `obrigatorio` e `eliminatorio` (o mínimo atendido ou não), então uma vaga perto do mínimo do usuário salta até **50 pontos** (o `geekhunter-03` em R$ 12,9 mil a 13,3 mil contra os R$ 15 mil do `p5`: com +20%, R$ 15,5 mil a 15,9 mil, a penalidade do obrigatório some). O erro é raro e grande, não frequente e pequeno.
+- **O ARS × 0,7 não mudou nenhuma nota**, e o cenário estava ativo: o controle do `geekhunter-03` mostrou o `p3` (R$ 12 mil, `eliminatorio`) passando de `atende` a `nao_atende` no salário, com a nota já em 0 por outro *deal-breaker*. Com a desvalorização do peso (o sentido provável, o ADR-002 já registrava cerca de 16% em 12 meses), a vaga só se afasta mais dos mínimos.
+- **Limite da medida:** o `gd1` tem poucas vagas estrangeiras com salário (1 real e 2 sintéticas); a medida diz o peso no dataset de hoje, não num público que procure vagas fora. Se o produto mirar vagas internacionais, a medida se refaz com um `gd2` que as tenha.
+
+**O controle positivo:** uma vaga sintética de **US$ 760 por mês** (valor único; os outros fatos do `geekhunter-06` pela Camada 1, o funil sem extrator) contra o critério do `p2` (R$ 5 mil, `ponderado`): com a tabela, nota 9 e `foge`; com × 1,2, nota 22 e `baixo_alinhamento`; a mesma função de comparação da medida contou **1** troca de faixa (e 0 com a tabela nos dois lados).
+
+**A consequência:** a medida mostra faixa mudando com ±20%, então a decisão de atualizar a tabela vai ao humano no *HITL-QUEUE §HITL-065* (as taxas são dele; a equipe não consulta nenhuma fonte). A recomendação da equipe é a revisão periódica com gatilho (opção B do HITL): a tabela só muda, num `se` novo com a linha de base regenerada, quando uma taxa se afastar mais de 15% da tabela.
