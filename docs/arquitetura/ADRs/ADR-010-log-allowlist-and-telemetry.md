@@ -230,3 +230,6 @@ Com o D-F2-1 = C ([ADR-034-phase2-opening](ADR-034-phase2-opening.md) §6), a B4
 
 ## Emenda da sessão 51 (2026-12-15): o *HITL-QUEUE §HITL-059* de novo
 - **Respostas:** `linha_alerta` **sem_deploy**, `metricas` **0**, `politicas` **0**; os números do §3 do *alertas-observabilidade* **pendentes**. O run do `master` do merge do PR #46 (`f45fc24`, run `49642686816`) teve o `deploy` rejeitado de novo, sem nenhum passo executado (conferido pela API). A leitura da sessão 48 vale inteira; nada muda no código, no catálogo nem no portão do [threat-model](../threat-model.md) §8.
+
+## Emenda da sessão 52 (2026-12-16): o *HITL-QUEUE §HITL-059* de novo
+- **Respostas:** `linha_alerta` **sem_deploy**, `metricas` **0**, `politicas` **0**; os números do §3 do *alertas-observabilidade* **pendentes**. O run do `master` do merge do PR #47 (`257cb38`, run `49654305377`) teve o `deploy` rejeitado de novo, sem nenhum passo executado (conferido pela API). A leitura da sessão 48 vale inteira. Com o [ADR-036-live-fx-rates](ADR-036-live-fx-rates.md) rejeitado, o contador `fx_lookup_total` não nasce: o catálogo segue com a soma **555**.

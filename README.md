@@ -185,7 +185,7 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 <br/>
 
-*Conferido em 2026-12-15. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-16. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -196,8 +196,8 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
 | Cadeia de suprimentos: Renovate com 3 dias de atraso e política verificável | ✅ no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emenda da sessão 49); o app instalado só neste repositório, ainda sem a 1ª execução (nenhuma issue nem PR dele; nada mergeado sozinho) |
-| E2E da CSP da extensão no CI | 🟡 no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emendas da sessão 50): o job `e2e-csp` com o Edge da imagem do runner, sem download, e a versão mínima conferida antes; o 1º run caiu antes do navegador (faltava gerar os tipos do WXT) e foi corrigido; o PR #46 foi o 1º verde (Edge 158, 10 de 10); vira obrigatório depois de 3 PRs verdes (1 de 3) |
-| Câmbio do dia opcional para salários em dólar, euro ou peso | 📝 desenhado ([ADR-036](./docs/arquitetura/ADRs/ADR-036-live-fx-rates.md), proposto): desligado por padrão; a taxa da fonte só entra se cair entre a metade e o dobro da tabela fixa e tiver no máximo 5 dias, e qualquer falha (fora do ar, resposta gigante, redirect, prazo de 0,9 s) volta à tabela; nenhum dado do usuário sai na chamada; a fonte gratuita espera a escolha humana |
+| E2E da CSP da extensão no CI | 🟡 no código ([ADR-019](./docs/arquitetura/ADRs/ADR-019-ci-github-actions.md), emendas da sessão 50): o job `e2e-csp` com o Edge da imagem do runner, sem download, e a versão mínima conferida antes; o 1º run caiu antes do navegador (faltava gerar os tipos do WXT) e foi corrigido; os PRs #46 e #47 foram verdes (Edge 158, 10 de 10); vira obrigatório depois de 3 PRs verdes (2 de 3) |
+| Câmbio do dia para salários em dólar, euro ou peso | ❌ não implementado por decisão ([ADR-036](./docs/arquitetura/ADRs/ADR-036-live-fx-rates.md), rejeitado na sessão 52): a conversão segue pela tabela fixa da política de nota, sem dependência externa nova. A sensibilidade foi medida antes de decidir a tabela: nos 83 casos do dataset, com o critério em reais, um erro de 20% na taxa muda a faixa de 2 de 1.328 combinações (0,15%), mas nessa vaga a nota salta até 50 pontos; a atualização periódica da tabela é decisão humana |
 | Rotação da chave da pretensão salarial sem chave mestra | ✅ no código ([ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), emenda da sessão 49): a recifragem preguiçosa na leitura do próprio dono |
 | Correção das omissões da Workers AI | ✅ encerrada no `p3` (sessão 50; [ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) **rejeitado**, §11), depois de medida e **reprovada pelo critério escrito antes**: a combinação (o `json_object` com o schema no prompt e o título depois da stack) zerou as omissões nas 10 vagas do diagnóstico e também nas 7 de injection, mas, nas 83 vagas do gate, teve 6 recusas da guarda e errou mais a senioridade e os anos de experiência ([ADR-035](./docs/arquitetura/ADRs/ADR-035-workers-ai-json-object.md) §10). A produção segue no prompt `p3`, com a fusão com as regras cobrindo as omissões; o modo de variantes com rede saiu do código |
 | Publicação nas lojas (Chrome Web Store e Edge Add-ons) | 🟡 pacote reprodutível pronto; o rascunho e a troca de ID esperam o passo humano |

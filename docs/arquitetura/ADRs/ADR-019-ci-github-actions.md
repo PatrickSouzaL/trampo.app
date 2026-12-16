@@ -310,3 +310,11 @@ O resto da política vale no job novo como em todos (actions da lista fechada po
 **O *HITL-QUEUE §HITL-063*:** a resposta é "ainda não: menos de 3 verdes". O ruleset `CI Check` segue com os 5 checks (pela API: `secrets`, `quality`, `test`, `db`, `image`); o `e2e-csp` informa sem bloquear. **Contagem: 1 de 3.**
 
 **O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** cerca de um dia depois da instalação, nenhuma issue *Dependency Dashboard* e nenhum PR aberto ou mergeado pelo app (as issues e os 50 PRs mais recentes conferidos; nenhum branch `renovate/` no remoto). Nada foi mergeado sozinho (o `automerge: false` vale). A causa não se vê pelo `gh`; o *renovate-app* §4 tem a conferência do humano se a issue não aparecer até 2026-12-17.
+
+## Emenda da sessão 52 (2026-12-16): o 2º PR com o `e2e-csp` verde
+
+**O `e2e-csp` no PR #47 (conferido pelo `gh`, só leitura):** o run `49651383165` (head `32c7887`) todo verde; o passo da versão imprimiu `navegador: Microsoft Edge 158.0.4370.45 (mínimo 155)` e o teste terminou com `Tests 10 passed (10)`. O PR foi mergeado em `257cb38`; no run do push no `master` (`49654305377`), o `e2e-csp` verde (13 passos) e o `deploy` rejeitado.
+
+**O *HITL-QUEUE §HITL-063*:** a resposta é "ainda não: menos de 3 verdes". O ruleset `CI Check` segue com os 5 checks (pela API). **Contagem: 2 de 3.**
+
+**O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** cerca de dois dias depois da instalação, ainda nenhuma issue *Dependency Dashboard*, nenhum PR e nenhum branch `renovate/`; nada mergeado sozinho. O humano ainda não conferiu o app (o *renovate-app* §4, até 2026-12-17).

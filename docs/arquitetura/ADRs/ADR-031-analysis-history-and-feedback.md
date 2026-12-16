@@ -366,3 +366,5 @@ As 3 fatias num commit só, com TDD por fatia (o teste vermelho pelo motivo cert
 **Sessão 50 (2026-12-14), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47 e 49). Nada muda no código; a P-6 segue.
 
 **Sessão 51 (2026-12-15), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47, 49 e 50). Nada muda no código; a P-6 segue.
+
+**Sessão 52 (2026-12-16), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47 e 49 a 51). Nada muda no código; a P-6 segue.
