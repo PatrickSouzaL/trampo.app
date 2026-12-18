@@ -258,7 +258,10 @@ jobs:
           set -euo pipefail
           "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/app" --config .gitleaks.toml --redact --no-banner --exit-code 1
           node packages/ci-policy/src/check-image.ts "$RUNNER_TEMP/app" "$RUNNER_TEMP/inspect.json"
+      # O token de acesso nasce aqui (um erro de IAM ou do WIF falha neste passo, com a causa) e vive 10 minutos; o
+      # arquivo de credencial fica só para o gcloud run (ADR-033 §11, o hotfix do §B6).
       - name: Autenticar no Google Cloud por Workload Identity Federation
+        id: auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -266,13 +269,19 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT }}
           create_credentials_file: true
           cleanup_credentials: true
+          token_format: access_token
+          access_token_lifetime: 600s
+      # O login explícito é o único caminho do Docker: o token (mascarado pela action) só neste passo, pela entrada
+      # padrão, e fora do config.json no fim do passo. Sem o credential helper, nada é empurrado anônimo.
       - name: Publicar a imagem conferida no Artifact Registry
         env:
           GCP_PROJECT: ${{ vars.GCP_PROJECT }}
           GCP_REGION: ${{ vars.GCP_REGION }}
+          GCP_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           set -euo pipefail
-          gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
+          trap 'docker logout "${GCP_REGION}-docker.pkg.dev" || true' EXIT
+          printf %s "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"
           docker tag trampo-api:ci "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api:${GITHUB_SHA}"
           docker push "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api:${GITHUB_SHA}"
       - name: Implantar por digest e conferir a revisão servida

@@ -58,8 +58,8 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     expect((jobs["deploy"] as { needs: string[] }).needs).toContain(E2E_CSP_POLICY.job);
   });
 
-  it("deploy (ADR-033 D5): máscaras antes de tudo, a imagem conferida como no image antes do auth, a publicação e o deploy por digest depois, e a revisão servida conferida", () => {
-    type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+  it("deploy (ADR-033 D5 e §11): máscaras antes de tudo, a imagem conferida como no image antes do auth, o login explícito com o token efêmero, a publicação e o deploy por digest depois, e a revisão servida conferida", () => {
+    type Step = { id?: string; uses?: string; run?: string; with?: Record<string, unknown>; env?: Record<string, unknown> };
     const steps = (jobs["deploy"] as { steps: Step[] }).steps;
     // O 1º passo mascara os nomes do Google Cloud no log (o repositório é público) e falha sem eles.
     const mask = steps[0]?.run ?? "";
@@ -70,6 +70,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     const auth = steps.findIndex((step) => step.uses?.startsWith("google-github-actions/auth@") === true);
     expect(steps[auth]?.uses).toBe("google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093");
     expect(steps[auth]?.with).toEqual(DEPLOY_POLICY.authInputs);
+    expect(steps[auth]?.id).toBe(DEPLOY_POLICY.authStepId);
     // Antes do auth: exatamente a construção e a conferência do job image (gitleaks dir e check-image.ts), sem credencial.
     const beforeAuth = steps.slice(0, auth).map((step) => step.run ?? "").join("\n");
     expect(beforeAuth.endsWith(runs(jobs["image"]))).toBe(true);
@@ -77,8 +78,10 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     const after = steps.slice(auth + 1);
     expect(after.every((step) => step.uses === undefined)).toBe(true);
     const script = after.map((step) => step.run ?? "").join("\n");
+    // ADR-033 §11 (condição 21): o logout no trap antes do login, o login exato antes do push, e nenhum credential helper.
     const order = [
-      'gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet',
+      "trap 'docker logout \"${GCP_REGION}-docker.pkg.dev\" || true' EXIT",
+      DEPLOY_POLICY.registryLogin,
       'docker push "${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api:${GITHUB_SHA}"',
       '[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]',
       'echo "::add-mask::$url"',
@@ -88,6 +91,13 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     ].map((text) => script.indexOf(text));
     expect(order.every((position) => position > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(script).not.toContain("configure-docker");
+    // O token efêmero num único passo, o da publicação, com o login e o push (o do deploy roda código do repositório).
+    const withToken = after.filter((step) => step.env?.[DEPLOY_POLICY.tokenEnv.name] !== undefined);
+    expect(withToken).toHaveLength(1);
+    expect(withToken[0]?.env?.[DEPLOY_POLICY.tokenEnv.name]).toBe(DEPLOY_POLICY.tokenEnv.value);
+    expect(withToken[0]?.run).toContain(DEPLOY_POLICY.registryLogin);
+    expect(withToken[0]?.run).toContain("docker push ");
   });
 
   it("image: a imagem da API construída pelo Dockerfile, o /app varrido pelo gitleaks conferido e pela política (S-5b)", () => {
