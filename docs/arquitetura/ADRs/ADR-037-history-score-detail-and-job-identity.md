@@ -2,8 +2,8 @@
 tipo: adr
 id: ADR-037
 titulo: "O detalhe da nota e a identificação da vaga no histórico (HITL-067 B): o resumo por dimensão só com enums e a empresa pelo DOM, o cargo e a URL saneada ao lado da análise"
-status: proposto
-aprovacao: "Pendente: HITL-068 (o aval do desenho e as escolhas D-37-1 a D-37-3). O humano escolheu `detalhe B` e `identificacao B` no HITL-067 (sessão 56), com a empresa por extração determinística no DOM e a URL saneada, sem mexer no `p3` nem regravar cassetes. Nada implementado."
+status: aceito
+aprovacao: "Aceito no HITL-068 (sessão 57, 2026-12-21): aval_adr037 sim, cargo A, url A, consentimento A, residual_T73 sim (todas as recomendações da equipe); a §8 registra o aceite e o que cada escolha fixa. O humano escolheu `detalhe B` e `identificacao B` no HITL-067 (sessão 56), com a empresa por extração determinística no DOM e a URL saneada, sem mexer no `p3` nem regravar cassetes. As fatias 1 e 2 na sessão 57."
 data: 2026-12-21
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[SCRIBE]", "humano (HITL-068)"]
 escopo: "O que o histórico das análises guarda por linha (o resumo da nota por dimensão; a empresa, o cargo e a URL da vaga), como a extensão os obtém e saneia, a migration, o contrato, a API, o portal, a exportação e a exclusão, a /privacidade e a listagem da loja. O texto da vaga, o funil, o p3, o g4, os cassetes e a nota não mudam."
@@ -13,7 +13,7 @@ relacionados: ["[ADR-031-analysis-history-and-feedback](ADR-031-analysis-history
 
 # ADR-037: o detalhe da nota e a identificação da vaga no histórico (HITL-067 B)
 
-> **Numeração:** o próximo número livre depois do [ADR-036-live-fx-rates](ADR-036-live-fx-rates.md) ([ADR-034-phase2-opening](ADR-034-phase2-opening.md) D4). O D-F2-4 do ADR-034 já dizia que "o painel unificado com título e empresa no servidor só por ADR próprio, com base legal, retenção e entrada na exportação e na exclusão": este é esse ADR. **Só papel:** nada se implementa antes do aval no *HITL-QUEUE §HITL-068*.
+> **Numeração:** o próximo número livre depois do [ADR-036-live-fx-rates](ADR-036-live-fx-rates.md) ([ADR-034-phase2-opening](ADR-034-phase2-opening.md) D4). O D-F2-4 do ADR-034 já dizia que "o painel unificado com título e empresa no servidor só por ADR próprio, com base legal, retenção e entrada na exportação e na exclusão": este é esse ADR. **Aceito na sessão 57** (*HITL-QUEUE §HITL-068*); a §8 corrige o que a leitura do código mostrou e fixa as escolhas.
 
 ## 1. Contexto
 
@@ -25,9 +25,9 @@ relacionados: ["[ADR-031-analysis-history-and-feedback](ADR-031-analysis-history
 ## 2. Decisão (proposta)
 
 ### D1. O detalhe da nota (`detalhe B`): uma coluna `score_detail` só com enums
-- **A coluna:** `public.analyses.score_detail jsonb null`, preenchida pela API a partir do relatório que ela mesma compôs (nunca de um campo do pedido). A forma é um *array* de no máximo **8** itens (o tamanho do enum `ScoreDimension`), cada um `{ "d": <ScoreDimension>, "r": <DimensionOutcome>, "i": <importância do critério> }`, só valores dos enums do contrato. Nenhum texto livre, nenhum número da vaga (nem o salário, nem a localização), nenhum motivo em prosa: o portal monta a frase a partir dos enums, pelo catálogo de textos (como o painel faz).
-- **No banco:** `check (score_detail is null or (jsonb_typeof(score_detail) = 'array' and jsonb_array_length(score_detail) <= 8 and octet_length(score_detail::text) <= 1024))` e uma função `immutable` `public.score_detail_valid(jsonb)` que confere cada item contra as listas fechadas (as mesmas do contrato, conferidas por um teste do job `db` que compara o SQL com o Zod). O que o dono gravar direto e for fora da forma é recusado pelo `check`.
-- **No contrato:** `ScoreDetailSchema` em `packages/contracts` (`z.strictObject`, enums, `max(8)`), o item do histórico (`AnalysisHistoryItemSchema`) ganha `scoreDetail: ScoreDetailSchema.nullable()`. O [contratos-zod](../contratos-zod.md) regenerado.
+- **A coluna:** `public.analyses.score_detail jsonb null`, preenchida pela API a partir do relatório que ela mesma compôs (nunca de um campo do pedido). A forma é um *array* de no máximo **9** itens (o tamanho do enum `ScoreDimension`; corrigido na §8), cada um `{ "dimension": <ScoreDimension>, "outcome": <DimensionOutcome>, "importance": <AppliedImportance> }`, só valores dos enums do contrato. Nenhum texto livre, nenhum número da vaga (nem o salário, nem a localização), nenhum motivo em prosa: o portal monta a frase a partir dos enums, pelo catálogo de textos (como o painel faz).
+- **No banco:** `check (score_detail is null or (jsonb_typeof(score_detail) = 'array' and jsonb_array_length(score_detail) <= 9 and octet_length(score_detail::text) <= 1024))` e uma função `immutable` `public.score_detail_valid(jsonb)` que confere cada item contra as listas fechadas (as mesmas do contrato, conferidas por um teste do job `db` que compara o SQL com o Zod). O que o dono gravar direto e for fora da forma é recusado pelo `check`.
+- **No contrato:** `ScoreDetailSchema` em `packages/contracts` (`z.strictObject`, enums, uma linha por dimensão; o teto de 9 vem da unicidade, §8), o item do histórico (`AnalysisHistoryItemSchema`) ganha `scoreDetail: ScoreDetailSchema.nullable()`. O [contratos-zod](../contratos-zod.md) regenerado.
 - **Por quê não o relatório inteiro:** o relatório tem texto derivado da vaga (os motivos, o título, os requisitos); guardar só os enums mantém o histórico sem conteúdo da vaga, que é o ponto do D-F2-4.
 
 ### D2. A empresa (`identificacao B`): extração determinística no DOM, com a mesma higiene da captura
@@ -69,7 +69,7 @@ relacionados: ["[ADR-031-analysis-history-and-feedback](ADR-031-analysis-history
 2. A empresa passa pelo filtro de elementos ocultos (a regra anti-injeção) e pela higiene do D2 no SW, na borda (Zod) e no banco (`check`).
 3. A URL vem do `tab.url` no SW, nunca do content script nem da página; só `https:`, a lista fechada e a forma canônica; o redirecionador e a URL dentro da *query* recusados; um teste de propriedade (`fast-check`) gera URLs hostis (esquemas, `userinfo`, IDN, `%2F`, barras invertidas, `@`, portas) e confere que nada fora da forma passa.
 4. Nada sai do navegador sem o histórico ligado na versão vigente (D5 e D-37-3); o teste do SW confere os dois lados.
-5. O `score_detail` só com enums e no máximo 8 itens, montado pela API do relatório que ela compôs; o banco recusa outra forma.
+5. O `score_detail` só com enums e no máximo 9 itens, montado pela API do relatório que ela compôs; o banco recusa outra forma.
 6. Nenhum dos campos no log nem na telemetria; um teste da *allowlist*.
 7. O portal renderiza só texto, o link com a conferência de novo na hora, `rel` e `referrerpolicy` fechados, sem `target="_blank"`; a CSP intacta.
 8. A exportação e a exclusão com as colunas novas, provadas no job `db`.
@@ -93,3 +93,13 @@ relacionados: ["[ADR-031-analysis-history-and-feedback](ADR-031-analysis-history
 
 ## 7. Custo
 Zero: nenhum serviço novo; o armazenamento a mais é de centenas de bytes por linha, dentro do teto de 100 por dia e dos 90 dias (no plano gratuito do Supabase).
+
+## 8. Aceite (sessão 57, 2026-12-21, *HITL-QUEUE §HITL-068*)
+
+- **As escolhas:** D-37-1 **A** (o cargo é o `title` do relatório; nada novo sai do navegador para o cargo); D-37-2 **A** (a URL só nas plataformas com extrator dedicado; no genérico, `null`); D-37-3 **A** (uma versão nova do aceite: quem já tinha o histórico ligado continua sem os campos novos até aceitar no portal); `residual_T73` **sim** (a linha da §9 do [threat-model](../threat-model.md); a §12 com a T73 e o SR-35).
+- **Correções da leitura do código (Nível Verde):** o enum `ScoreDimension` tem **9** valores (com `red_flags`), então o teto é 9, não 8; a importância do resumo é o `AppliedImportance` do relatório (`eliminatorio`, `obrigatorio`, `ponderado`, `ignorar`); os nomes reais do contrato são o `AnalyzeJobRequestSchema` (o pedido) e o `AccountAnalysisItemSchema` (o item do histórico), mais o `ExportedAnalysisSchema` (a exportação).
+- **O D-37-3 A no banco (o que a escolha fixa):** a coluna `user_settings.job_identity boolean not null default false`, gravada só por duas funções novas do próprio usuário, `public.enable_job_identity()` (definer, sem parâmetro, o `sub` do JWT; exige o histórico ligado, senão `PT412`) e `public.disable_job_identity()` (definer; desliga e apaga os três campos de todas as análises do dono, na mesma transação e com o mesmo *advisory lock* do gatilho); o `disable_analysis_history()` passa a desligar também o `job_identity` (as linhas já são apagadas). O gatilho `analyses_before_insert` descarta (`null`) a empresa, o cargo e a URL quando o `job_identity` está desligado, também na gravação direta pelo PostgREST; o `score_detail` (só enums) fica sob o consentimento do histórico de antes. A versão do aceite que o portal mostra e a ligação do portal e da extensão às funções são das fatias 3 a 5.
+- **As formas canônicas da URL (D4 com o D-37-2 A):** `https://www.linkedin.com/jobs/view/<1 a 20 dígitos>/`; `https://<subdomínio>.gupy.io/jobs/<1 a 20 dígitos>`; `https://<subdomínio>.vagas.solides.com.br/vaga/<1 a 20 dígitos>` (o subdomínio com 1 a 63 caracteres `[a-z0-9-]`, sem hífen nas pontas). A conferência é por padrão exato (não há *userinfo*, porta, *query* nem fragmento possíveis); o canonizador (da URL crua da aba para a forma canônica) é da fatia 4, na extensão.
+- **O contrato em dois passos:** na fatia 1, os campos novos do item do histórico e da exportação nascem **opcionais** (`.optional()` sobre o `nullable`), porque a API só os grava e lê na fatia 3; a `identificacao` do pedido nasce opcional (a extensão só a manda na fatia 4) e a API a aceita sem usar até a fatia 3. A fatia 3 os torna obrigatórios na saída (o `null` explícito).
+- **Duas redundâncias tiradas pela mutação (cuidado 61):** no contrato, o `max(9)` do resumo (a unicidade com o enum fechado já limita a 9; a propriedade prova); no banco, a conferência do tipo da **dimensão** (a contagem das dimensões distintas já recusa o JSON `null`). As do resultado e da importância ficam: sem elas, o `->>` de um `null` vira NULL do SQL e o valor passaria.
+- **A prova do banco na sessão 57:** a estação estava com 0,8 GB de RAM livre, então o `test:db` não rodou localmente (o Portão Híbrido); o `job-identity.db.test.ts` e o pino da `user_settings` no `consent-sql.ts` se provam no job `db` do PR do 34º ciclo, e os mutantes dos `check` (que dependem da pilha) ficam dispensados até a pilha subir, como o D-01 do `mut_auth01.py`.

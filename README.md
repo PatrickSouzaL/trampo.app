@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.689-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.770-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -172,9 +172,9 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.689** (API 4.864 · extensão 2.497 · contratos 820 · portal 804 · ci-policy 563 · evals 111 · sonda 30) |
+| Testes automatizados | **9.770** (API 4.864 · extensão 2.497 · contratos 901 · portal 804 · ci-policy 563 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
-| Banco de verdade | 252 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação e a troca condicional da recifragem) |
+| Banco de verdade | 252 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação e a troca condicional da recifragem), mais 17 da identificação da vaga no histórico, a provar no próximo PR |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; o E2E da CSP da extensão (o painel lateral sem rede e o Service Worker só com a API) roda também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
@@ -194,7 +194,7 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel; a política completa (operadores, transferência internacional, Uso Limitado) no código desde 2026-12-08 |
 | Polimento visual e de usabilidade do MVP (portal e painel lateral) | ✅ no código (sessão 53): um design system com Tailwind 4 (tema claro, fonte do sistema, foco visível), a página inicial com os 3 passos e a privacidade, a navegação da conta, os critérios em blocos com dicas, o histórico com a nota e a faixa do veredito em cores, e zonas de perigo nas ações que apagam; o painel da extensão com as mesmas cores, a barra da nota e os avisos de instrução escondida em destaque. Zero JavaScript próprio no portal e nenhum estilo em linha (a CSP com nonce intacta); falta a validação visual no navegador real |
 | Painel lateral que não cai parado e os ajustes da 1ª validação visual | ✅ no código (sessão 55; [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.8 e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)): o navegador desligava o Service Worker depois de 30 s parado e o painel caía (provado no Edge com um teste que não mantém o Service Worker acordado); agora ele fica vivo enquanto o painel estiver aberto, sem rede e sem permissão nova, e o painel religa sozinho até 3 vezes seguidas. No portal, a importância dos critérios diz o efeito na nota, ligar um critério opcional já o faz contar, e o histórico recolhe os botões de uma vaga já avaliada num "Alterar avaliação". Na sessão 56, pela 2ª rodada da validação visual, a queda que ainda acontece não aparece mais na tela: o painel religa em silêncio, um "Analisar" clicado nesse meio-tempo espera a conexão nova, e o aviso só vem se a extensão ficar fora do ar de verdade ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.9) |
-| Cargo, empresa, link e detalhe da nota no histórico | 📝 só no papel ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md), proposto na sessão 56): o resumo da nota só com valores fechados, a empresa lida da página sem LLM e o link saneado, com as regras também no banco; nada se implementa antes do aval do dono, porque é dado novo sobre a busca de emprego de cada pessoa |
+| Cargo, empresa, link e detalhe da nota no histórico | 🚧 em construção ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md), aceito pelo dono na sessão 57): o contrato e o banco já existem (o resumo da nota só com valores fechados; a empresa e o cargo limpos; o link só nas formas canônicas do LinkedIn, da Gupy e da Sólides; as regras também nos `check` do banco; só para quem aceitar a versão nova do aceite, e desligar apaga); faltam a API, a extensão, o portal e a `/privacidade` |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; a 1ª análise real com critérios configurados feita em 2026-12-18 |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |
