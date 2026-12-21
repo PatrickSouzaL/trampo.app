@@ -183,7 +183,11 @@ describe("completeLogin (ADR-027 D2 passo 2)", () => {
   it("cookie do fluxo ausente, adulterado, de outra finalidade ou vencido: sem rede", async () => {
     const { flow, search } = await started();
     const sessaoComoFluxo = sealSession({ v: "x" });
-    for (const value of [undefined, flow.value.slice(0, -2) + "AA", sessaoComoFluxo]) {
+    // QA-03 (sessão 55): a tag GCM de 16 bytes termina num de 4 caracteres (A, Q, g, w), e o cookie terminava em "AA" em
+    // 1 de 256 rodadas (medido: 780 em 200 mil): o "adulterado" era o próprio cookie. O par trocado é sempre outro.
+    const adulterado = `${flow.value.slice(0, -2)}${flow.value.endsWith("AA") ? "AQ" : "AA"}`;
+    expect(adulterado).not.toBe(flow.value);
+    for (const value of [undefined, adulterado, sessaoComoFluxo]) {
       expect(await auth.completeLogin({ search, flowCookie: value })).toEqual(failed("login_falhou"));
     }
     clock.ms += 301_000;
