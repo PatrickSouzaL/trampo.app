@@ -115,3 +115,7 @@ Nenhum código, contrato, migration, prompt, peça versionada ou política do CI
 **Sessão 51 (2026-12-15):** o **modo portfólio mantido** de novo. O B1 e o B0b continuam parados; a B2 espera o *HITL-QUEUE §HITL-054*.
 
 **Sessão 52 (2026-12-16):** o **modo portfólio mantido** de novo. O B1 e o B0b continuam parados; a B2 espera o *HITL-QUEUE §HITL-054*.
+
+## Emenda da sessão 56 (2026-12-21): o D-F2-4 e o ADR-037 proposto
+
+O humano escolheu `identificacao B` no *HITL-QUEUE §HITL-067*. O [ADR-037-history-score-detail-and-job-identity](ADR-037-history-score-detail-and-job-identity.md) (**proposto**, aval no *HITL-QUEUE §HITL-068*) é o "ADR próprio" que o D-F2-4 exigia para a URL, o título e a empresa no servidor, com a base legal (o consentimento versionado do histórico), a retenção (90 dias) e a entrada na exportação e na exclusão. Com o aval, ele substitui o D-F2-4 A **só** nessa parte; a desduplicação e o `textHash` seguem fora do servidor. Até lá, o D-F2-4 A vale inteiro.
