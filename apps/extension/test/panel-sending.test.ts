@@ -146,7 +146,9 @@ describe("clique em Analisar (D19 e D20)", () => {
     ["consentimento desconhecido", run(INITIAL_PANEL_STATE, ready(true), captura(PRONTO), sessao(DENTRO))],
     ["sem vaga pronta", reducePanel(livre, captura({ estado: "lendo" }))],
     ["análise em andamento", reducePanel(livre, msg(stage("recebido", 0)))],
-    ["depois da queda", reducePanel(livre, { type: "desconectou" })],
+    // Na queda com religação silenciosa, o clique é guardado (ADR-025 §6.9 D37, o panel-silent.test.ts); depois do teto, não.
+    ["depois da queda, no teto da religação", run(livre, ...Array.from({ length: 3 }, (): PanelAction[] => [{ type: "desconectou" }, { type: "religar" }]).flat(), { type: "desconectou" })],
+    ["depois da resposta inválida", reducePanel(livre, { type: "recusada" })],
     ["antes do handshake", INITIAL_PANEL_STATE],
   ])("o clique que a tela não oferece é ignorado: %s", (_nome, state) => {
     for (const mode of AnalysisModeSchema.options) expect(reducePanel(state, analisar(mode))).toBe(state);
@@ -211,7 +213,8 @@ describe("enviando (D20): quando desliga", () => {
   });
 
   test("as duas quedas desligam", () => {
-    expect(reducePanel(enviando, { type: "desconectou" })).toStrictEqual({ ...livre, conexao: "desconectado", queda: "porta_fechada" });
+    // A queda da porta com o envio em curso: o terminal nunca chega à porta nova, e o erro do catálogo fica (ADR-025 §6.9 D38).
+    expect(reducePanel(enviando, { type: "desconectou" })).toStrictEqual({ ...livre, conexao: "desconectado", queda: "porta_fechada", analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } });
     expect(reducePanel(enviando, { type: "recusada" })).toStrictEqual({ ...livre, conexao: "desconectado", queda: "resposta_invalida" });
   });
 

@@ -52,9 +52,9 @@ describe("religação automática limitada (ADR-025 §6.8 D34)", () => {
     expect(autoReconnectDelay(INITIAL_PANEL_STATE)).toBeNull();
   });
 
-  test("a religação aceita recomeça do estado inicial, com a geração seguinte e o contador somado", () => {
+  test("a religação aceita guarda a tela, com a geração seguinte e o contador somado (ADR-025 §6.9 D36)", () => {
     const caido = run(pronto, msg(result(REPORT) as WorkerToPanel), CAIU);
-    expect(run(caido, RELIGAR)).toStrictEqual({ ...INITIAL_PANEL_STATE, geracao: pronto.geracao + 1, religacoes: 1 });
+    expect(run(caido, RELIGAR)).toStrictEqual({ ...caido, geracao: pronto.geracao + 1, religacoes: 1, conexao: "conectando", queda: null, religando: true });
   });
 
   test("três religações seguidas sem handshake completo, e a quarta é ignorada (o teto)", () => {
@@ -93,14 +93,9 @@ describe("religação automática limitada (ADR-025 §6.8 D34)", () => {
     for (const s of [INITIAL_PANEL_STATE, pronto, run(pronto, CAIU, RELIGAR)]) expect(reducePanel(s, RELIGAR)).toBe(s);
   });
 
-  test("o texto da conexão diz que a religação está em curso, e volta a pedir o clique depois do teto", () => {
-    const espera = describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 0 });
-    expect(espera).toBe(`A conexão com o Trampo caiu. Reconectando sozinho em instantes; se preferir, clique em ${SESSION_ACTION_LABELS.reconectar}.`);
-    expect(describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 2 })).toBe(espera);
-    expect(describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 3 })).toBe(
-      `A conexão com o Trampo caiu. Clique em ${SESSION_ACTION_LABELS.reconectar} para continuar.`,
-    );
-    expect(containsUrlLike(espera)).toBe(false);
-    expect(espera).not.toMatch(/[<>]/);
+  test("o texto da queda da porta é um só e pede o clique: na religação silenciosa, a tela nem o mostra (ADR-025 §6.9 D36)", () => {
+    const caiu = `A conexão com o Trampo caiu. Clique em ${SESSION_ACTION_LABELS.reconectar} para continuar.`;
+    expect(describeConnection({ conexao: "desconectado", queda: "porta_fechada" })).toBe(caiu);
+    expect(containsUrlLike(caiu)).toBe(false);
   });
 });

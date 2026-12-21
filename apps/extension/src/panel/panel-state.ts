@@ -5,7 +5,8 @@
 // da porta, que o App segue para abrir uma porta nova. F1-EXT-04 parte 2, 04b-2 (ADR-025 §6.4): o `ready.envio` como
 // fonte do portão da API, o que a área da análise oferece, o clique em "Analisar" e o "enviando" com teto. F1-EXT-10
 // (ADR-025 §6.7 D32): a avaliação "concordo/discordo" do relatório na tela, com o envio em curso e o teto. F1-EXT-11
-// (ADR-025 §6.8 D34): a religação automática e limitada da porta que caiu.
+// (ADR-025 §6.8 D34): a religação automática e limitada da porta que caiu. HITL-066 2ª rodada (ADR-025 §6.9 D36 a
+// D38): a religação silenciosa, com a tela estática, o "Analisar" guardado até o handshake e o relatório herdado.
 import type { AnalysisReport } from "@trampo/contracts/analysis-report";
 import type { ApiError, AnalysisStreamEvent } from "@trampo/contracts/api";
 
@@ -100,6 +101,18 @@ export interface PanelState {
    * mensagem do handshake) e no "Reconectar"; a `religar` aceita soma 1.
    */
   readonly religacoes: number;
+  /**
+   * A porta nova da religação ainda não completou o handshake (ADR-025 §6.9 D36): liga na `religar` aceita e desliga na
+   * `sessao`, na queda e na recusa. Enquanto liga, a tela segue a de antes da queda (a `panelView`).
+   */
+  readonly religando: boolean;
+  /**
+   * O "Analisar" clicado na religação silenciosa (D37): o modo, guardado até o fim do handshake da porta nova, quando o
+   * App o manda e confirma com `pendente_enviado`. Só existe com o "enviando" ligado.
+   */
+  readonly pendente: AnalysisMode | null;
+  /** O relatório na tela veio de uma porta que caiu (D38): a avaliação é presa à porta que o recebeu (D29). */
+  readonly herdada: boolean;
   readonly conexao: Conexao;
   readonly queda: Queda | null;
   /** O Service Worker tem a API (o `envio` do `ready`): o painel não lê o build (ADR-025 §6.4 D18). */
@@ -131,6 +144,9 @@ const AVALIACAO_LIVRE: AvaliacaoView = { estado: "livre" };
 export const INITIAL_PANEL_STATE: PanelState = {
   geracao: 0,
   religacoes: 0,
+  religando: false,
+  pendente: null,
+  herdada: false,
   conexao: "conectando",
   queda: null,
   api: false,
@@ -161,8 +177,13 @@ export type PanelAction =
   | { readonly type: "tique"; readonly agora: number }
   /** Clique em "Reconectar": o App abre uma porta nova, e o handshake recomeça do zero. */
   | { readonly type: "reconectar" }
-  /** A espera do `autoReconnectDelay` venceu: o App abre uma porta nova, como no "Reconectar" (ADR-025 §6.8 D34). */
-  | { readonly type: "religar" };
+  /**
+   * A espera do `autoReconnectDelay` venceu, ou um clique achou a porta caída: o App abre uma porta nova, guardando a tela
+   * (ADR-025 §6.8 D34 e §6.9 D36).
+   */
+  | { readonly type: "religar" }
+  /** O App mandou o "Analisar" guardado pela porta nova (D37). */
+  | { readonly type: "pendente_enviado" };
 
 /** Os botões da sessão (ADR-004 D12). "entrar" vira um botão por provedor. */
 export type AcaoSessao = "entrar" | "sair" | "tentar_sair";
@@ -212,6 +233,24 @@ export function autoReconnectDelay(state: Pick<PanelState, "queda" | "religacoes
 }
 
 /**
+ * Há uma religação silenciosa em curso (ADR-025 §6.9 D36): a porta caiu e ainda há espera, ou a porta nova da religação
+ * ainda não completou o handshake. Depois do teto, e na `resposta_invalida`, não: a queda volta a ser visível.
+ */
+export function silentReconnect(state: Pick<PanelState, "religando" | "conexao" | "queda" | "religacoes">): boolean {
+  return state.religando || (state.conexao === "desconectado" && autoReconnectDelay(state) !== null);
+}
+
+/** O "Analisar" guardado que o App manda agora (D37): só com a porta nova pronta e o handshake completo; `null` nos outros casos. */
+export function pendingAnalysis(state: Pick<PanelState, "pendente" | "religando" | "conexao">): AnalysisMode | null {
+  return state.conexao === "pronto" && !state.religando ? state.pendente : null;
+}
+
+/** O que a tela renderiza (D36): na religação silenciosa, o estado de antes da queda, conectado; fora dela, o próprio estado. */
+export function panelView(state: PanelState): PanelState {
+  return silentReconnect(state) ? { ...state, conexao: "pronto", queda: null } : state;
+}
+
+/**
  * Portão do "Analisar" (ADR-004 D12; ADR-025 D2): só com a API ligada, o consentimento dado e uma sessão local
  * (`autenticado: true`, com ou sem erro transitório da renovação). `api` é o `PanelState.api`, que vem do `ready` do
  * Service Worker: o painel não lê o build. `null` = habilitado.
@@ -244,7 +283,8 @@ export function feedbackView(state: PanelState): FeedbackViewState | null {
   const enviando = avaliacao.estado === "enviando";
   const resposta = avaliacao.estado === "resposta" ? { resultado: avaliacao.resultado, requestId: avaliacao.requestId } : null;
   const aberta = !enviando && (resposta === null || !FINAL_RESULTS.has(resposta.resultado));
-  return { analysisId: state.analise.report.analysisId, enviando, resposta, oferta: aberta && state.api && state.sessao?.autenticado === true };
+  // O relatório herdado de uma porta caída não pode ser avaliado (D38; D29): a resposta já dada continua visível.
+  return { analysisId: state.analise.report.analysisId, enviando, resposta, oferta: aberta && !state.herdada && state.api && state.sessao?.autenticado === true };
 }
 
 /** O redutor e o App aceitam o clique pelo mesmo critério: a oferta na tela e o motivo só com "discordo". */
@@ -271,34 +311,60 @@ function reduceStream(event: AnalysisStreamEvent): AnaliseView {
   }
 }
 
+/** A mesma captura pelo que o painel sabe dela: o estado e os metadados (ADR-025 §6.9 D38; o texto nunca vem, ADR-024 D4). */
+function sameCapture(a: CaptureView, b: CaptureView): boolean {
+  if (a.estado === "pronto" && b.estado === "pronto") return a.origem === b.origem && a.caracteres === b.caracteres && a.truncado === b.truncado;
+  if (a.estado === "falhou" && b.estado === "falhou") return a.motivo === b.motivo;
+  return a.estado === b.estado;
+}
+
+/**
+ * O "Analisar" guardado só segue com o estado novo que ainda o permite (D37): a API, o consentimento e a sessão. A captura
+ * não precisa de conferência aqui: o pedido nasce com a captura `pronto` na tela, e toda captura diferente o descarta.
+ */
+function keepsPending(state: PanelState): boolean {
+  return analyzeBlock(state.api, state) === null;
+}
+
 function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
   switch (message.kind) {
     case "ready":
-      // O envio em curso não sobrevive a um `ready` que diga que não há API.
-      return { ...state, conexao: "pronto", api: message.envio, enviandoDesde: message.envio ? state.enviandoDesde : null };
+      // O envio em curso (e o pedido guardado) não sobrevive a um `ready` que diga que não há API.
+      return message.envio ? { ...state, conexao: "pronto", api: true } : { ...state, conexao: "pronto", api: false, enviandoDesde: null, pendente: null };
     case "captura":
-      // Captura nova (ou o fim dela): a análise mostrada era de outra vaga e sai da tela, com o envio em curso.
-      return { ...state, captura: message.captura, analise: NENHUMA, enviandoDesde: null };
+      // Na religação silenciosa, a captura do handshake igual à da tela não muda nada (D38).
+      if (state.religando && sameCapture(state.captura, message.captura)) return state;
+      // Captura nova (ou o fim dela): a análise mostrada era de outra vaga e sai da tela, com o envio em curso e o pedido
+      // guardado (nunca analisar uma vaga que não é a que o usuário viu, D37).
+      return { ...state, captura: message.captura, analise: NENHUMA, enviandoDesde: null, pendente: null };
     case "consentimento":
       if (message.dado) return { ...state, consentimento: true };
       // Retirado (ADR-025 §6.3 D17): o SW cancelou a análise em curso, e o andamento sai da tela. O relatório fica.
-      return { ...state, consentimento: false, enviandoDesde: null, analise: state.analise.estado === "andamento" ? NENHUMA : state.analise };
-    case "sessao":
+      return { ...state, consentimento: false, enviandoDesde: null, pendente: null, analise: state.analise.estado === "andamento" ? NENHUMA : state.analise };
+    case "sessao": {
       // A próxima `sessao` encerra o "entrando": o SW emite no fim de cada tentativa, mesmo sem mudança. Uma sessão
       // autenticada encerra também o efeito do último "Sair". Sem sessão, o "enviando" desliga: o botão volta
       // bloqueado, e o terminal da análise que já saiu ainda aparece (o "Sair" não a cancela, ADR-025 §6.3 D17).
-      return {
+      const depois: PanelState = {
         ...state,
         sessao: message.sessao,
-        // O fim do handshake: a conexão provou que o SW responde, e a religação seguinte volta à 1ª espera (D34).
+        // O fim do handshake: a conexão provou que o SW responde, e a religação seguinte volta à 1ª espera (D34); a
+        // religação silenciosa acabou (D36).
         religacoes: 0,
+        religando: false,
         entrandoDesde: null,
         pediuSair: state.pediuSair && !message.sessao.autenticado,
         enviandoDesde: message.sessao.autenticado ? state.enviandoDesde : null,
       };
-    case "stream":
-      // Só o terminal encerra o envio; o stage troca o "enviando" pelo progresso.
-      return { ...state, analise: reduceStream(message.event), enviandoDesde: message.event.type === "stage" ? state.enviandoDesde : null };
+      // O pedido guardado que o estado novo não permite cai com o "enviando" (D37).
+      return depois.pendente === null || keepsPending(depois) ? depois : { ...depois, pendente: null, enviandoDesde: null };
+    }
+    case "stream": {
+      // Só o terminal encerra o envio (e o pedido guardado, D37: a tela já mostra um terminal); o stage troca o
+      // "enviando" pelo progresso.
+      const terminal = message.event.type !== "stage";
+      return { ...state, analise: reduceStream(message.event), enviandoDesde: terminal ? null : state.enviandoDesde, pendente: terminal ? null : state.pendente };
+    }
     case "avaliacao":
       // Só vale para a avaliação em curso do relatório na tela; a resposta atrasada de outro relatório é ignorada.
       if (state.avaliacao.estado !== "enviando" || state.analise.estado !== "concluida" || state.analise.report.analysisId !== message.analysisId) return state;
@@ -312,27 +378,62 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
  */
 export function reducePanel(state: PanelState, action: PanelAction): PanelState {
   const next = reduceAction(state, action);
-  return next.analise === state.analise || next.avaliacao === AVALIACAO_LIVRE ? next : { ...next, avaliacao: AVALIACAO_LIVRE };
+  if (next.analise === state.analise) return next;
+  // A análise da tela mudou: a avaliação volta a livre, e o relatório novo nunca é herdado (D38).
+  return next.avaliacao === AVALIACAO_LIVRE && !next.herdada ? next : { ...next, avaliacao: AVALIACAO_LIVRE, herdada: false };
+}
+
+/**
+ * A religação aceita (ADR-025 §6.9 D36): a porta da geração seguinte, o contador somado e a tela guardada; o handshake
+ * novo atualiza o que mudou.
+ */
+function religar(state: PanelState): PanelState {
+  return { ...state, geracao: state.geracao + 1, religacoes: state.religacoes + 1, conexao: "conectando", queda: null, religando: true };
+}
+
+/**
+ * A queda da porta (D34, D37 e D38): o pedido guardado fica enquanto houver religação silenciosa; a análise em curso sem
+ * pedido vira o erro do catálogo (o terminal dela nunca chega à porta nova); o relatório vira herdado, e a avaliação em
+ * curso, não confirmada.
+ */
+function fall(state: PanelState): PanelState {
+  const caiu: PanelState = { ...state, conexao: "desconectado", queda: "porta_fechada", religando: false, herdada: state.analise.estado === "concluida" };
+  const avaliou: PanelState = caiu.avaliacao.estado === "enviando" ? { ...caiu, avaliacao: { estado: "resposta", resultado: "nao_confirmada", requestId: null } } : caiu;
+  if (avaliou.pendente !== null) return autoReconnectDelay(avaliou) === null ? { ...avaliou, pendente: null, enviandoDesde: null } : avaliou;
+  if (avaliou.enviandoDesde === null && avaliou.analise.estado !== "andamento") return avaliou;
+  return { ...avaliou, enviandoDesde: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } };
+}
+
+/**
+ * O "Analisar" na religação silenciosa (D37): só o botão que a tela oferece, no modo dela e sem bloqueio. O pedido fica
+ * guardado com o "enviando"; com a porta ainda caída, a mesma ação já religa (conta para o teto).
+ */
+function queueAnalysis(state: PanelState, mode: AnalysisMode, agora: number): PanelState {
+  const controle = analysisControl(panelView(state));
+  if (controle === null || controle === "aviso" || controle.bloqueio !== null || controle.mode !== mode) return state;
+  const guardado: PanelState = { ...state, pendente: mode, enviandoDesde: agora, analise: NENHUMA };
+  return state.conexao === "desconectado" ? religar(guardado) : guardado;
 }
 
 function reduceAction(state: PanelState, action: PanelAction): PanelState {
-  // Depois da queda, nada mais muda a tela: o usuário reabre o painel, ou, só com a porta fechada, clica em
-  // "Reconectar", que recomeça do estado inicial com a porta da geração seguinte. Nenhuma mensagem nem tique
-  // reconecta. A religação automática (D34) também só vale com a porta fechada, e até o teto seguido: sem laço de falha.
+  if (action.type === "analisar" && silentReconnect(state)) return queueAnalysis(state, action.mode, action.agora);
+  // Depois da queda, nenhuma mensagem nem tique muda o estado: o usuário reabre o painel, ou, só com a porta fechada,
+  // clica em "Reconectar" (depois do teto, o único jeito), que recomeça do estado inicial com a porta da geração
+  // seguinte. A religação automática (D34), ou a do clique com a porta caída (D36), só vale com a porta fechada e até o
+  // teto seguido (sem laço de falha), e guarda a tela.
   if (state.conexao === "desconectado") {
     if (action.type === "reconectar" && canReconnect(state)) return { ...INITIAL_PANEL_STATE, geracao: state.geracao + 1 };
-    if (action.type === "religar" && autoReconnectDelay(state) !== null) {
-      return { ...INITIAL_PANEL_STATE, geracao: state.geracao + 1, religacoes: state.religacoes + 1 };
-    }
+    if (action.type === "religar" && autoReconnectDelay(state) !== null) return religar(state);
     return state;
   }
   switch (action.type) {
     case "mensagem":
       return reduceMessage(state, action.message);
     case "recusada":
-      return { ...state, conexao: "desconectado", queda: "resposta_invalida", analise: NENHUMA, enviandoDesde: null };
+      // Definitiva e visível (D36): nada da religação silenciosa a mascara.
+      return { ...state, conexao: "desconectado", queda: "resposta_invalida", religando: false, analise: NENHUMA, enviandoDesde: null, pendente: null };
     case "desconectou":
-      return { ...state, conexao: "desconectado", queda: "porta_fechada", enviandoDesde: null };
+      return fall(state);
     case "entrar":
       return sessionActions(state).includes("entrar") ? { ...state, entrandoDesde: action.agora, pediuSair: false } : state;
     case "sair":
@@ -354,9 +455,13 @@ function reduceAction(state: PanelState, action: PanelAction): PanelState {
       const semEntrando = entrou ? { ...state, entrandoDesde: null } : state;
       // No teto da avaliação, os botões voltam com "não confirmada", sem pedido: a resposta que ainda chegar é ignorada (D32).
       const semAvaliando: PanelState = avaliou ? { ...semEntrando, avaliacao: { estado: "resposta", resultado: "nao_confirmada", requestId: null } } : semEntrando;
-      // No teto do envio, o botão volta com o erro do catálogo; o terminal que ainda chegar vale (D20).
-      return enviou ? { ...semAvaliando, enviandoDesde: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } } : semAvaliando;
+      // No teto do envio, o botão volta com o erro do catálogo, e o pedido guardado cai (D37); o terminal que ainda
+      // chegar vale (D20).
+      return enviou ? { ...semAvaliando, enviandoDesde: null, pendente: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } } : semAvaliando;
     }
+    case "pendente_enviado":
+      // Pelo mesmo critério com que o App manda: antes do handshake completo, a confirmação não vale.
+      return pendingAnalysis(state) === null ? state : { ...state, pendente: null };
     case "reconectar":
     case "religar":
       return state;

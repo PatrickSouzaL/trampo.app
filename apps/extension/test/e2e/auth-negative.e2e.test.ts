@@ -131,15 +131,16 @@ describe("os cenários que geram canário, em sequência, no mesmo navegador (AD
 
   // O SW parado volta no mesmo alvo CDP (o Chromium mantém o agente do SW entre a parada e a partida), então o `Worker`
   // do Playwright e a sessão do coletor seguem os mesmos. A marca global que some prova que o SW reiniciou de fato.
-  test("cenário 13: com sessão, o SW parado e o Reconectar; a sessão sobrevive no SW reiniciado", async () => {
+  test("cenário 13: com sessão, o SW parado e a religação silenciosa; a sessão sobrevive no SW reiniciado (ADR-025 §6.9 D36)", async () => {
     await l!.worker.evaluate(() => {
       (globalThis as unknown as { __trampoMarca?: number }).__trampoMarca = 1;
     });
     await stopWorker(l!);
     await expect.poll(() => connection(l!)).toBe("desconectado");
-    // O clique vem antes da religação automática dos 3 s (ADR-025 §6.8 D34): este é o caminho manual com o SW de verdade.
-    await l!.panel.getByRole("button", { name: SESSION_ACTION_LABELS.reconectar }).click();
-    await expect.poll(() => connection(l!), { timeout: 10_000 }).toBe("pronto");
+    // Na queda, a tela segue conectada, sem o Reconectar; a religação dos 3 s acorda o SW de verdade.
+    expect(await sessionLines(l!)).toEqual(expectedLines(SESSION_TEXTS.conectado.nenhum));
+    expect(await l!.panel.getByRole("button", { name: SESSION_ACTION_LABELS.reconectar }).count()).toBe(0);
+    await expect.poll(() => connection(l!), { timeout: 15_000 }).toBe("pronto");
     await expect.poll(() => sessionLines(l!)).toEqual(expectedLines(SESSION_TEXTS.conectado.nenhum));
     expect(await l!.worker.evaluate(() => (globalThis as unknown as { __trampoMarca?: number }).__trampoMarca)).toBeUndefined();
     expect(l!.ctx.serviceWorkers().filter((w) => w.url().startsWith(`${ORIGIN}/`))).toEqual([l!.worker]);

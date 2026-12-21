@@ -20,9 +20,11 @@ import {
   AVALIANDO_TETO_MS,
   analysisControl,
   feedbackView,
+  panelView,
   parseWorkerMessage,
   reducePanel,
   sessionActions,
+  silentReconnect,
   type BloqueioAnalise,
   type PanelAction,
   type PanelState,
@@ -426,6 +428,8 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     { type: "reconectar" },
     // F1-EXT-11 (ADR-025 §6.8 D34): a religação automática, que o App manda só depois da espera.
     { type: "religar" },
+    // HITL-066 2ª rodada (ADR-025 §6.9 D37): a confirmação do "Analisar" guardado.
+    { type: "pendente_enviado" },
     msg({ kind: "ready", protocolVersion: 1, envio: true }),
     // F1-EXT-10 (ADR-025 §6.7 D32): os cliques da avaliação, as respostas do SW e o teto.
     { type: "avaliar", agreement: "concordo", reason: null, agora: 10 },
@@ -473,7 +477,8 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     expect(enviando.length).toBeGreaterThan(0);
     for (const s of enviando) {
       const label = JSON.stringify({ ...s, analise: s.analise.estado });
-      expect(s.conexao, label).toBe("pronto");
+      // Fora da conexão pronta, só o "Analisar" guardado na religação silenciosa (ADR-025 §6.9 D37).
+      expect(s.conexao === "pronto" || s.pendente !== null, label).toBe(true);
       expect(s.api, label).toBe(true);
       expect(s.consentimento, label).toBe(true);
       expect(s.sessao?.autenticado, label).toBe(true);
@@ -484,12 +489,28 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     // A busca passa pelo envio com o progresso na tela e pelo erro local do teto.
     expect(enviando.some((s) => s.analise.estado === "andamento")).toBe(true);
     expect(reachable().some((s) => s.analise.estado === "erro" && s.analise.error.requestId === null)).toBe(true);
+    // E pelo pedido guardado com a porta caída e com a porta nova (D37).
+    expect(enviando.some((s) => s.pendente !== null && s.conexao === "desconectado")).toBe(true);
+    expect(enviando.some((s) => s.pendente !== null && s.conexao === "pronto")).toBe(true);
+  });
+
+  test("o pedido guardado só existe com o enviando, e o relatório herdado só com o relatório na tela, sem oferta (ADR-025 §6.9 D37 e D38)", () => {
+    const states = reachable();
+    expect(states.filter((s) => s.pendente !== null && s.enviandoDesde === null)).toStrictEqual([]);
+    // O pedido só existe com a captura pronta: a captura diferente o descarta (o keepsPending não confere a captura).
+    expect(states.filter((s) => s.pendente !== null && s.captura.estado !== "pronto")).toStrictEqual([]);
+    expect(states.filter((s) => s.herdada && s.analise.estado !== "concluida")).toStrictEqual([]);
+    expect(states.filter((s) => s.herdada && feedbackView(s)?.oferta === true)).toStrictEqual([]);
+    expect(states.filter((s) => s.religando && s.conexao === "desconectado")).toStrictEqual([]);
+    expect(states.some((s) => s.herdada)).toBe(true);
+    expect(states.some((s) => s.religando)).toBe(true);
   });
 
   test("só o clique que a tela oferece liga o enviando: nenhuma mensagem, tique nem outro clique", () => {
     let ligou = 0;
     for (const s of reachable()) {
-      const controle = analysisControl(s);
+      // O que a tela oferece: na religação silenciosa, a tela de antes da queda (ADR-025 §6.9 D36).
+      const controle = analysisControl(panelView(s));
       for (const action of ACTIONS) {
         const depois = reducePanel(s, action);
         if (s.enviandoDesde !== null || depois.enviandoDesde === null) continue;
@@ -535,7 +556,11 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     const violacoes: string[] = [];
     for (const s of reachable()) {
       for (const action of ACTIONS) {
-        const aceito = (action.type === "reconectar" && canReconnect(s)) || (action.type === "religar" && autoReconnectDelay(s) !== null);
+        // O "Analisar" que a tela oferece com a porta caída também religa (ADR-025 §6.9 D37).
+        const oferta = analysisControl(panelView(s));
+        const analisouCaido =
+          action.type === "analisar" && s.conexao === "desconectado" && silentReconnect(s) && oferta !== null && oferta !== "aviso" && oferta.bloqueio === null && oferta.mode === action.mode;
+        const aceito = (action.type === "reconectar" && canReconnect(s)) || (action.type === "religar" && autoReconnectDelay(s) !== null) || analisouCaido;
         const geracao = reducePanel(s, action).geracao;
         if (geracao !== s.geracao + (aceito ? 1 : 0)) violacoes.push(`${JSON.stringify({ ...s, analise: s.analise.estado })} ${action.type}: ${s.geracao} -> ${geracao}`);
         if (aceito) reconexoes += 1;

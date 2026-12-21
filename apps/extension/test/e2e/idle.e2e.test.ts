@@ -20,6 +20,8 @@ interface Sample {
 }
 
 const CONNECTION = `document.querySelector("[data-connection]")?.getAttribute("data-connection") ?? null`;
+/** O texto inteiro da tela: na religação silenciosa, o mesmo de antes da queda. */
+const TEXT = `document.querySelector("main")?.innerText ?? null`;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("painel ocioso no build de produção (F1-EXT-11)", () => {
@@ -62,8 +64,12 @@ describe("painel ocioso no build de produção (F1-EXT-11)", () => {
     const [sw] = await browser.workers();
     // O encerramento pelo alvo, no nível do navegador: nenhum depurador se anexa ao SW.
     await browser.send("Target.closeTarget", { targetId: sw!.targetId });
+    const antes = await browser.evaluate<string | null>(panel, TEXT);
     await expect.poll(() => browser.evaluate<string | null>(panel, CONNECTION), { timeout: 5_000, interval: 100 }).toBe("desconectado");
+    // A queda não aparece na tela (ADR-025 §6.9 D36): o mesmo texto, sem o Reconectar.
+    expect(await browser.evaluate<string | null>(panel, TEXT)).toBe(antes);
     await expect.poll(() => browser.evaluate<string | null>(panel, CONNECTION), { timeout: 15_000 }).toBe("pronto");
+    expect(await browser.evaluate<string | null>(panel, TEXT)).toBe(antes);
     expect((await browser.workers()).map((w) => w.attached)).toEqual([false]);
   });
 });
