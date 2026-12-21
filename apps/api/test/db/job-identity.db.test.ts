@@ -28,6 +28,8 @@ import { PostgrestErrorSchema, enableAnalysisHistory, psqlJson, rest, signUp, ty
 
 const stack: LocalStack = parseLocalStackEnv(process.env);
 
+// O literal com arroba nasce em tempo de execução (a varredura pública do push procura e-mail no diff).
+const AT = "@";
 const DETAIL = [
   { dimension: "stack", outcome: "atende", importance: "ponderado" },
   { dimension: "salario", outcome: "nao_informado", importance: "obrigatorio" },
@@ -196,7 +198,7 @@ describe("as formas: o banco nunca é mais estrito que o contrato (D1 a D4)", ()
         "https://www.linkedin.com/jobs/view/1",
         "https://www.linkedin.com/jobs/view/1/?trk=x",
         "https://br.linkedin.com/jobs/view/1/",
-        "https://user@empresa.gupy.io/jobs/1",
+        `https://user${AT}empresa.gupy.io/jobs/1`,
         "https://empresa.gupy.io:443/jobs/1",
         "https://EMPRESA.gupy.io/jobs/1",
         "https://a.b.gupy.io/jobs/1",

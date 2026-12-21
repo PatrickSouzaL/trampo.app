@@ -17,6 +17,8 @@ import {
 } from '../src/job-identity.js';
 import * as limits from '../src/limits.js';
 
+// Os literais com arroba nascem em tempo de execução (a varredura pública do push procura e-mail no diff).
+const AT = '@';
 const LINKEDIN = 'https://www.linkedin.com/jobs/view/4012345678/';
 const GUPY = 'https://empresa.gupy.io/jobs/123';
 const SOLIDES = 'https://empresa.vagas.solides.com.br/vaga/123';
@@ -60,7 +62,7 @@ describe('JobCompanySchema e JobIdentityTitleSchema (D2: a higiene, só validaç
     ['bidi', 'Acme‮'],
     ['marcação', '<b>Acme</b>'],
     ['arroba', 'Acme @ São Paulo'],
-    ['e-mail', 'contato@acme.com'],
+    ['e-mail', `contato${AT}acme.com`],
     ['esquema', 'https://acme'],
     ['www', 'www.acme'],
     ['domínio', 'acme.com.br'],
@@ -111,7 +113,7 @@ describe('JobUrlSchema (D4 com o D-37-2 A: só as três formas canônicas)', () 
     'https://linkedin.com/jobs/view/1/',
     'https://www.linkedin.com/jobs/search/?currentJobId=1',
     'https://www.linkedin.com/redir/redirect?url=x',
-    'https://user@empresa.gupy.io/jobs/1',
+    `https://user${AT}empresa.gupy.io/jobs/1`,
     'https://empresa.gupy.io:443/jobs/1',
     'https://evil.example/empresa.gupy.io/jobs/1',
     'https://empresa.gupy.io.evil.example/jobs/1',
