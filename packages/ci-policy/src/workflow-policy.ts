@@ -90,11 +90,12 @@ export const DEPLOY_POLICY = Object.freeze({
  * A exceção nomeada do job `e2e-csp` (ADR-019, emenda da sessão 50; condições E-1 a E-5): o E2E da CSP com o Edge da
  * imagem. O `xvfb-run` só nele e só com o comando exato do teste, e a versão do navegador conferida antes. Todo o resto
  * da política continua valendo nele. Desde a sessão 53 (HITL-063) ele é obrigatório no ruleset e o `deploy` o espera.
+ * Desde a sessão 56, o mesmo passo roda também a prova da ociosidade do painel (o driver por pipe, sem depurador no SW).
  */
 export const E2E_CSP_POLICY = Object.freeze({
   job: "e2e-csp",
   versionCheck: 'node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"',
-  testCommand: "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts",
+  testCommand: "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts",
 });
 
 type Doc = Readonly<Record<string, unknown>>;

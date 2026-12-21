@@ -39,10 +39,13 @@ interface Reply {
 
 export async function launchPipe(extDir: string): Promise<PipeBrowser> {
   if (browserPath === undefined) throw new Error("Defina TRAMPO_E2E_BROWSER com o caminho do Edge ou do Chrome.");
+  // O perfil descartável no temporário do sistema (no CI, o da VM), apagado no `close`. O `--no-sandbox` é o mesmo que o
+  // Playwright passa por padrão nos outros E2E: o sandbox do Chromium depende do namespace de usuário, que a imagem do
+  // runner pode restringir (ADR-019, emenda da sessão 56).
   const profile = mkdtempSync(join(tmpdir(), "trampo-e2e-pipe-"));
   const child: ChildProcess = spawn(
     browserPath,
-    ["--headless", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "about:blank"],
+    ["--headless", "--no-sandbox", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "about:blank"],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
   const toBrowser = child.stdio[3] as Writable;

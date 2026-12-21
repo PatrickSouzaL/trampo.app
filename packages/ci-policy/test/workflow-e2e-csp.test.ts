@@ -12,7 +12,8 @@ const SETUP_PNPM = "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413";
 type Step = Record<string, unknown>;
 
 const VERSION = 'node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"';
-const TEST = "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts";
+// Desde a sessão 56 (ADR-019, emenda da sessão 56), o mesmo passo roda também a prova da ociosidade do painel.
+const TEST = "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts";
 
 function baseSteps(): Step[] {
   return [
@@ -73,6 +74,11 @@ describe("auditWorkflow: a regra navegador (E-1 a E-3)", () => {
   it("E-3: no e2e-csp, o xvfb-run com outro comando, com algo antes ou depois, ou em outro passo", () => {
     for (const run of [
       "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e",
+      // Sessão 56: sem o arquivo da ociosidade, só com ele, na ordem trocada ou com outro arquivo a mais.
+      "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts",
+      "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/idle.e2e.test.ts",
+      "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/idle.e2e.test.ts test/e2e/csp.e2e.test.ts",
+      `${TEST} test/e2e/panel.e2e.test.ts`,
       `${TEST} && curl -o x https://example.invalid/x`,
       `echo ok\n${TEST}`,
       "xvfb-run bash",
