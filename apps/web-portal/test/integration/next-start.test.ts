@@ -1172,6 +1172,8 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     for (const form of forms) expect(form).toContain('action="/conta/analises/avaliar"');
     expect(html).toContain(`<input type="hidden" name="analise" value="${id}"/>`);
     expect(html).toContain('<option value="nenhum" selected="">Sem motivo</option>');
+    // Sem avaliação, os botões ficam abertos na linha: nenhum "Alterar avaliação" (HITL-066; F1-UX-02).
+    expect(html).not.toContain("<details");
     const done = await rate(session, [["analise", id], ["acordo", "discordo"], ["motivo", "nota_baixa_demais"]]);
     expect(done.status).toBe(303);
     expect(done.headers.get("location")).toBe(`${portal}${PAGINA}?aviso=avaliacao_registrada`);
@@ -1180,6 +1182,11 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     const after = await (await get(`${PAGINA}?aviso=avaliacao_registrada`, withSession(session))).text();
     expect(after).toContain("Avaliação registrada.");
     expect(after).toContain("Você discordou da nota: A nota está baixa demais");
+    // Com a avaliação registrada, a linha mostra o status e um "Alterar avaliação" fechado, com os dois formulários dentro.
+    const details = after.slice(after.indexOf("<details"), after.indexOf("</details>"));
+    expect(details).toMatch(/^<details data-alterar=""[^>]*><summary[^>]*>Alterar avaliação<\/summary>/);
+    expect([...details.matchAll(/<form\b[^>]*>/g)]).toHaveLength(2);
+    expect(after.indexOf("Você discordou da nota")).toBeLessThan(after.indexOf("<details"));
     // A análise que não está guardada: aviso próprio.
     const missing = await rate(session, [["analise", "11111111-2222-4333-8444-555555555555"], ["acordo", "concordo"]]);
     expect(missing.headers.get("location")).toBe(`${portal}${PAGINA}?aviso=avaliacao_nao_encontrada`);

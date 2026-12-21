@@ -135,7 +135,17 @@ export default async function Analises({ searchParams }: PageProps<"/conta/anali
                     <p data-avaliacao={row.avaliacao?.acordo ?? "nenhuma"} className="mb-2 text-xs font-medium">
                       {row.avaliacao?.texto ?? HISTORY_PAGE_TEXTS.semAvaliacao}
                     </p>
-                    <RateForms row={row} cursor={view.cursor} />
+                    {/* Com a avaliação registrada, só o status e o "Alterar avaliação" nativo, sem JS (HITL-066; F1-UX-02). */}
+                    {row.avaliacao === null ? (
+                      <RateForms row={row} cursor={view.cursor} />
+                    ) : (
+                      <details data-alterar="" className="text-xs">
+                        <summary className="link cursor-pointer">{HISTORY_PAGE_TEXTS.alterarAvaliacao}</summary>
+                        <div className="mt-2">
+                          <RateForms row={row} cursor={view.cursor} />
+                        </div>
+                      </details>
+                    )}
                   </td>
                   <td className="px-4 py-4 font-mono text-xs break-all text-muted">{row.id}</td>
                 </tr>

@@ -142,7 +142,11 @@ describe("o histórico das análises (ADR-031 §7.10)", () => {
     expect(await tab.page.locator(`tr[data-analise="${target}"] [data-avaliacao]`).textContent()).toBe(HISTORY_PAGE_TEXTS.concordou);
     // A 2ª avaliação volta ao mesmo endereço: parte da página sem aviso, para a navegação do 303 ser visível.
     await tab.page.goto(`${stack.portal}/conta/analises`);
-    await submit(() => tab.page.locator(`tr[data-analise="${target}"]`).getByRole("button", { name: HISTORY_PAGE_TEXTS.discordo }).click());
+    // Com a avaliação registrada, os botões ficam atrás do "Alterar avaliação" (HITL-066; F1-UX-02): fechados, não se clicam.
+    const avaliada = tab.page.locator(`tr[data-analise="${target}"]`);
+    expect(await avaliada.getByRole("button", { name: HISTORY_PAGE_TEXTS.discordo }).isVisible()).toBe(false);
+    await avaliada.getByText(HISTORY_PAGE_TEXTS.alterarAvaliacao).click();
+    await submit(() => avaliada.getByRole("button", { name: HISTORY_PAGE_TEXTS.discordo }).click());
     expect(await tab.page.locator(`tr[data-analise="${target}"] [data-avaliacao]`).textContent()).toBe(HISTORY_PAGE_TEXTS.discordou);
     expect(feedbackPosts().map((request) => JSON.parse(request.body) as unknown)).toEqual([
       { agreement: "concordo", reason: null },

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 
 import { FORM_OPTIONS, type CriteriaField, type FormValues } from "../../../server/criteria-form";
-import { FIELD_LABELS, OPTION_LABELS } from "../../../server/criteria-labels";
+import { FIELD_LABELS, IMPORTANCE_HELP, OPTION_LABELS } from "../../../server/criteria-labels";
 import { CRITERIA_FIELD_ERRORS } from "../../../server/notices";
 
 interface FormProps {
@@ -118,6 +118,21 @@ export function CriteriaForm({ values, fields }: FormProps) {
           ))}
         </ul>
       ) : null}
+
+      {/* A ajuda curta da importância (HITL-066; F1-UX-02): texto fixo do catálogo, sem nenhum valor do usuário. */}
+      <section aria-labelledby="ajuda-importancia" data-ajuda="importancia" className="card flex flex-col gap-2">
+        <h2 id="ajuda-importancia" className="section-title">
+          Como a importância pesa na nota
+        </h2>
+        <ul className="flex flex-col gap-1 text-sm text-muted">
+          {IMPORTANCE_HELP.map(([nivel, efeito]) => (
+            <li key={nivel}>
+              <span className="font-semibold text-ink">{nivel}:</span> {efeito}
+            </li>
+          ))}
+        </ul>
+        <p className="hint">Ao ligar salário, localização, idiomas ou benefícios, a importância começa em “Conta médio (peso 3)”.</p>
+      </section>
 
       <Group id="stack" title="Stack" hint="Uma tecnologia por linha. As obrigatórias pesam na nota; uma eliminatória presente derruba a vaga.">
         <Section field="stack" fields={fields}>
