@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
+import { JobCompanySchema, JobIdentityTitleSchema, JobUrlSchema, ScoreDetailSchema } from './job-identity.js';
 import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
 import { uniqueArray } from './primitives.js';
 import { UserCriteriaSchema } from './user-criteria.js';
@@ -58,13 +59,21 @@ export type AccountDeleteRequest = z.infer<typeof AccountDeleteRequestSchema>;
 export const AccountDeleteResultSchema = z.enum(['excluida', 'ja_excluida', 'login_antigo']);
 export type AccountDeleteResult = z.infer<typeof AccountDeleteResultSchema>;
 
-/** Uma linha de `analyses` na exportação: o registro mínimo (sem texto, título nem empresa da vaga) e sem o dono. */
+/**
+ * Uma linha de `analyses` na exportação: o registro mínimo, sem o texto da vaga e sem o dono; o resumo da nota, a
+ * empresa, o cargo e a URL canônica só com o aceite da identificação (ADR-037).
+ */
 export const ExportedAnalysisSchema = z.strictObject({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
   decisionPath: DecisionPathSchema,
   verdict: VerdictSchema,
   score: z.int().min(0).max(100),
+  /** ADR-037 (fatia 1): opcionais até a API gravar e ler as colunas (fatia 3), quando viram obrigatórios na saída. */
+  scoreDetail: ScoreDetailSchema.nullable().optional(),
+  jobCompany: JobCompanySchema.nullable().optional(),
+  jobTitle: JobIdentityTitleSchema.nullable().optional(),
+  jobUrl: JobUrlSchema.nullable().optional(),
 });
 export type ExportedAnalysis = z.infer<typeof ExportedAnalysisSchema>;
 
@@ -124,7 +133,10 @@ export const AccountAnalysesCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,16
 export const AccountAnalysesQuerySchema = z.strictObject({ cursor: AccountAnalysesCursorSchema.optional() });
 export type AccountAnalysesQuery = z.infer<typeof AccountAnalysesQuerySchema>;
 
-/** Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto, o título nem a empresa. */
+/**
+ * Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto da vaga; o resumo da nota
+ * (só enums), a empresa, o cargo e a URL canônica só com o aceite da identificação (ADR-037, SR-35).
+ */
 export const AccountAnalysisItemSchema = z.strictObject({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
@@ -137,6 +149,11 @@ export const AccountAnalysisItemSchema = z.strictObject({
       reason: z.enum(['nota_alta_demais', 'nota_baixa_demais', 'fato_extraido_errado', 'veredito_errado', 'outro']).nullable(),
     })
     .nullable(),
+  /** ADR-037 (fatia 1): opcionais até a API gravar e ler as colunas (fatia 3), quando viram obrigatórios na saída. */
+  scoreDetail: ScoreDetailSchema.nullable().optional(),
+  jobCompany: JobCompanySchema.nullable().optional(),
+  jobTitle: JobIdentityTitleSchema.nullable().optional(),
+  jobUrl: JobUrlSchema.nullable().optional(),
 });
 export type AccountAnalysisItem = z.infer<typeof AccountAnalysisItemSchema>;
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AnalysisReportSchema } from './analysis-report.js';
 import { PlatformSchema } from './enums.js';
+import { JobIdentitySchema } from './job-identity.js';
 import { JOB_TEXT_MAX_CHARS, JOB_TEXT_MIN_CHARS, JOB_TITLE_MAX_CHARS } from './limits.js';
 import { VersionTagSchema, safeText, truncateCodePoints } from './primitives.js';
 
@@ -23,8 +24,9 @@ export const JobTextSchema = z
 export const ANALYZE_REQUEST_SCHEMA_VERSION = 1 as const;
 
 /**
- * POST /v1/analyze (extensão -> API). Minimização: NÃO trafega URL da página
- * (sem histórico de navegação, sem superfície de SSRF) nem dado de perfil.
+ * POST /v1/analyze (extensão -> API). Minimização: NÃO trafega URL crua da página
+ * (sem superfície de SSRF; a API nunca busca a URL) nem dado de perfil. A `identificacao`
+ * (ADR-037) só vai com o histórico ligado na versão nova do aceite (SR-35), já canônica.
  * Sem `userId`: o usuário vem do JWT.
  */
 export const AnalyzeJobRequestSchema = z.strictObject({
@@ -45,6 +47,8 @@ export const AnalyzeJobRequestSchema = z.strictObject({
   }),
   /** "aprofundada" ignora o curto-circuito da Camada 1 (botão "Reanalisar com IA"). */
   mode: z.enum(['auto', 'aprofundada']),
+  /** A empresa e a URL canônica para o histórico (ADR-037 D5). Opcional: a extensão só a manda na fatia 4. */
+  identificacao: JobIdentitySchema.optional(),
 });
 export type AnalyzeJobRequestInput = z.input<typeof AnalyzeJobRequestSchema>;
 export type AnalyzeJobRequest = z.output<typeof AnalyzeJobRequestSchema>;

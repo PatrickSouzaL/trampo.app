@@ -24,6 +24,12 @@ export const HTTP_BODY_MAX_BYTES = 65_536;
 
 export const JOB_TITLE_MAX_CHARS = 200;
 
+/** A empresa da vaga no histórico, lida do DOM (ADR-037 D2), em code points. O banco confere o mesmo teto. */
+export const JOB_COMPANY_MAX_CHARS = 120;
+
+/** O cargo da vaga no histórico, o `title` do relatório (ADR-037 D3), em code points. O banco confere o mesmo teto. */
+export const JOB_IDENTITY_TITLE_MAX_CHARS = 160;
+
 /** Teto numérico para salários (anti-absurdo; JSON não carrega Infinity, mas carrega 1e308). */
 export const SALARY_MAX = 10_000_000;
 
