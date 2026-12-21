@@ -2,6 +2,7 @@
 // revalidado com Zod antes de mudar o estado (ADR-001 §5.0, item 6); mensagem fora do contrato derruba
 // a porta e nada dela é renderizado. O painel nunca recebe o texto da vaga (ADR-024 D4). O estado é
 // o redutor puro de src/panel (ADR-025 D3); aqui só a ligação com a porta, o relógio, a espera da religação e o layout.
+// A tela é a `panelView` (ADR-025 §6.9 D36): na religação silenciosa, a de antes da queda, sem aviso.
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { browser } from "wxt/browser";
 
@@ -23,8 +24,11 @@ import {
   autoReconnectDelay,
   canReconnect,
   feedbackView,
+  panelView,
   parseWorkerMessage,
+  pendingAnalysis,
   reducePanel,
+  silentReconnect,
   type PanelState,
 } from "../../panel/panel-state";
 import { ANALYZE_LABELS, SESSION_ACTION_LABELS, describeCapture, describeConnection } from "../../panel/texts";
@@ -32,14 +36,15 @@ import { AnalyzeButton, Consent, ErrorNotice, Feedback, Progress, Report, Sendin
 import { Session } from "./Session";
 
 type Port = ReturnType<typeof browser.runtime.connect>;
-type Post = (message: PanelToWorker) => void;
+/** `true` quando a mensagem saiu por uma porta viva. */
+type Post = (message: PanelToWorker) => boolean;
 
 function PasteForm({ post }: { post: Post }) {
   const [texto, setTexto] = useState("");
   const colar = (event: FormEvent): void => {
     event.preventDefault();
-    post({ kind: "colar", texto: texto.slice(0, PASTE_MAX_UTF16) });
-    setTexto("");
+    // Com a porta caída, o texto fica no campo para o usuário mandar de novo (ADR-025 §6.9 D36).
+    if (post({ kind: "colar", texto: texto.slice(0, PASTE_MAX_UTF16) })) setTexto("");
   };
   return (
     <form onSubmit={colar}>
@@ -165,7 +170,26 @@ export function App() {
     return () => clearTimeout(timer);
   }, [espera, state.geracao]);
 
-  const post: Post = (message) => portRef.current?.postMessage(message);
+  // O "Analisar" guardado na religação silenciosa sai pela porta nova depois do handshake completo (ADR-025 §6.9 D37),
+  // pelo mesmo critério com que o redutor aceita a confirmação.
+  const pedido = pendingAnalysis(state);
+  useEffect(() => {
+    if (pedido === null) return;
+    portRef.current?.postMessage({ kind: "analisar", mode: pedido });
+    dispatch({ type: "pendente_enviado" });
+  }, [pedido]);
+
+  // Um clique com a porta caída religa já (a mesma `religar`, aceita pelo critério do redutor) e não sai: o usuário
+  // repete na porta nova (D36). O "Analisar" é o único guardado (D37).
+  const post: Post = (message) => {
+    const port = portRef.current;
+    if (port === null) {
+      dispatch({ type: "religar" });
+      return false;
+    }
+    port.postMessage(message);
+    return true;
+  };
   // Os botões da sessão só existem quando o sessionActions os oferece; o redutor confere de novo.
   const entrar = (provedor: AuthProvider): void => {
     dispatch({ type: "entrar", agora: Date.now() });
@@ -178,34 +202,37 @@ export function App() {
   // O painel manda só o modo (ADR-025 §6 D12): o texto, o pedido e o token são do Service Worker.
   const analisar = (mode: AnalysisMode): void => {
     dispatch({ type: "analisar", mode, agora: Date.now() });
-    post({ kind: "analisar", mode });
+    // Na religação silenciosa, o redutor guarda o pedido, e o efeito acima o manda depois do handshake (D37).
+    if (!silentReconnect(state)) post({ kind: "analisar", mode });
   };
   // A avaliação (ADR-025 §6.7 D32): o id vai do relatório na tela, nunca de um campo. Os botões só existem com a oferta
   // do feedbackView (o mesmo critério do redutor), e o clique aceito os tira da tela: o segundo clique não acha botão.
   const avaliar = (agreement: FeedbackAgreement, reason: FeedbackReason): void => {
-    const view = feedbackView(state);
-    if (view === null) return;
+    const avaliacao = feedbackView(state);
+    if (avaliacao === null) return;
     dispatch({ type: "avaliar", agreement, reason, agora: Date.now() });
-    post({ kind: "avaliar", analysisId: view.analysisId, agreement, reason });
+    post({ kind: "avaliar", analysisId: avaliacao.analysisId, agreement, reason });
   };
-  const online = state.conexao === "pronto";
-  const status = describeCapture(state.captura);
+  // A tela: na religação silenciosa, a de antes da queda (D36). O `data-connection` é a conexão real, sem texto.
+  const view = panelView(state);
+  const online = view.conexao === "pronto";
+  const status = describeCapture(view.captura);
   return (
     <main>
       <h1>Trampo</h1>
-      <p data-connection={state.conexao}>{describeConnection(state)}</p>
-      {canReconnect(state) && (
+      <p data-connection={state.conexao}>{describeConnection(view)}</p>
+      {canReconnect(view) && (
         <p>
           <button type="button" onClick={() => dispatch({ type: "reconectar" })}>
             {SESSION_ACTION_LABELS.reconectar}
           </button>
         </p>
       )}
-      <Session state={state} onEntrar={entrar} onSair={sair} />
-      {status !== null && <p data-captura={state.captura.estado}>{status}</p>}
-      {online && state.captura.estado === "falhou" && <PasteForm post={post} />}
-      {online && <AnalysisArea state={state} post={post} onAnalisar={analisar} onAvaliar={avaliar} />}
-      {online && state.consentimento === true && (
+      <Session state={view} onEntrar={entrar} onSair={sair} />
+      {status !== null && <p data-captura={view.captura.estado}>{status}</p>}
+      {online && view.captura.estado === "falhou" && <PasteForm post={post} />}
+      {online && <AnalysisArea state={view} post={post} onAnalisar={analisar} onAvaliar={avaliar} />}
+      {online && view.consentimento === true && (
         <p className="rodape">
           <button type="button" className="secundario" onClick={() => post({ kind: "revogar" })}>
             Retirar o consentimento de envio

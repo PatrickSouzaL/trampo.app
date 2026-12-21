@@ -368,3 +368,7 @@ As 3 fatias num commit só, com TDD por fatia (o teste vermelho pelo motivo cert
 **Sessão 51 (2026-12-15), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47, 49 e 50). Nada muda no código; a P-6 segue.
 
 **Sessão 52 (2026-12-16), o *HITL-QUEUE §HITL-058*:** `contato_configurado` **não** e o D-B0a-1 pela **revisão jurídica primeiro** (as mesmas das sessões 47 e 49 a 51). Nada muda no código; a P-6 segue.
+
+## Emenda da sessão 56 (2026-12-21): o detalhe da nota e a identificação da vaga, só no papel
+
+O *HITL-QUEUE §HITL-067* voltou com `detalhe B` e `identificacao B`. O desenho está no [ADR-037-history-score-detail-and-job-identity](ADR-037-history-score-detail-and-job-identity.md) (**proposto**, aval no *HITL-QUEUE §HITL-068*): quatro colunas novas em `public.analyses` (`score_detail` só com enums, `job_company`, `job_title`, `job_url` saneada), com `check` no banco (o dono grava direto no PostgREST, D2), a mesma RLS, o mesmo teto de 24 h e a mesma retenção de 90 dias, e o envio da extensão só com o histórico ligado na versão vigente do consentimento. Nada muda neste ADR antes do aval.

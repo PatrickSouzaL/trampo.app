@@ -43,14 +43,15 @@ async function login(l: Loaded): Promise<string> {
 }
 
 /**
- * Queda da porta pelo SW parado e a religação automática do painel (ADR-025 §6.8 D34), sem clique: a porta nova acorda
- * um SW novo e refaz o handshake. O caminho do clique em "Reconectar" com o SW de verdade é o cenário 13 do auth-negative.
+ * Queda da porta pelo SW parado e a religação silenciosa do painel (ADR-025 §6.8 D34 e §6.9 D36), sem clique: a tela
+ * fica a mesma, sem o Reconectar, e a porta nova acorda um SW novo e refaz o handshake.
  */
 async function stopAndReconnect(l: Loaded): Promise<void> {
+  const antes = await l.panel.getByRole("button").allInnerTexts();
   await stopWorker(l);
   await expect.poll(() => connection(l)).toBe("desconectado");
-  // Na queda, o único botão da tela é o Reconectar (fora do bloco da sessão), oferecido durante a espera de 3 s.
-  expect(await l.panel.getByRole("button").allInnerTexts()).toEqual([SESSION_ACTION_LABELS.reconectar]);
+  expect(await l.panel.getByRole("button").allInnerTexts()).toEqual(antes);
+  expect(antes).not.toContain(SESSION_ACTION_LABELS.reconectar);
   await expect.poll(() => connection(l), { timeout: 15_000 }).toBe("pronto");
 }
 
