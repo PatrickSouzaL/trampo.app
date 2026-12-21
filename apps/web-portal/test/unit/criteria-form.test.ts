@@ -83,6 +83,20 @@ describe("ida e volta e padrões", () => {
     expect(Object.keys(criteria.redFlagTolerance)).toHaveLength(7);
   });
 
+  it("as seções opcionais desligadas mostram o peso 3 (HITL-066): ligar a seção já faz o critério contar, e desligada nada muda", () => {
+    const values = defaultFormValues();
+    for (const name of ["salary.importance", "location.importance", "languages.importance", "benefits.importance"]) expect(values[name], name).toEqual(["ponderado_3"]);
+    // Os três campos sempre ligados seguem fora do cálculo para quem nunca salvou: mudá-los mudaria a nota de quem salva sem mexer.
+    for (const name of ["workModel.importance", "seniority.importance", "contractType.importance"]) expect(values[name], name).toEqual(["ignorar"]);
+    // Uma seção salva desligada também mostra o peso 3, e continua desligada (null) na volta.
+    const semSalario = { ...fullCriteria(), salary: null };
+    expect(criteriaToForm(semSalario)["salary.importance"]).toEqual(["ponderado_3"]);
+    expect(formToCriteria(criteriaToForm(semSalario))).toEqual({ ok: true, criteria: semSalario });
+    // Ligar a pretensão sem tocar na importância: o critério conta com o peso 3.
+    const ligado = formToCriteria({ ...values, "salary.enabled": ["on"], "salary.minimum": ["5000"] });
+    expect(ligado.ok && ligado.criteria.salary).toEqual({ minimum: 5000, currency: "BRL", period: "mes", importance: { level: "ponderado", weight: 3 } });
+  });
+
   it("formPairs e checkFormPairs: os pares do rascunho voltam aos mesmos valores", () => {
     for (const values of [criteriaToForm(fullCriteria()), defaultFormValues()]) expect(checkFormPairs(formPairs(values))).toEqual(values);
     // As caixas desmarcadas não mandam par nenhum, como no navegador.

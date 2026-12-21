@@ -16,21 +16,25 @@ const TAGGED = IMAGE + ':${GITHUB_SHA}"';
 const BY_DIGEST = IMAGE + '@${digest}"';
 const REGION = '--region="${GCP_REGION}"';
 
+// O token de acesso nasce no passo do auth e vive 10 minutos (ADR-033 §11, sessão 54: o hotfix do §B6).
 const AUTH_INPUTS = {
   workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}",
   service_account: "${{ vars.GCP_DEPLOY_SA }}",
   project_id: "${{ vars.GCP_PROJECT }}",
   create_credentials_file: true,
   cleanup_credentials: true,
+  token_format: "access_token",
+  access_token_lifetime: "600s",
 };
 const GCP_ENV = { GCP_PROJECT: "${{ vars.GCP_PROJECT }}", GCP_REGION: "${{ vars.GCP_REGION }}" };
+// O token efêmero só no env do passo do login, pela saída do passo `auth`; o login explícito é o único caminho do Docker.
+const TOKEN = "${{ steps.auth.outputs.access_token }}";
+const PUBLISH_ENV = { ...GCP_ENV, GCP_ACCESS_TOKEN: TOKEN };
+const LOGIN = 'printf %s "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"';
+const LOGOUT = "trap 'docker logout \"${GCP_REGION}-docker.pkg.dev\" || true' EXIT";
+const PUSH = ["docker tag trampo-api:ci " + TAGGED, "docker push " + TAGGED];
 
-const PUBLISH = [
-  "set -euo pipefail",
-  'gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet',
-  "docker tag trampo-api:ci " + TAGGED,
-  "docker push " + TAGGED,
-].join("\n");
+const PUBLISH = ["set -euo pipefail", LOGOUT, LOGIN, ...PUSH].join("\n");
 
 const DEPLOY = [
   "set -euo pipefail",
@@ -50,8 +54,8 @@ function steps(): Step[] {
     { uses: CHECKOUT, with: { "persist-credentials": false } },
     { uses: SETUP_NODE, with: { "node-version": "24.22.1", "package-manager-cache": false } },
     { run: "docker build --pull -f apps/api/Dockerfile -t trampo-api:ci ." },
-    { uses: AUTH, with: { ...AUTH_INPUTS } },
-    { run: PUBLISH, env: { ...GCP_ENV } },
+    { id: "auth", uses: AUTH, with: { ...AUTH_INPUTS } },
+    { run: PUBLISH, env: { ...PUBLISH_ENV } },
     { run: DEPLOY, env: { ...GCP_ENV } },
   ];
 }
@@ -117,9 +121,12 @@ describe("deploy: o job de referência", () => {
     expect(DEPLOY_POLICY.environment).toBe("production");
     expect(DEPLOY_POLICY.needs).toEqual(NEEDS);
     expect(DEPLOY_POLICY.authAction).toBe("google-github-actions/auth");
+    expect(DEPLOY_POLICY.authStepId).toBe("auth");
     expect(DEPLOY_POLICY.authInputs).toEqual(AUTH_INPUTS);
     expect(DEPLOY_POLICY.stepEnv).toEqual(["GCP_PROJECT", "GCP_REGION", "GCP_WIF_PROVIDER", "GCP_DEPLOY_SA"]);
-    for (const list of [DEPLOY_POLICY.needs, DEPLOY_POLICY.authInputs, DEPLOY_POLICY.stepEnv]) {
+    expect(DEPLOY_POLICY.tokenEnv).toEqual({ name: "GCP_ACCESS_TOKEN", value: TOKEN });
+    expect(DEPLOY_POLICY.registryLogin).toBe(LOGIN);
+    for (const list of [DEPLOY_POLICY.needs, DEPLOY_POLICY.authInputs, DEPLOY_POLICY.stepEnv, DEPLOY_POLICY.tokenEnv]) {
       expect(Object.isFrozen(list)).toBe(true);
     }
   });
@@ -195,13 +202,13 @@ describe("deploy: a action de autenticação (condições 10 e 14)", () => {
   });
 
   it("recusa o auth por tag", () => {
-    expect(audit(withStep(4, { uses: "google-github-actions/auth@v3", with: { ...AUTH_INPUTS } }))).toEqual([
+    expect(audit(withStep(4, { id: "auth", uses: "google-github-actions/auth@v3", with: { ...AUTH_INPUTS } }))).toEqual([
       "action_sem_sha@jobs.deploy.steps[4]",
     ]);
   });
 
   it("recusa a chave de conta de serviço (credentials_json) como segredo", () => {
-    const step = { uses: AUTH, with: { ...AUTH_INPUTS, credentials_json: "x" } };
+    const step = { id: "auth", uses: AUTH, with: { ...AUTH_INPUTS, credentials_json: "x" } };
     expect(audit(withStep(4, step))).toEqual(["segredo@jobs.deploy.steps[4]", "implantacao@jobs.deploy.steps[4]"]);
   });
 
@@ -210,13 +217,103 @@ describe("deploy: a action de autenticação (condições 10 e 14)", () => {
     ["sem o provedor", { ...AUTH_INPUTS, workload_identity_provider: undefined }],
     ["com o provedor literal", { ...AUTH_INPUTS, workload_identity_provider: "projects/1/locations/global/workloadIdentityPools/x/providers/y" }],
     ["com outra conta", { ...AUTH_INPUTS, service_account: "${{ vars.OUTRA_SA }}" }],
-    ["com o token de acesso exportado", { ...AUTH_INPUTS, token_format: "access_token" }],
     ["sem limpar a credencial", { ...AUTH_INPUTS, cleanup_credentials: false }],
     ["com o booleano em texto", { ...AUTH_INPUTS, create_credentials_file: "true" }],
     ["com uma entrada a mais", { ...AUTH_INPUTS, audience: "x" }],
+    // ADR-033 §11, condição 19: o token nasce no passo (falha ali, com a causa) e vive 10 minutos, sem delegação.
+    ["sem o token_format (a troca adiada para o credential helper do Docker, o §B6)", { ...AUTH_INPUTS, token_format: undefined }],
+    ["com o token OIDC no lugar do de acesso", { ...AUTH_INPUTS, token_format: "id_token" }],
+    ["sem a vida do token (o padrão de 1 h)", { ...AUTH_INPUTS, access_token_lifetime: undefined }],
+    ["com a vida de 1 h", { ...AUTH_INPUTS, access_token_lifetime: "3600s" }],
+    ["com a vida em número", { ...AUTH_INPUTS, access_token_lifetime: 600 }],
+    ["com escopos a mais", { ...AUTH_INPUTS, access_token_scopes: "https://www.googleapis.com/auth/cloud-platform" }],
+    ["com a delegação de domínio", { ...AUTH_INPUTS, access_token_subject: "x" }],
   ])("recusa as entradas do auth %s", (_label, inputs) => {
-    const step = inputs === undefined ? { uses: AUTH } : { uses: AUTH, with: JSON.parse(JSON.stringify(inputs)) as unknown };
+    const step =
+      inputs === undefined ? { id: "auth", uses: AUTH } : { id: "auth", uses: AUTH, with: JSON.parse(JSON.stringify(inputs)) as unknown };
     expect(audit(withStep(4, step))).toEqual(["implantacao@jobs.deploy.steps[4]"]);
+  });
+
+  it.each([
+    ["sem id", {}],
+    ["com outro id", { id: "gauth" }],
+  ])("recusa o passo do auth %s (a saída do token não chegaria ao login)", (_label, id) => {
+    expect(audit(withStep(4, { ...id, uses: AUTH, with: { ...AUTH_INPUTS } }))).toEqual(["implantacao@jobs.deploy.steps[4]"]);
+  });
+});
+
+describe("deploy: o login do Docker com o token efêmero (ADR-033 §11, condições 17, 18 e 20)", () => {
+  /** O `deploy` de referência com o passo da publicação trocado. */
+  function publishWith(run: string, env: Record<string, unknown> = { ...PUBLISH_ENV }): Record<string, unknown> {
+    return withStep(5, { run, env });
+  }
+
+  it.each([
+    ["com o token na linha de comando", 'docker login --username=oauth2accesstoken --password="$GCP_ACCESS_TOKEN" "${GCP_REGION}-docker.pkg.dev"'],
+    ["com o -p", 'docker login -u oauth2accesstoken -p "$GCP_ACCESS_TOKEN" "${GCP_REGION}-docker.pkg.dev"'],
+    ["com outro host", 'printf %s "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "docker.io"'],
+    ["com outro usuário", 'printf %s "$GCP_ACCESS_TOKEN" | docker login --username=_json_key --password-stdin "${GCP_REGION}-docker.pkg.dev"'],
+    ["com o token de outra variável", 'printf %s "$OUTRO" | docker login --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"'],
+    ["pelo echo", 'echo "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"'],
+    ["numa linha continuada", 'printf %s "$GCP_ACCESS_TOKEN" | docker login \\\n  --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"'],
+    ["com outro comando na mesma linha", LOGIN + " && echo ok"],
+  ])("recusa o login %s", (_label, login) => {
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, login, ...PUSH].join("\n"), { ...GCP_ENV }))).toEqual([
+      "implantacao@jobs.deploy.steps[5]",
+    ]);
+  });
+
+  it("recusa um 2º login para outro registro além do exato (o token mandado para fora)", () => {
+    const leak = 'printf %s "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "registro.example"';
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, LOGIN, leak, ...PUSH].join("\n")))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+  });
+
+  it("recusa também o env do token quando a linha do login não é exata", () => {
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, LOGIN + " && echo ok", ...PUSH].join("\n")))).toEqual([
+      "implantacao@jobs.deploy.steps[5]",
+      "implantacao@jobs.deploy.steps[5].env",
+    ]);
+  });
+
+  it("recusa o push sem o login exato antes dele, no mesmo passo (o anônimo do §B6)", () => {
+    expect(audit(publishWith(["set -euo pipefail", ...PUSH].join("\n"), { ...GCP_ENV }))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, ...PUSH, LOGIN].join("\n")))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+  });
+
+  // Os alvos errados do push também depois do login exato: sem o login, eles cairiam antes, pela falta dele.
+  it.each([
+    ["para outro host", 'docker push "docker.io/x/trampo-api:${GITHUB_SHA}"'],
+    ["de outro projeto", 'docker push "${GCP_REGION}-docker.pkg.dev/outro/trampo/api:${GITHUB_SHA}"'],
+    ["de uma tag que não é o SHA", "docker push " + IMAGE + ':latest"'],
+    ["sem aspas", "docker push ${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/trampo/api:${GITHUB_SHA}"],
+    ["de duas imagens", "docker push " + TAGGED + " " + TAGGED],
+    ["pelo docker image push para outro host", 'docker image push "docker.io/x/y:1"'],
+  ])("recusa, mesmo depois do login exato, o push %s", (_label, push) => {
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, LOGIN, push].join("\n")))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+  });
+
+  it("recusa o configure-docker do registro da região (fora da lista desde a sessão 54), sozinho ou junto do login exato", () => {
+    const helper = 'gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet';
+    expect(audit(withRun(helper))).toEqual(["implantacao@jobs.deploy.steps[6]"]);
+    expect(audit(publishWith(["set -euo pipefail", helper, ...PUSH].join("\n"), { ...GCP_ENV }))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, LOGIN, helper, ...PUSH].join("\n")))).toEqual(["implantacao@jobs.deploy.steps[5]"]);
+  });
+
+  it("aceita o login exato com o env do token no passo da publicação, também indentado (num bloco do shell)", () => {
+    expect(audit(publishWith(PUBLISH))).toEqual([]);
+    expect(audit(publishWith(["set -euo pipefail", LOGIN, ...PUSH].join("\n")))).toEqual([]);
+    expect(audit(publishWith(["set -euo pipefail", LOGOUT, "  " + LOGIN, ...PUSH].join("\n")))).toEqual([]);
+  });
+
+  it.each([
+    ["no passo do deploy, que roda código do repositório", 6, { run: DEPLOY, env: { ...GCP_ENV, GCP_ACCESS_TOKEN: TOKEN } }, [".env"]],
+    ["no passo da publicação sem o login exato", 5, { run: ["set -euo pipefail", ...PUSH].join("\n"), env: { ...PUBLISH_ENV } }, ["", ".env"]],
+    ["com o token federado do auth", 5, { run: PUBLISH, env: { ...GCP_ENV, GCP_ACCESS_TOKEN: "${{ steps.auth.outputs.auth_token }}" } }, [".env"]],
+    ["por vars", 5, { run: PUBLISH, env: { ...GCP_ENV, GCP_ACCESS_TOKEN: "${{ vars.GCP_ACCESS_TOKEN }}" } }, [".env"]],
+    ["literal", 5, { run: PUBLISH, env: { ...GCP_ENV, GCP_ACCESS_TOKEN: "um-token-literal" } }, [".env"]],
+    ["com outro nome", 5, { run: PUBLISH, env: { ...GCP_ENV, TOKEN } }, [".env"]],
+  ])("recusa o token %s", (_label, index, step, suffixes) => {
+    expect(audit(withStep(index, step))).toEqual(suffixes.map((suffix) => `implantacao@jobs.deploy.steps[${String(index)}]${suffix}`));
   });
 });
 
@@ -288,7 +385,7 @@ describe("deploy: o gcloud e o docker push (condição 12)", () => {
     expect(audit(withRun(run))).toEqual(["implantacao@jobs.deploy.steps[6]"]);
   });
 
-  it("aceita o describe com a URL, o configure-docker do registro da região e as linhas continuadas", () => {
+  it("aceita o deploy em linhas continuadas e com o digest literal", () => {
     const run = "gcloud run deploy trampo-api \\\n  --image=" + BY_DIGEST + " \\\n  " + REGION + " \\\n  --quiet";
     expect(audit(withRun(run))).toEqual([]);
     expect(audit(withRun("gcloud run deploy trampo-api\t--image=" + IMAGE + "@sha256:" + "a".repeat(64) + '" ' + REGION))).toEqual([]);
@@ -297,7 +394,7 @@ describe("deploy: o gcloud e o docker push (condição 12)", () => {
   it("aceita aspas simples e duplas com espaço dentro sem quebrar a palavra", () => {
     const run = "x=\"$(gcloud run services describe trampo-api " + REGION + " --format='value(status.url)')\" && echo 'a b'";
     expect(audit(withRun(run))).toEqual([]);
-    expect(audit(withRun('gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet; echo ok | cat'))).toEqual([]);
+    expect(audit(withRun("gcloud run services describe trampo-api " + REGION + " --format='value(status.url)'; echo ok | cat"))).toEqual([]);
   });
 
   it("recusa aspas sem fechar", () => {
@@ -311,8 +408,8 @@ describe("deploy: o gcloud e o docker push (condição 12)", () => {
     expect(audit(withRun("curl -o a https://example.test/a"))).toEqual(["download_sem_hash@jobs.deploy.steps[6]"]);
   });
 
-  it("fora do deploy, todo gcloud e todo push continuam implantacao", () => {
-    for (const run of ["gcloud auth configure-docker \"${GCP_REGION}-docker.pkg.dev\" --quiet", "docker push " + TAGGED, 'docker image push "x:1"']) {
+  it("fora do deploy, todo gcloud, todo push e todo login (até o exato) continuam implantacao", () => {
+    for (const run of ["gcloud auth configure-docker \"${GCP_REGION}-docker.pkg.dev\" --quiet", "docker push " + TAGGED, 'docker image push "x:1"', LOGIN]) {
       expect(rules(auditWorkflow(workflow({ test: plainJob({}, [{ run }]), deploy: deployJob() })))).toEqual([
         "implantacao@jobs.test.steps[0]",
       ]);

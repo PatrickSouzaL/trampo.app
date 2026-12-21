@@ -108,6 +108,9 @@ const FORM_TYPE = /^application\/x-www-form-urlencoded(?:\s*;\s*charset=utf-8)?$
 const DECIMAL = /^(\d{1,8})(?:[.,](\d{1,2}))?$/;
 const WEIGHTED = /^ponderado_([1-5])$/;
 
+/** A importância mostrada numa seção opcional desligada (salário, localização, idiomas e benefícios). */
+const OPTIONAL_SECTION_IMPORTANCE = "ponderado_3";
+
 function importanceOption(importance: CriterionImportance): string {
   return importance.level === "ponderado" ? `ponderado_${importance.weight}` : importance.level;
 }
@@ -118,9 +121,11 @@ export function criteriaToForm(criteria: UserCriteria | null): FormValues {
   const set = (name: string, list: readonly string[]): void => {
     if (list.length > 0) values[name] = list;
   };
+  // A seção desligada mostra o peso 3 (HITL-066; F1-UX-02): o servidor ignora a importância dela (o `formToCriteria` dá
+  // `null` sem o "Usar…"), então nada salvo muda, e ligar a seção já faz o critério contar, sem o "Não conta" silencioso.
   const section = <T extends { readonly importance: CriterionImportance }>(prefix: string, value: T | null | undefined): void => {
     if (value !== null && value !== undefined) set(`${prefix}.enabled`, ["on"]);
-    set(`${prefix}.importance`, [value === null || value === undefined ? "ignorar" : importanceOption(value.importance)]);
+    set(`${prefix}.importance`, [value === null || value === undefined ? OPTIONAL_SECTION_IMPORTANCE : importanceOption(value.importance)]);
   };
 
   set("workModel.accepted", criteria?.workModel.accepted ?? FORM_OPTIONS.workModel);

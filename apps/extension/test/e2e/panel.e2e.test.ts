@@ -418,12 +418,13 @@ describe("sessão no painel de produção, com a porta falsa (ADR-004 D12; CA-14
     await page.close();
   });
 
-  test("Reconectar só aparece na queda da porta e só age no clique: porta nova, hello novo, handshake refeito e a porta antiga ignorada", async () => {
+  test("Reconectar só aparece na queda da porta e age no clique, antes da religação automática: porta nova, hello novo, handshake refeito e a porta antiga ignorada", async () => {
     const page = await fakePanel(l!, ...handshake(DENTRO, PRONTO, true));
     await expect.poll(() => sessionButtons(page)).toEqual([SESSION_ACTION_LABELS.sair]);
     await fall(page);
-    await expect.poll(() => connection(page).innerText()).toBe(describeConnection({ conexao: "desconectado", queda: "porta_fechada" }));
-    // Na queda, o único botão é o Reconectar, e nada reconecta sozinho (condição 3 do [APPSEC]).
+    await expect.poll(() => connection(page).innerText()).toBe(describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 0 }));
+    // Na queda, o único botão é o Reconectar; a religação automática só vem depois de 3 s (ADR-025 §6.8 D34, a
+    // condição 3 do [APPSEC] emendada na sessão 55), então 1 s depois ainda há uma porta só.
     expect(await buttons(page)).toEqual([SESSION_ACTION_LABELS.reconectar]);
     await page.waitForTimeout(1_000);
     expect(await ports(page)).toHaveLength(1);
@@ -453,6 +454,67 @@ describe("sessão no painel de produção, com a porta falsa (ADR-004 D12; CA-14
     await expect.poll(() => sent(page)).toEqual([HELLO, { kind: "sair" }]);
     expect(await sent(page, 0)).toEqual([HELLO]);
     expect(await ports(page)).toHaveLength(2);
+    await page.close();
+  });
+
+  test("a queda da porta religa sozinha em 3 s, 10 s e 30 s até o teto, o handshake completo zera a conta e o Reconectar segue (ADR-025 §6.8 D34)", async () => {
+    const inicio = Date.UTC(2026, 11, 21, 12);
+    const page = await fakePanelWith(l!, (p) => p.clock.install({ time: inicio }), ...handshake(DENTRO, PRONTO, true));
+    await expect.poll(() => sessionButtons(page)).toEqual([SESSION_ACTION_LABELS.sair]);
+    await page.clock.pauseAt(inicio + 60_000);
+    const espera = describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 0 });
+    /** A porta `n` (contando de 1) abre exatamente na espera dada depois da queda da anterior, e manda só o hello. */
+    const abreEm = async (ms: number, n: number): Promise<void> => {
+      await page.clock.runFor(ms - 1);
+      await page.waitForTimeout(200);
+      expect(await ports(page)).toHaveLength(n - 1);
+      await page.clock.runFor(1);
+      await expect.poll(async () => (await ports(page)).length).toBe(n);
+      expect(await sent(page)).toEqual([HELLO]);
+    };
+
+    await fall(page);
+    await expect.poll(() => connection(page).innerText()).toBe(espera);
+    expect(await buttons(page)).toEqual([SESSION_ACTION_LABELS.reconectar]);
+    await abreEm(3_000, 2);
+    // O handshake completo na porta nova zera a conta: a queda seguinte volta à 1ª espera.
+    for (const m of handshake(DENTRO, PRONTO, true)) await emit(page, m);
+    await expect.poll(() => sessionButtons(page)).toEqual([SESSION_ACTION_LABELS.sair]);
+    await fall(page);
+    await abreEm(3_000, 3);
+    // Sem handshake, as esperas crescem.
+    await fall(page);
+    await expect.poll(() => connection(page).innerText()).toBe(espera);
+    await abreEm(10_000, 4);
+    await fall(page);
+    await abreEm(30_000, 5);
+    // O teto: a 4ª queda seguida não religa mais, e o texto volta a pedir o clique.
+    await fall(page);
+    await expect.poll(() => connection(page).innerText()).toBe(describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 3 }));
+    await page.clock.runFor(10 * 60_000);
+    await page.waitForTimeout(200);
+    expect(await ports(page)).toHaveLength(5);
+    expect(await buttons(page)).toEqual([SESSION_ACTION_LABELS.reconectar]);
+    // O Reconectar continua valendo depois do teto: exatamente uma porta nova, com o hello.
+    await page.getByRole("button", { name: SESSION_ACTION_LABELS.reconectar }).click();
+    await expect.poll(async () => (await ports(page)).length).toBe(6);
+    expect(await sent(page)).toEqual([HELLO]);
+    // Nenhuma porta antiga foi derrubada pelo painel: todas caíram do lado do SW.
+    expect((await ports(page)).map((port) => port.dropped)).toEqual([0, 0, 0, 0, 0, 0]);
+    await page.close();
+  });
+
+  test("a resposta inválida nunca religa, nem 10 minutos depois (ADR-025 §6.8 D34)", async () => {
+    const inicio = Date.UTC(2026, 11, 21, 12);
+    const page = await fakePanelWith(l!, (p) => p.clock.install({ time: inicio }));
+    await page.clock.pauseAt(inicio + 60_000);
+    await emit(page, { kind: "ready", protocolVersion: 1 });
+    await expect.poll(() => connection(page).getAttribute("data-connection")).toBe("desconectado");
+    await page.clock.runFor(10 * 60_000);
+    await page.waitForTimeout(200);
+    expect(await ports(page)).toHaveLength(1);
+    expect(await buttons(page)).toEqual([]);
+    expect(await mainText(page)).toMatch(/paramos por segurança/);
     await page.close();
   });
 

@@ -13,6 +13,7 @@ import {
   ENTRANDO_TIQUE_MS,
   INITIAL_PANEL_STATE,
   analyzeBlock,
+  autoReconnectDelay,
   canReconnect,
   logoutUnconfirmed,
   ENVIANDO_TETO_MS,
@@ -423,6 +424,8 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     { type: "desconectou" },
     { type: "recusada" },
     { type: "reconectar" },
+    // F1-EXT-11 (ADR-025 §6.8 D34): a religação automática, que o App manda só depois da espera.
+    { type: "religar" },
     msg({ kind: "ready", protocolVersion: 1, envio: true }),
     // F1-EXT-10 (ADR-025 §6.7 D32): os cliques da avaliação, as respostas do SW e o teto.
     { type: "avaliar", agreement: "concordo", reason: null, agora: 10 },
@@ -525,14 +528,14 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     expect(ligou).toBeGreaterThan(0);
   });
 
-  test("a geração da porta só muda com o Reconectar aceito, e de 1 em 1: nenhuma mensagem, tique ou clique reabre a porta", () => {
+  test("a geração da porta só muda com o Reconectar aceito ou com a religação aceita, e de 1 em 1: nenhuma mensagem, tique ou clique reabre a porta", () => {
     // QA-03 (sessão 41): os mesmos pares estado × ação (cerca de 209 mil); um rótulo de 1,5 KB e um `expect` por par
     // levavam o caso a 5 a 6 s sob a cobertura. A comparação é direta, e o rótulo só nasce para o par que viola.
     let reconexoes = 0;
     const violacoes: string[] = [];
     for (const s of reachable()) {
       for (const action of ACTIONS) {
-        const aceito = action.type === "reconectar" && canReconnect(s);
+        const aceito = (action.type === "reconectar" && canReconnect(s)) || (action.type === "religar" && autoReconnectDelay(s) !== null);
         const geracao = reducePanel(s, action).geracao;
         if (geracao !== s.geracao + (aceito ? 1 : 0)) violacoes.push(`${JSON.stringify({ ...s, analise: s.analise.estado })} ${action.type}: ${s.geracao} -> ${geracao}`);
         if (aceito) reconexoes += 1;
@@ -541,6 +544,15 @@ describe("invariantes do redutor (todos os estados alcançáveis com as ações 
     // As 3 primeiras bastam para o diagnóstico (a lista inteira pode ter milhares de estados de 1,5 KB).
     expect(violacoes.slice(0, 3)).toStrictEqual([]);
     expect(reconexoes).toBeGreaterThan(0);
+  });
+
+  test("o contador da religação fica entre 0 e o teto, e a espera só existe na queda da porta (ADR-025 §6.8 D34)", () => {
+    const states = reachable();
+    expect(states.filter((s) => s.religacoes < 0 || s.religacoes > 3)).toStrictEqual([]);
+    expect(states.filter((s) => autoReconnectDelay(s) !== null && s.queda !== "porta_fechada")).toStrictEqual([]);
+    // A busca passa pelo teto alcançado (a queda sem espera) e pela espera de cada volta.
+    expect(states.some((s) => s.queda === "porta_fechada" && autoReconnectDelay(s) === null)).toBe(true);
+    expect(new Set(states.map(autoReconnectDelay))).toStrictEqual(new Set([null, 3_000, 10_000, 30_000]));
   });
 });
 

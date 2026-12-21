@@ -121,6 +121,7 @@ export const HISTORY_PAGE_TEXTS = Object.freeze({
   colunaAvaliacao: "Sua avaliação",
   colunaCodigo: "Código da análise",
   semAvaliacao: "Sem avaliação",
+  alterarAvaliacao: "Alterar avaliação",
   concordou: "Você concordou com a nota",
   discordou: "Você discordou da nota",
   concordo: "Concordo com a nota",

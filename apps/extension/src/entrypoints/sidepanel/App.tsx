@@ -1,7 +1,7 @@
 // Side Panel. Só texto via React (zero innerHTML, AGENTS §1.3). Tudo o que chega do Service Worker é
 // revalidado com Zod antes de mudar o estado (ADR-001 §5.0, item 6); mensagem fora do contrato derruba
 // a porta e nada dela é renderizado. O painel nunca recebe o texto da vaga (ADR-024 D4). O estado é
-// o redutor puro de src/panel (ADR-025 D3); aqui só a ligação com a porta, o relógio e o layout.
+// o redutor puro de src/panel (ADR-025 D3); aqui só a ligação com a porta, o relógio, a espera da religação e o layout.
 import { useEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { browser } from "wxt/browser";
 
@@ -20,6 +20,7 @@ import {
   ENTRANDO_TIQUE_MS,
   INITIAL_PANEL_STATE,
   analysisControl,
+  autoReconnectDelay,
   canReconnect,
   feedbackView,
   parseWorkerMessage,
@@ -154,6 +155,15 @@ export function App() {
     const timer = setInterval(() => dispatch({ type: "tique", agora: Date.now() }), ENTRANDO_TIQUE_MS);
     return () => clearInterval(timer);
   }, [relogio]);
+
+  // A religação automática (ADR-025 §6.8 D34): só a espera que o redutor oferece, na queda da porta e antes do teto; o
+  // redutor confere de novo. A geração nova (a religação ou o "Reconectar") desarma a espera pendente.
+  const espera = autoReconnectDelay(state);
+  useEffect(() => {
+    if (espera === null) return;
+    const timer = setTimeout(() => dispatch({ type: "religar" }), espera);
+    return () => clearTimeout(timer);
+  }, [espera, state.geracao]);
 
   const post: Post = (message) => portRef.current?.postMessage(message);
   // Os botões da sessão só existem quando o sessionActions os oferece; o redutor confere de novo.

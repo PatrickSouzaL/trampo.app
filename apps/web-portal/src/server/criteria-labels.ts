@@ -66,14 +66,26 @@ export const OPTION_LABELS: {
   },
   tolerances: { ignorar: "Ignorar", alertar: "Só alertar", penalizar: "Tirar pontos", eliminatorio: "Eliminar a vaga" },
   scopes: { somente_obrigatoria: "Só quando a tecnologia é exigida", qualquer_mencao: "Em qualquer menção" },
+  // O efeito de cada nível na nota, com os mesmos valores internos (HITL-066; F1-UX-02): o contrato e a API não mudam.
   importance: {
-    eliminatorio: "Eliminatório (fora disso, a vaga cai)",
-    obrigatorio: "Obrigatório",
-    ponderado_1: "Peso 1",
-    ponderado_2: "Peso 2",
-    ponderado_3: "Peso 3",
-    ponderado_4: "Peso 4",
-    ponderado_5: "Peso 5",
-    ignorar: "Ignorar",
+    eliminatorio: "Eliminatório: sem isso, a vaga é descartada",
+    obrigatorio: "Obrigatório: sem isso, a nota cai muito",
+    ponderado_1: "Conta pouco (peso 1)",
+    ponderado_2: "Conta um pouco (peso 2)",
+    ponderado_3: "Conta médio (peso 3)",
+    ponderado_4: "Conta bastante (peso 4)",
+    ponderado_5: "Conta muito (peso 5)",
+    ignorar: "Não conta na nota",
   },
 });
+
+/**
+ * A ajuda curta da importância (HITL-066; F1-UX-02): os quatro níveis do `CriterionImportanceSchema`, do mais fraco ao
+ * mais forte, com o efeito descrito no contrato. Sem números de penalidade: eles são regra de domínio da API.
+ */
+export const IMPORTANCE_HELP: ReadonlyArray<readonly [nivel: string, efeito: string]> = Object.freeze([
+  ["Não conta na nota", "o item fica fora do cálculo, mesmo marcado."],
+  ["Conta de pouco a muito (peso 1 a 5)", "o item soma na nota, com o peso que você escolher."],
+  ["Obrigatório", "se a vaga não atender, a nota cai muito; se a vaga não disser, cai um pouco e aparece um alerta."],
+  ["Eliminatório", "se a vaga não atender, ela é descartada, qualquer que seja o resto."],
+] as const);

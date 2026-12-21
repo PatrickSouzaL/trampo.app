@@ -42,14 +42,16 @@ async function login(l: Loaded): Promise<string> {
   return String(access);
 }
 
-/** Queda da porta pelo SW parado e o clique em "Reconectar", que acorda um SW novo e refaz o handshake. */
+/**
+ * Queda da porta pelo SW parado e a religação automática do painel (ADR-025 §6.8 D34), sem clique: a porta nova acorda
+ * um SW novo e refaz o handshake. O caminho do clique em "Reconectar" com o SW de verdade é o cenário 13 do auth-negative.
+ */
 async function stopAndReconnect(l: Loaded): Promise<void> {
   await stopWorker(l);
   await expect.poll(() => connection(l)).toBe("desconectado");
-  // Na queda, o único botão da tela é o Reconectar (fora do bloco da sessão), e nada reconecta sozinho (05b-3).
+  // Na queda, o único botão da tela é o Reconectar (fora do bloco da sessão), oferecido durante a espera de 3 s.
   expect(await l.panel.getByRole("button").allInnerTexts()).toEqual([SESSION_ACTION_LABELS.reconectar]);
-  await l.panel.getByRole("button", { name: SESSION_ACTION_LABELS.reconectar }).click();
-  await expect.poll(() => connection(l), { timeout: 10_000 }).toBe("pronto");
+  await expect.poll(() => connection(l), { timeout: 15_000 }).toBe("pronto");
 }
 
 describe("SW parado por CDP, com sessão e com o 302 do login segurado (ADR-004 §4.4, cenário 13)", () => {

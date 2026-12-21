@@ -45,6 +45,7 @@ function hooks(logRejection: (r: RejectReason) => void) {
     extensionBaseUrl: BASE,
     envio: false,
     logRejection,
+    keepAlive: vi.fn(),
     onReady: vi.fn(),
     onPaste: vi.fn(),
     onConsent: vi.fn(),
@@ -102,6 +103,31 @@ describe("handlePanelConnection", () => {
     expect(c.ctx.onPaste).not.toHaveBeenCalled();
     expect(c.port.disconnect).not.toHaveBeenCalled();
     expect(c.rejections).toEqual([]);
+  });
+
+  test("o keepalive só arma no hello da porta confiável, antes do onReady (ADR-025 §6.8 D33)", () => {
+    const c = connect(PANEL_PORT_NAME, { id: ID, url: PANEL_URL });
+    const order: string[] = [];
+    c.ctx.keepAlive.mockImplementation(() => order.push("keepAlive"));
+    c.ctx.onReady.mockImplementation(() => order.push("onReady"));
+    // Nenhuma outra mensagem arma: só o hello.
+    c.deliver({ kind: "colar", texto: "Vaga colada" });
+    c.deliver({ kind: "consentir", versao: CONSENT_VERSION });
+    c.deliver({ kind: "sair" });
+    expect(c.ctx.keepAlive).not.toHaveBeenCalled();
+    c.deliver({ kind: "hello", protocolVersion: 1 });
+    expect(c.ctx.keepAlive).toHaveBeenCalledExactlyOnceWith(c.port);
+    expect(order).toEqual(["keepAlive", "onReady"]);
+  });
+
+  test("a porta recusada nunca arma o keepalive, nem com hello; a mensagem fora da forma também não", () => {
+    const outsider = connect(PANEL_PORT_NAME, { id: ID, url: "https://www.linkedin.com/jobs/view/1/" });
+    outsider.deliver({ kind: "hello", protocolVersion: 1 });
+    expect(outsider.ctx.keepAlive).not.toHaveBeenCalled();
+    const c = connect(PANEL_PORT_NAME, { id: ID, url: PANEL_URL });
+    c.deliver({ kind: "hello", protocolVersion: 2 });
+    expect(c.ctx.keepAlive).not.toHaveBeenCalled();
+    expect(c.port.disconnect).toHaveBeenCalledOnce();
   });
 
   test("o ready leva o envio da composição: true só quando o contexto diz que há API (ADR-025 §6.4 D18)", () => {

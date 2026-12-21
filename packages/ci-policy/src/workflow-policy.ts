@@ -59,16 +59,31 @@ export const DEPLOY_POLICY = Object.freeze({
   environment: "production",
   needs: Object.freeze(["secrets", "quality", "test", "db", "image", "e2e-csp"]),
   authAction: "google-github-actions/auth",
-  /** As entradas exatas da action: os nomes do Google Cloud vêm do Environment, nunca uma chave de conta de serviço. */
+  /** O `id` do passo do `auth`: o login do Docker lê a saída `access_token` por ele (ADR-033 §11). */
+  authStepId: "auth",
+  /**
+   * As entradas exatas da action: os nomes do Google Cloud vêm do Environment, nunca uma chave de conta de serviço. O
+   * token de acesso nasce no próprio passo (um erro de IAM falha ali, com a causa, e não no push) e vive 10 minutos.
+   */
   authInputs: Object.freeze({
     workload_identity_provider: "${{ vars.GCP_WIF_PROVIDER }}",
     service_account: "${{ vars.GCP_DEPLOY_SA }}",
     project_id: "${{ vars.GCP_PROJECT }}",
     create_credentials_file: true,
     cleanup_credentials: true,
+    token_format: "access_token",
+    access_token_lifetime: "600s",
   }),
   /** O `env` dos passos do deploy: só estes nomes, cada um com o valor `${{ vars.<nome> }}`. */
   stepEnv: Object.freeze(["GCP_PROJECT", "GCP_REGION", "GCP_WIF_PROVIDER", "GCP_DEPLOY_SA"]),
+  /** O token efêmero do `auth`: só no `env` do passo do login, com este nome e este valor (ADR-033 §11, condição 18). */
+  tokenEnv: Object.freeze({ name: "GCP_ACCESS_TOKEN", value: "${{ steps.auth.outputs.access_token }}" }),
+  /**
+   * A única forma do login do Docker (condição 17): o token pela entrada padrão, nunca na linha de comando; o usuário
+   * fixo do Artifact Registry; o registro da região. Sem o credential helper, o Docker não cai no anônimo (o §B6).
+   */
+  registryLogin:
+    'printf %s "$GCP_ACCESS_TOKEN" | docker login --username=oauth2accesstoken --password-stdin "${GCP_REGION}-docker.pkg.dev"',
 });
 
 /**
@@ -98,12 +113,13 @@ const HASH_CHECK = /\bsha256sum\s+(?:--check|-c)\b/;
 const DEPLOYMENT = /\bdocker\s+(?:image\s+)?(?:push|login)\b|\bgcloud\b|\s--push\b/;
 
 /**
- * Dentro do `deploy` (ADR-033 D6 item 4): o login do Docker, o `--push` do buildx e a reescrita de uma variável do
- * Google Cloud continuam proibidos; o `gcloud` só pela lista positiva abaixo e o `docker push` só para o Artifact
- * Registry da região, com a tag do SHA.
+ * Dentro do `deploy` (ADR-033 D6 item 4): o `--push` do buildx e a reescrita de uma variável do Google Cloud continuam
+ * proibidos; o `gcloud` só pela lista positiva abaixo, o login do Docker só na forma exata do `registryLogin` (§11) e o
+ * `docker push` só para o Artifact Registry da região, com a tag do SHA, depois desse login.
  */
-const DEPLOY_FORBIDDEN = /\bdocker\s+login\b|\s--push\b|\bGCP_[A-Z_]+=/;
+const DEPLOY_FORBIDDEN = /\s--push\b|\bGCP_[A-Z_]+=/;
 const LINE_CONTINUATION = /\\\n[ \t]*/g;
+const DOCKER_LOGIN = /\bdocker\s+login\b/;
 const DOCKER_PUSH = /\bdocker\s+(?:image\s+)?push\b/g;
 const GCLOUD = /\bgcloud\b/g;
 const PUSH_TARGET = /^"\$\{GCP_REGION\}-docker\.pkg\.dev\/\$\{GCP_PROJECT\}\/[a-z0-9-]+\/[a-z0-9-]+:\$\{GITHUB_SHA\}"$/;
@@ -121,9 +137,11 @@ interface GcloudCommand {
   readonly required: readonly string[];
 }
 
-/** Os únicos `gcloud` do deploy: o login do Docker no registro da região, o deploy por digest e a leitura do serviço. */
+/**
+ * Os únicos `gcloud` do deploy: o deploy por digest e a leitura do serviço. O `auth configure-docker` saiu na sessão 54
+ * (ADR-033 §11): o credential helper deixava o Docker empurrar anônimo quando a personificação falhava (o §B6).
+ */
 const DEPLOY_GCLOUD: readonly GcloudCommand[] = Object.freeze([
-  { path: ["auth", "configure-docker"], target: '"${GCP_REGION}-docker.pkg.dev"', flags: new Map([["--quiet", null]]), required: [] },
   {
     path: ["run", "deploy"],
     target: "trampo-api",
@@ -245,25 +263,42 @@ function auditDeployGate(job: Doc, where: string, out: WorkflowViolation[]): voi
   if (job["env"] !== undefined) out.push({ rule: "implantacao", where: `${where}.env` });
 }
 
-/** O `env` de um passo do deploy: só os nomes do Google Cloud, cada um com o próprio `${{ vars.<nome> }}`. */
-function auditDeployStepEnv(env: unknown, where: string, out: WorkflowViolation[]): void {
-  if (env === undefined) return;
-  const fromVars =
-    isRecord(env) &&
-    Object.entries(env).every(
-      ([name, value]) => DEPLOY_POLICY.stepEnv.includes(name) && value === `\${{ vars.${name} }}`,
-    );
-  if (!fromVars) out.push({ rule: "implantacao", where: `${where}.env` });
+/** As linhas de um `run`, com as continuações juntadas e sem a indentação. */
+function scriptLines(run: string): string[] {
+  return run
+    .replace(LINE_CONTINUATION, " ")
+    .split("\n")
+    .map((line) => line.trim());
 }
 
-/** As entradas do `google-github-actions/auth`: exatamente as do ADR-033, e nunca a chave de conta de serviço. */
-function auditAuthInputs(inputs: Doc, where: string, out: WorkflowViolation[]): void {
+/**
+ * O `env` de um passo do deploy: só os nomes do Google Cloud, cada um com o próprio `${{ vars.<nome> }}`, e o token do
+ * `auth` só no passo que tem o login exato, com o valor exato (ADR-033 §11, condição 18).
+ */
+function auditDeployStepEnv(env: unknown, run: unknown, where: string, out: WorkflowViolation[]): void {
+  if (env === undefined) return;
+  const loginStep = typeof run === "string" && scriptLines(run).includes(DEPLOY_POLICY.registryLogin);
+  const allowed =
+    isRecord(env) &&
+    Object.entries(env).every(
+      ([name, value]) =>
+        (DEPLOY_POLICY.stepEnv.includes(name) && value === `\${{ vars.${name} }}`) ||
+        (loginStep && name === DEPLOY_POLICY.tokenEnv.name && value === DEPLOY_POLICY.tokenEnv.value),
+    );
+  if (!allowed) out.push({ rule: "implantacao", where: `${where}.env` });
+}
+
+/**
+ * O passo do `google-github-actions/auth`: as entradas exatamente as do ADR-033 (o token de 10 minutos do §11) e o `id`
+ * que o login lê; nunca a chave de conta de serviço.
+ */
+function auditAuthStep(step: Doc, inputs: Doc, where: string, out: WorkflowViolation[]): void {
   if ("credentials_json" in inputs) out.push({ rule: "segredo", where });
   const expected: Doc = DEPLOY_POLICY.authInputs;
   const exact =
     Object.keys(inputs).length === Object.keys(expected).length &&
     Object.entries(expected).every(([name, value]) => inputs[name] === value);
-  if (!exact) out.push({ rule: "implantacao", where });
+  if (!exact || step["id"] !== DEPLOY_POLICY.authStepId) out.push({ rule: "implantacao", where });
 }
 
 function auditUses(uses: string, step: Doc, where: string, deploy: boolean, out: WorkflowViolation[]): void {
@@ -275,7 +310,7 @@ function auditUses(uses: string, step: Doc, where: string, deploy: boolean, out:
   const action = match[1] as string;
   const inputs = isRecord(step["with"]) ? step["with"] : {};
   if (deploy && action === DEPLOY_POLICY.authAction) {
-    auditAuthInputs(inputs, where, out);
+    auditAuthStep(step, inputs, where, out);
     return;
   }
   if (!WORKFLOW_POLICY.allowedActions.includes(action)) out.push({ rule: "action_fora_da_lista", where });
@@ -346,11 +381,18 @@ function gcloudAllowed(words: readonly string[]): boolean {
   return command.required.every((name) => seen.has(name));
 }
 
-/** O `run` do deploy: cada `gcloud` pela lista positiva, cada `docker push` só para o registro da região. */
+/**
+ * O `run` do deploy: cada `gcloud` pela lista positiva; o `docker login` só na linha exata (condição 17); cada `docker
+ * push` só para o registro da região e só depois do login exato, no mesmo `run` (condição 20).
+ */
 function deployRunAllowed(run: string): boolean {
   const script = run.replace(LINE_CONTINUATION, " ");
   if (DEPLOY_FORBIDDEN.test(script)) return false;
+  if (scriptLines(run).some((line) => DOCKER_LOGIN.test(line) && line !== DEPLOY_POLICY.registryLogin)) return false;
+  const login = script.indexOf(DEPLOY_POLICY.registryLogin);
   for (const match of script.matchAll(DOCKER_PUSH)) {
+    // Sem o login antes, o Docker empurraria sem credencial: o erro de IAM viraria "Unauthenticated request" (o §B6).
+    if (login === -1 || match.index < login) return false;
     const targets = shellWords(script.slice(match.index + match[0].length));
     if (targets.length !== 1 || !PUSH_TARGET.test(targets[0] as string)) return false;
   }
@@ -385,7 +427,7 @@ function auditStep(step: unknown, where: string, deploy: boolean, e2e: boolean, 
   if (typeof uses === "string" && run === undefined) auditUses(uses, step, where, deploy, out);
   else if (typeof run === "string" && uses === undefined) auditRun(run, where, deploy, e2e, out);
   else out.push({ rule: "passo", where });
-  if (deploy) auditDeployStepEnv(step["env"], where, out);
+  if (deploy) auditDeployStepEnv(step["env"], run, where, out);
 }
 
 function auditJob(job: unknown, name: string, out: WorkflowViolation[]): void {

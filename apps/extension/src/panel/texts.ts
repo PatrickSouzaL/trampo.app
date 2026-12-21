@@ -6,20 +6,24 @@ import type { AnalysisWarning, DecisionPath, DimensionOutcome, ScoreDimension, V
 import type { ApiErrorCode } from "@trampo/contracts/api";
 
 import type { AnalysisMode, AuthProvider, CaptureView, FeedbackReason, FeedbackResult, SessaoErro, SessaoView } from "../messaging/protocol";
-import { logoutUnconfirmed, type AcaoSessao, type AnaliseView, type BloqueioAnalise, type PanelState } from "./panel-state";
+import { autoReconnectDelay, logoutUnconfirmed, type AcaoSessao, type AnaliseView, type BloqueioAnalise, type PanelState } from "./panel-state";
 
 export type Stage = Extract<AnaliseView, { estado: "andamento" }>["etapa"];
 
-export function describeConnection(state: Pick<PanelState, "conexao" | "queda">): string {
+export function describeConnection(state: Pick<PanelState, "conexao" | "queda" | "religacoes">): string {
   switch (state.conexao) {
     case "conectando":
       return "Conectando ao Trampo…";
     case "pronto":
       return "Pronto. Abra uma vaga e clique no ícone do Trampo na barra do navegador para analisá-la.";
     case "desconectado":
-      return state.queda === "resposta_invalida"
-        ? "Recebemos uma resposta fora do formato esperado e paramos por segurança. Feche e abra o painel de novo."
-        : "A conexão com o Trampo caiu. Clique em Reconectar para continuar.";
+      if (state.queda === "resposta_invalida") {
+        return "Recebemos uma resposta fora do formato esperado e paramos por segurança. Feche e abra o painel de novo.";
+      }
+      // A religação automática em curso (ADR-025 §6.8 D34); depois do teto, só o clique.
+      return autoReconnectDelay(state) === null
+        ? "A conexão com o Trampo caiu. Clique em Reconectar para continuar."
+        : "A conexão com o Trampo caiu. Reconectando sozinho em instantes; se preferir, clique em Reconectar.";
   }
 }
 
