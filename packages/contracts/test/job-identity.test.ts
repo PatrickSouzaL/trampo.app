@@ -125,6 +125,7 @@ describe('JobUrlSchema (D4 com o D-37-2 A: só as três formas canônicas)', () 
     `https://empresa.gupy.io/jobs/${'1'.repeat(21)}`,
     `https://${'a'.repeat(64)}.gupy.io/jobs/1`,
     'https://empresa.vagas.solides.com.br/vagas/1',
+    `https://empresa.vagas.solides.com.br/vaga/${'1'.repeat(21)}`,
     'https://vagas.solides.com.br/vaga/1',
     `${GUPY}\n`,
     ` ${GUPY}`,
@@ -207,6 +208,8 @@ describe('ScoreDetailSchema (D1: só enums, no máximo o tamanho do enum das dim
     ['dimensão fora do enum', [entry('cargo')]],
     ['resultado fora do enum', [entry('stack', 'otimo')]],
     ['importância fora do enum', [entry('stack', 'atende', 'peso_5')]],
+    ['dimensão nula', [{ ...entry('stack'), dimension: null }]],
+    ['resultado nulo', [{ ...entry('stack'), outcome: null }]],
     ['não é lista', entry('stack')],
   ])('recusa %s', (_caso, valor) => {
     expect(ScoreDetailSchema.safeParse(valor).success).toBe(false);
