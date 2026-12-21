@@ -1,13 +1,14 @@
-# Próximo passo: retomar a batelada da sessão 54 na Etapa 2 (o painel que cai ao trocar de vaga), depois os ajustes de UX do HITL-066, a Etapa 4 se couber e a Fase 4 completa
+# Próximo passo: fechar o 32º ciclo pelo CI, terminar o F1-OPS-02 (fastify, jose e o next 16.5) e levar a prova da ociosidade ao CI; o HITL-067 se você responder
 
-> **Última entrega, sessão 54 (2026-12-18, interrompida pelo humano no diagnóstico da Etapa 2):** o 31º ciclo fechado (PR #49 em `651d6e4`, os 6 checks verdes); o 1º deploy pelo CI conferido no GitHub (verde na 3ª tentativa, depois de refeito o vínculo do WIF; o HITL-056 fechado pela evidência); o hotfix do login do Docker no `deploy` (`a9ab0f2`, ADR-033 §11, 25 de 25 mutantes mortos); a Etapa 2 parou no diagnóstico, sem nenhum código
+> **Última entrega, sessão 55 (2026-12-21):** o painel que caía aos 30 s parado, provado no Edge e corrigido (o SW vivo enquanto houver painel e a religação limitada, `b19b452`); a UX do portal do HITL-066 (`4bd0db8`); a QA-03 do `session.test.ts` pela causa medida (`cd84f48`); o F1-OPS-02 em parte (`4d6b78d`); o HITL-067 no papel. O detalhe está no `SESSION-LOG.md`.
 
 ## Pendências do humano
 
-- **HITL-037, 32º ciclo (opcional antes da próxima sessão):** o `spike/s1-extraction` já tem o `a9ab0f2` e o commit deste `next-step.md`. Se abrir o PR, confira os **6** checks: o `test` com **9.645** (ci-policy **563**, o resto igual), o `db` com **252** e o `e2e-csp` com 10 passed. No run do `master`, o `deploy` fica em *Waiting*. Se você aprovar, sai o 1º deploy com o login explícito (um erro de IAM passa a falhar no passo do `auth`, com a causa); rejeitar também é seguro. Runbook `publicar-branch-pr.md`.
-- **HITL-056 (opcional, sim/não):** o vínculo antigo do WIF (o `sub` na forma mutável) removido. Ele não faz mais nada, então não tem pressa. Runbook `secret-manager-wif.md` (§B3 e a nota do §B6).
-- **HITL-059 (destravado):** já existe um deploy da API com a B4 desde 2026-12-16 (a 3ª tentativa do `deploy`), então o §2 pode ser feito agora. Runbook `alertas-observabilidade.md` §2.
-- **HITL-066 (2ª rodada):** depois do merge do PR que trouxer as Etapas 2 e 3, confira só os itens mudados. Runbook `validacao-visual-mvp.md`.
+- **HITL-037, 32º ciclo:** abra o PR do `spike/s1-extraction` (runbook `publicar-branch-pr.md`). Confira os **6** checks: o `test` com **9.667** (contratos 820, sonda 30, ci-policy 563, API 4.864, evals 111, extensão **2.475**, portal **804**), o `db` com **252**, o `e2e-csp` com 10 passed e o `image` com o *lockfile* novo. No run do `master`, o `deploy` fica em *Waiting*. Aprovado, é o 1º com o login explícito e leva a API com o `type-provider-zod` 1.0.4. Rejeitado, nada muda.
+- **HITL-066, 2ª rodada (depois do merge e do Vercel):** o painel ocioso, os rótulos dos critérios e o "Alterar avaliação". Runbook `validacao-visual-mvp.md` §7.
+- **HITL-067 (decisão, sem pressa):** o detalhe da nota e o cargo, a empresa e o link no histórico. Runbook: o próprio item na `HITL-QUEUE.md`. A equipe recomenda `detalhe A` e `identificacao A-sessao` (ou `nada`).
+- **HITL-056 (opcional, sim/não):** o vínculo antigo do WIF removido. Runbook `secret-manager-wif.md` (§B3 e a nota do §B6).
+- **HITL-059:** o §2 dos alertas, destravado desde o deploy de 2026-12-16. Runbook `alertas-observabilidade.md` §2.
 - **HITL-046 (E1):** os demais itens do bloco E. Runbook `spike-s3.md`.
 - **HITL-054:** o rascunho da Chrome Web Store (a taxa), quando você sair do modo portfólio. Runbook `loja-extensao.md` §1.
 - **HITL-058:** as variáveis do contato no portal e o D-B0a-1 depois da revisão jurídica. Runbook `privacidade-provedores.md` §3 e §4.
@@ -18,58 +19,56 @@ Responda só com sim/não, conforme/diverge, números, letras e códigos de acha
 ## Próximo prompt
 
 ```text
-HITL-037 (32º ciclo): <PR aberto e mergeado com os 6 checks verdes | ainda não aberto>; deploy do master <aprovado | rejeitado | sem merge>.
+HITL-037 (32º ciclo): <PR aberto e mergeado com os 6 checks verdes | aberto, com falha em: <job> | ainda não aberto>; deploy do master <aprovado | rejeitado | sem merge>.
+HITL-066 2ª rodada: painel2 <conforme | diverge: item>, portal2 <conforme | diverge: item | ainda não>.
+HITL-067: detalhe <A | B | depois>, identificacao <A-sessao | A-persistente | B | nada | depois>.
 HITL-056 vínculo antigo removido: <sim | não | depois>.
 HITL-059: linha_alerta <sem_deploy | ok>, metricas <n>, politicas <n>.
 HITL-058: contato_configurado <sim | não>.
 HITL-054: <pendente | rascunho do Chrome criado>.
 Modo portfólio: mantido.
 Estação: compartilhada (padrão: Portão Híbrido, AGENTS.md §4.5).
-Modo batelada prolongada (Nível Verde/Amarelo): autorizado encadear as Etapas 2 a 4 abaixo em custo zero estrito, sem tocar painéis externos e sem gastar cota de LLM, respeitando o freio de contexto (~75%) para garantir Portão Final e Fase 4 completos.
-Push do spike/s1-extraction: autorizado no fim de cada etapa (depois de git fetch e prepush.sh com "PORTAO: ok").
+Modo batelada prolongada (Nível Verde/Amarelo): autorizado encadear as Etapas 1 a 4 abaixo em custo zero estrito, sem tocar painéis externos e sem gastar cota de LLM, respeitando o freio de contexto (~75%) para garantir o Portão Final e a Fase 4 completos.
+Push do spike/s1-extraction: autorizado no fim de cada etapa (depois de git fetch e do prepush.sh com "PORTAO: ok").
 
-Equipe ([ORCHESTRATOR], [ARCHITECT], [APPSEC], [DEV], [QA_EVALS], [SCRIBE]), sigam o AGENTS.md (Lean DevSecOps, Portão Híbrido §4.5) com checkpoint no STATE.md e commit atômico + push por etapa. Esta sessão RETOMA a batelada da sessão 54, interrompida pelo humano no diagnóstico da Etapa 2 (as Etapas 0 e 1 estão feitas e publicadas; o detalhe está no último bloco do STATE.md e na entrada da sessão 54 do SESSION-LOG.md):
+Equipe ([ORCHESTRATOR], [ARCHITECT], [APPSEC], [DEV], [QA_EVALS], [SCRIBE]), sigam o AGENTS.md (Lean DevSecOps, Portão Híbrido §4.5) com checkpoint no STATE.md e commit atômico + push por etapa. O último bloco do STATE.md (sessão 55) e o cuidado 60 do TRILHAS.md são leitura obrigatória antes da Etapa 1.
 
 ETAPA 0 (curta): sincronização [ORCHESTRATOR] + [SCRIBE]
-- Busca de " (" e `.tmp.drive*`, `git fsck`, `git fetch`, `gh pr list --state all --limit 3` e o PR do 32º ciclo, se existir (pelos logs, com o `ci_counts.py`: o `test` com 9.645, ci-policy 563; o `db` com 252; o `e2e-csp` com 10). Se o `deploy` do master rodou, ler só o nome e a conclusão de cada passo: é o 1º com o login explícito do ADR-033 §11.
-- Ler o último bloco do STATE.md (sessão 54) e os itens F1-EXT-11 e F1-UX-02 do BACKLOG.md. Registrar as respostas acima no cofre antes do código.
+- Busca de " (" e `.tmp.drive*`, `git fsck`, `git fetch`, `gh pr list --state all --limit 3` e o PR do 32º ciclo, se existir. Pelos logs, com o `ci_counts.py`: o `test` com 9.667 (extensão 2.475, portal 804, ci-policy 563), o `db` com 252, o `e2e-csp` com 10 e o `image` verde com o *lockfile* novo. Se o `deploy` do master rodou: o nome e a conclusão de cada passo, e o número de tentativas (o 1º com o login explícito do ADR-033 §11).
+- Registrar no cofre, antes do código, as respostas acima e qualquer divergência entre o prompt e o GitHub (nunca fechar um HITL pela declaração).
 
-ETAPA 2 (retomada): o painel que cai ao trocar de vaga [DEV] + [QA_EVALS] + [APPSEC]
-- O diagnóstico parcial (BACKLOG F1-EXT-11): o painel não faz rede nem loga (CSP connect-src 'none'; todo o trabalho fica no Service Worker), então o Console e a Network do painel ficam vazios em qualquer queda. O `analysis.cancel()` da captura nova não manda nada ao painel, e nada mantém o Service Worker vivo nem religa a porta. Hipótese principal: o MV3 encerra o SW ocioso (~30 s sem eventos; desde o Chrome 114 a porta parada não reinicia o relógio) e a porta cai. O redutor vai para `desconectado`/`porta_fechada` e o relatório some (a área da análise exige a conexão pronta). O clique na vaga seguinte acorda o SW e captura, mas o painel não se religa.
-- 1º PROVAR no Edge (E2E de 1 rodada, em primeiro plano, com a pilha do Supabase parada): o painel aberto com uma captura pronta, mais de 35 s ocioso, e o `data-connection` do painel. ANTES, conferir em `test/e2e/browser.ts`, `test/e2e/cdp-tap.ts` e `test/e2e/support/` se o harness se anexa ao alvo do SW por CDP: isso o manteria vivo e mascararia a queda. Nesse caso, desanexar no teste ou observar o SW sem se anexar. Se a hipótese cair, voltar ao diagnóstico antes de qualquer código (o 2º clique com o painel aberto, a navegação SPA, o `sidePanel.open` com o painel já aberto).
-- Desenho a decidir pelo [ARCHITECT] e auditar pelo [APPSEC], com uma emenda curta no ADR-024 ou no ADR-025 antes do código (Nível Verde se não houver contrato público nem residual novo):
-  (a) O SW se mantém vivo só enquanto houver porta de painel CONFIÁVEL (depois do `hello`), por uma chamada leve de API da extensão (ex.: `browser.runtime.getPlatformInfo()`) a cada ~20 s, parada quando a última porta cai. O protocolo `trampo/sidepanel/v1` não muda, nenhum dado sai, nenhum log de conteúdo, nenhuma permissão nova (nada de `alarms`).
-  (b) A recuperação no painel para a queda que ainda acontecer (o SW reiniciado pelo navegador, a atualização da extensão): religação automática e limitada no `porta_fechada` (teto de tentativas, intervalo crescente, zerado depois de um handshake completo; nunca no `resposta_invalida`), preservando o "sem laço" da condição 3 do 05b-3.
-  (c) Decidir o que acontece com o relatório na tela durante a queda: hoje ele some, porque a área exige a conexão pronta. Mantê-lo visível como "desatualizado", sem reenviar nada, é uma opção de UX a pesar.
-  A alternativa a recusar por escrito, se não for usada: um `ping` do painel pela porta (muda o protocolo).
-- TDD com os testes vermelhos primeiro:
-  - o redutor (o novo estado ou a nova ação);
-  - o módulo do keepalive (só portas confiáveis, a parada no último `onDisconnect`, a falha do ping engolida);
-  - o `background.ts`/`worker-port.ts` (o keepalive só depois do `hello`).
-- Portão da etapa: 100% nas 4 métricas; o `manifest.test.ts` e o `worker-modules-lint.test.ts` verdes; o E2E no Edge com 1 rodada (painel, captura + análise e a prova da ociosidade); a Mutação Direcionada num `mut_panel_idle.py` (um mutante por condição do [APPSEC]).
+ETAPA 1: qualquer queda do CI do 32º ciclo [DEV] + [QA_EVALS]
+- Se um job caiu num pacote que a estação rodou, é a 1ª tarefa (o AGENTS.md §1.5). O candidato mais provável é o `image`: é a 1ª imagem com o `@fastify/type-provider-zod` 1.0.4, que trocou o `main` de "./dist/cjs/index.cjs" para "dist/cjs/index.cjs" e passou a empacotar pelo `.npmignore`. Conferir no log do `image` a varredura da imagem e o `check-image.ts`; se algum arquivo novo do pacote entrou na imagem, tratar pelo `ci-policy`, nunca por exceção solta.
+- Se tudo passou, a etapa só registra os números e segue.
 
-ETAPA 3: ajustes de UX do HITL-066 compatíveis com D-F2-4 e /privacidade [ARCHITECT] + [DEV] + [QA_EVALS]
-- Sem enviar URL, título ou empresa ao servidor (respeitando o D-F2-4 A, o ADR-034, o listing.json e a /privacidade):
-  (a) Rótulos de importância do formulário de critérios claros em PT-BR (os mesmos valores internos no backend e nos contratos), com um texto de ajuda curto. Avaliar um valor inicial útil ao ativar um critério: hoje ele fica em "Ignorar" em silêncio, e uma nota chegou a 14/100 assim.
-  (b) Simplificar a coluna "Sua avaliação" do histórico: não exibir ao mesmo tempo o status já registrado e os botões/seletor como formulário aberto; manter uma ação clara para alterar o voto.
-  (c) No papel, como proposta de HITL, sem migration nem LLM, duas opções para cada pedido: (i) o detalhamento dos critérios que geraram a nota (em memória no painel vs. um resumo sem texto da vaga no histórico); (ii) o cargo, a empresa e o link (só no `storage.local` da extensão vs. uma emenda ao ADR-031/ADR-034, à /privacidade e ao listing.json).
-- Ler antes as asserções de HTML e os localizadores dos E2E (cuidado 59). Portão Híbrido nos pacotes alterados + lint:deps + prepush.sh.
+ETAPA 2: o resto do F1-OPS-02 dentro da quarentena [APPSEC] + [DEV] + [QA_EVALS]
+- A regra é a do ADR-001 §10.2 (emendas das sessões 53 e 55): a data de publicação pelo `npm view <pacote> time` (mais de 14 dias), as notas de versão lidas (T40, por um agente de busca web, para receber só a conclusão) e o `npm view` de dependências, peers, scripts de instalação e proveniência de cada versão (o `trustPolicy: no-downgrade` barra a perda de proveniência).
+- (a) O `fastify` 5.12.7 → 5.12.9 (publicado em 2026-12-11, elegível depois de 2026-12-25; se ainda não for, conferir a 5.12.8, de 2026-11-02) e o `jose` 6.2.12 → 6.3.1 (de 2026-12-08, elegível depois de 2026-12-22). O `jose` está na API e no portal (o verificador de JWT): ler o changelog da 6.3.x com atenção ao `jwtVerify`, ao JWKS remoto e aos algoritmos aceitos, porque é a borda de autenticação (SR do ADR-013). Rodar a API e o portal inteiros, e a Mutação Direcionada só se o código mudar.
+- (b) O `next` 16.4.5 → 16.5.1, só se a etapa (a) couber com folga. O comentário do catálogo explica por que o 16.4.6 ficou de fora (os Route Handlers passaram a comprimir a resposta sozinhos): ler as notas de 16.4.6 a 16.5.1 contra o `proxy.ts`, o `next.config.ts` (os cabeçalhos de segurança, a CSP com nonce), os Route Handlers do login e da conta, o `eslint-config-next` (que tem de acompanhar) e as asserções de cabeçalho da integração. Nunca `next upgrade`. Se houver qualquer mudança de comportamento de segurança, recusar por escrito e manter o 16.4.5.
+- Registro no ADR-001 §10.2; o `pnpm audit --prod` antes e depois; o portão: lint dos pacotes, build/typecheck/test da API e do portal, o E2E do portal (1 rodada) e a integração.
 
-ETAPA 4 (só se o contexto estiver < 75%): QA-03 do session.test.ts e F1-OPS-02 [QA_EVALS] + [APPSEC] + [DEV]
-- QA-03: 5 rodadas do `session.test.ts` do portal (a queda do caso "cookie do fluxo… vencido" na suíte cheia) com a medida; se reproduzir, a correção pelo padrão QA-03.
-- F1-OPS-02: a triagem `pnpm audit`/`outdated` dentro da quarentena de 2 semanas (o `cross-spawn` por `overrides` exato e os patches de produção), com o registro no ADR-001 §10.2.
+ETAPA 3: levar a prova da ociosidade do painel ao CI [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
+- Hoje o `idle.e2e.test.ts` (o driver por pipe, sem depurador no SW) só roda na estação; o job `e2e-csp` roda só o `csp.e2e.test.ts`. Desenho a decidir pelo [ARCHITECT], com uma emenda curta no ADR-019 antes do código: incluir o caso dos 45 s (e o do SW encerrado pelo navegador) no job `e2e-csp`, que já tem o Edge da imagem do runner, ou um job novo. O job novo exige mudar o ruleset (Nível Vermelho, HITL); por isso a inclusão no `e2e-csp` é o caminho preferido, se a política do `ci-policy` (o `workflow-policy.ts` e o `repo-workflows.test.ts`) aceitar o comando novo sem afrouxar nada.
+- Cuidado: o `--remote-debugging-pipe` no runner Linux usa os descritores 3 e 4 do mesmo jeito; conferir que o `pipe-browser.ts` acha o Edge pelo caminho padrão do Linux (`/usr/bin/microsoft-edge`, o `DEFAULT_BROWSERS` do `browser.ts`; o job não define o `TRAMPO_E2E_BROWSER`), que o comando do passo (hoje `xvfb-run … test:e2e test/e2e/csp.e2e.test.ts`) ganha o arquivo novo sem perder o `check-browser.ts` antes, e que o perfil descartável fica no diretório temporário do runner. O job ganha cerca de 1 minuto.
+- TDD na política do CI (os testes vermelhos do `ci-policy` primeiro), Mutação Direcionada da política (a regra nova), e a prova real só no PR (`gh pr checks --watch`), registrada no HITL-037 com o número esperado do `e2e-csp`.
+
+ETAPA 4 (só se o contexto estiver < 75% e o HITL-067 tiver resposta): a opção escolhida do HITL-067 [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
+- Com `identificacao A-sessao`: uma lista "análises desta sessão" no painel, no `storage.session` do SW (nunca `storage.local`, a T22), com o cargo e a empresa lidos pelo extrator e a nota; o painel recebe pelo protocolo `trampo/sidepanel/v1` uma mensagem nova com Zod estrito (muda o protocolo: emenda no ADR-024/ADR-025 antes do código, com as condições do [APPSEC] sobre o teto da lista, o texto livre que vem da página (é dado de página, nunca comando, e passa pelo mesmo saneamento do extrator), a limpeza no fechamento da aba e no "Sair" e a prova B5 de que nada disso sai na rede). TDD, E2E do painel e Mutação Direcionada.
+- Com `detalhe A`: só a frase no histórico do portal dizendo que o detalhe fica no painel (catálogo `HISTORY_PAGE_TEXTS`, teste da integração).
+- Com B em qualquer um dos dois: NÃO implementar nesta sessão; escrever o ADR (ou a emenda ao ADR-031/ADR-034) com a *migration*, a `/privacidade`, o `listing.json`, a exportação e a ameaça nova, e devolver ao humano como HITL.
+- Sem resposta: pular a etapa.
 
 Restrições:
 - custo zero estrito; zero cota de LLM; zero acesso a painéis reais;
 - zero URLs, IDs, e-mails ou segredos em arquivos rastreados;
 - push sempre depois do prepush.sh com PORTAO: ok;
-- nunca editar um arquivo entre o `tree_check save` e o `tree_check check` de uma rodada de mutação: o `check` restaura a cópia-ouro e desfaz a edição (aconteceu na sessão 54).
+- nunca editar um arquivo do repositório entre o `tree_check save` e o `tree_check check` de uma rodada de mutação;
+- um mutante só conta como morto depois do controle do comando na árvore original e do log de um mutante nomeando o teste que caiu (o cuidado 60);
+- texto com barra invertida vai pela ferramenta de edição, nunca por heredoc do Bash.
 
-PORTÃO FINAL E FASE 4 [SCRIBE] (inclui o que a sessão 54 deixou)
+PORTÃO FINAL E FASE 4 [SCRIBE]
 - Portão Híbrido nos pacotes alterados + pnpm lint:deps + prepush.sh (PORTAO: ok).
-- Atualizar STATE.md, SESSION-LOG.md (append-only), HITL-QUEUE.md (037 no 32º ciclo; 066 para a 2ª rodada), BACKLOG.md (F1-EXT-11 e F1-UX-02) e TRILHAS.md.
-- O espelho `docs/` com as emendas da sessão 54 (ADR-033 §11 e ADR-019): `publish_docs.py ../base .`, depois o gitleaks `dir docs` e o `scan_public.py`.
-- O README: o `test` com 9.645 ou mais, o login explícito do deploy e o 1º deploy pelo CI feito.
-- O mapa (`check_map.py`) se algum arquivo de src/ nascer.
+- Atualizar STATE.md, SESSION-LOG.md (só acréscimo, no fim), HITL-QUEUE.md (037 no ciclo seguinte; 066 e 067 com as respostas), BACKLOG.md (F1-OPS-02, F1-UX-02) e TRILHAS.md.
+- O espelho `docs/` (`publish_docs.py ../base .`, depois o gitleaks `dir docs` e o `scan_public.py`), o README (os números e o status) e o mapa (`check_map.py`) se algum arquivo de src/ nascer.
 - Reescrever o next-step.md no mesmo padrão: detalhado, com as funcionalidades complexas, para um modelo mais forte.
 ```

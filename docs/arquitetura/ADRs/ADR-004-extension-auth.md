@@ -1520,3 +1520,9 @@ Hoje nenhum SR cobre T9 nem T22, e o guardrail do F1-EXT-05 é justamente "T9 e 
 **Sessão 51 (2026-12-15):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.
 
 **Sessão 52 (2026-12-16):** o *HITL-QUEUE §HITL-054* segue **pendente** (e o modo portfólio, mantido). A ordem da emenda da sessão 43 vale sem mudança.
+
+**Sessão 54 (2026-12-18):** o *HITL-QUEUE §HITL-054* avançou **só no Edge**: o rascunho criado no Partner Center (o ID guardado só no gerenciador de senhas do humano, nada publicado); o rascunho da Chrome Web Store não (a taxa não paga, o modo portfólio mantido). Saber se o ID do Edge é o mesmo do Chrome espera o rascunho do Chrome. A ordem da emenda da sessão 43 vale sem mudança.
+
+## Emenda da sessão 55 (2026-12-21): a condição 3 do 05b-3 com a religação limitada (F1-EXT-11)
+
+A condição 3 do `[APPSEC]` ("Reconectar" só por ação do usuário, sem laço automático) passa a ler: **sem laço de falha**. Na queda `porta_fechada`, o painel religa sozinho até 3 vezes seguidas (3 s, 10 s e 30 s), com o contador zerado só por um handshake completo (a `sessao`) ou pelo clique em "Reconectar"; a `resposta_invalida` segue definitiva; e o SW fica vivo enquanto houver porta confiável depois do `hello` (uma chamada de `runtime.getPlatformInfo()` a cada 20 s). O desenho, as condições e as provas estão no [ADR-025-side-panel-ui](ADR-025-side-panel-ui.md) §6.8.

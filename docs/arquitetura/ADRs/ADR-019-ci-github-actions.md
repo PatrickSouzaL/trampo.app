@@ -331,3 +331,6 @@ O resto da política vale no job novo como em todos (actions da lista fechada po
 - **Prova:** o `@trampo/ci-policy` com **530** testes (529 + 1) e 100% nas 4 métricas; o `mut_csp_ci.py` (Mutação Direcionada, só os mutantes novos e o alterado): D-01 (a constante sem o `e2e-csp`), D-02 (o nome trocado), D-03 (o `needs` conferido como subconjunto) e o Y-03 invertido (o `ci.yml` sem o `e2e-csp` no `deploy`), **4 de 4 mortos**, a árvore limpa pelo `tree_check.py` e 39 âncoras conferidas.
 
 **O Renovate (o *HITL-QUEUE §HITL-062*, só leitura):** o humano conferiu que o `trampo.app` está selecionado no app; nenhuma issue, PR ou branch `renovate/`. A triagem segue manual pelo §10.2 do ADR-001.
+
+## Emenda da sessão 54 (2026-12-18): o login explícito do Docker no job `deploy`
+A exceção do `deploy` muda só no login do Docker: o `auth` com `id: auth`, `token_format: access_token` e `access_token_lifetime: 600s`; o token efêmero por `docker login --password-stdin` no registro da região, só no passo da publicação, com o logout num `trap`; o `gcloud auth configure-docker` fora da lista positiva; o `docker push` só depois do login exato. O desenho, as condições 17 a 22 e o residual: o [ADR-033-secret-manager-and-wif](ADR-033-secret-manager-and-wif.md) §11.
