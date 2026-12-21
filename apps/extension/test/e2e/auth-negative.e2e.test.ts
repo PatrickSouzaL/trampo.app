@@ -137,6 +137,7 @@ describe("os cenários que geram canário, em sequência, no mesmo navegador (AD
     });
     await stopWorker(l!);
     await expect.poll(() => connection(l!)).toBe("desconectado");
+    // O clique vem antes da religação automática dos 3 s (ADR-025 §6.8 D34): este é o caminho manual com o SW de verdade.
     await l!.panel.getByRole("button", { name: SESSION_ACTION_LABELS.reconectar }).click();
     await expect.poll(() => connection(l!), { timeout: 10_000 }).toBe("pronto");
     await expect.poll(() => sessionLines(l!)).toEqual(expectedLines(SESSION_TEXTS.conectado.nenhum));

@@ -9,6 +9,7 @@ import { extractorRunner, platformForUrl } from "../capture/capture";
 import { CAPTURE_STORAGE_KEY, CaptureStateSchema, createCaptureService, readyJob } from "../capture/capture-service";
 import { CONSENT_STORAGE_KEY, ConsentRecordSchema, createConsentService } from "../consent/consent-service";
 import { sessionStore } from "../messaging/session-store";
+import { createKeepAlive } from "../messaging/keepalive";
 import { handlePanelConnection } from "../messaging/worker-port";
 
 export default defineBackground(() => {
@@ -91,6 +92,9 @@ export default defineBackground(() => {
     // Só o SW sabe se o build tem a origem da API; o painel recebe um booleano no `ready` (ADR-025 §6.4 D18).
     envio: auth.api !== undefined,
     logRejection: (reason: string) => console.warn("[trampo] porta ou mensagem recusada:", reason),
+    // O SW vivo enquanto houver painel aberto (F1-EXT-11; ADR-025 §6.8 D33): a chamada leve de API reinicia o relógio de
+    // ociosidade do MV3. Sem rede, sem dado, sem permissão e sem log.
+    keepAlive: createKeepAlive(() => browser.runtime.getPlatformInfo()),
     // Em sequência, para o painel receber sempre [ready, captura, consentimento, sessao] nesta ordem (ADR-004 D12).
     onReady: (port: Parameters<typeof capture.attach>[0]) => {
       capture

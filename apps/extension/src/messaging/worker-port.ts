@@ -58,6 +58,11 @@ export interface PortContext {
   readonly envio: boolean;
   /** Registra só o motivo, nunca o conteúdo da mensagem (threat-model T23). */
   readonly logRejection: (reason: RejectReason) => void;
+  /**
+   * Porta confiável depois do `hello`: o SW fica vivo enquanto ela estiver aberta (F1-EXT-11; ADR-025 §6.8 D33). Vem
+   * antes do `onReady`, e só aqui: a porta recusada e a confiável sem `hello` nunca armam o keepalive.
+   */
+  readonly keepAlive: (port: PanelPort) => void;
   /** Porta confiável depois do `hello`: passa a receber o estado da captura (ADR-024 D4). */
   readonly onReady: (port: PanelPort) => void;
   /** Texto colado no painel, já com a forma validada (ADR-024 D5). */
@@ -98,6 +103,7 @@ export function handlePanelConnection(port: PanelPort, ctx: PortContext): void {
     switch (parsed.data.kind) {
       case "hello":
         port.postMessage({ kind: "ready", protocolVersion: PROTOCOL_VERSION, envio: ctx.envio });
+        ctx.keepAlive(port);
         ctx.onReady(port);
         break;
       case "colar":

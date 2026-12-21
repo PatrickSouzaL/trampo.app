@@ -49,9 +49,10 @@ describe("fixtures do stream", () => {
 });
 
 describe("reducePanel", () => {
-  test("começa conectando, na porta da geração 0, sem API, sem captura, sem consentimento nem sessão conhecidos, sem análise, sem envio e com a avaliação livre", () => {
+  test("começa conectando, na porta da geração 0, sem religação, sem API, sem captura, sem consentimento nem sessão conhecidos, sem análise, sem envio e com a avaliação livre", () => {
     expect(INITIAL_PANEL_STATE).toStrictEqual({
       geracao: 0,
+      religacoes: 0,
       conexao: "conectando",
       queda: null,
       api: false,
@@ -136,18 +137,18 @@ describe("parseWorkerMessage", () => {
 
 describe("textos do painel", () => {
   test("conexão: um texto por estado e por motivo da queda", () => {
-    expect(describeConnection({ conexao: "conectando", queda: null })).toBe("Conectando ao Trampo…");
-    expect(describeConnection({ conexao: "pronto", queda: null })).toMatch(/^Pronto\./);
-    expect(describeConnection({ conexao: "desconectado", queda: "resposta_invalida" })).toMatch(/paramos por segurança/);
+    expect(describeConnection({ conexao: "conectando", queda: null, religacoes: 0 })).toBe("Conectando ao Trampo…");
+    expect(describeConnection({ conexao: "pronto", queda: null, religacoes: 0 })).toMatch(/^Pronto\./);
+    expect(describeConnection({ conexao: "desconectado", queda: "resposta_invalida", religacoes: 0 })).toMatch(/paramos por segurança/);
   });
 
-  test("a queda da porta manda clicar no botão Reconectar, pelo rótulo do botão (05b-3); a resposta inválida, não", () => {
-    expect(describeConnection({ conexao: "desconectado", queda: "porta_fechada" })).toBe(
+  test("a queda da porta, depois do teto da religação (ADR-025 §6.8 D34), manda clicar no Reconectar, pelo rótulo do botão (05b-3); a resposta inválida, não", () => {
+    expect(describeConnection({ conexao: "desconectado", queda: "porta_fechada", religacoes: 3 })).toBe(
       `A conexão com o Trampo caiu. Clique em ${SESSION_ACTION_LABELS.reconectar} para continuar.`,
     );
-    expect(describeConnection({ conexao: "desconectado", queda: "resposta_invalida" })).not.toContain(SESSION_ACTION_LABELS.reconectar);
+    expect(describeConnection({ conexao: "desconectado", queda: "resposta_invalida", religacoes: 0 })).not.toContain(SESSION_ACTION_LABELS.reconectar);
     for (const queda of ["porta_fechada", "resposta_invalida"] as const) {
-      const text = describeConnection({ conexao: "desconectado", queda });
+      const text = describeConnection({ conexao: "desconectado", queda, religacoes: 3 });
       expect(containsUrlLike(text), text).toBe(false);
       expect(text, text).not.toMatch(/[<>]/);
     }

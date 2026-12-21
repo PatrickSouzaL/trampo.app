@@ -4,7 +4,8 @@
 // o estado local da sessão ("entrando" e o último "Sair"), o "Reconectar" e o portão do "Analisar". 05b-3: a geração
 // da porta, que o App segue para abrir uma porta nova. F1-EXT-04 parte 2, 04b-2 (ADR-025 §6.4): o `ready.envio` como
 // fonte do portão da API, o que a área da análise oferece, o clique em "Analisar" e o "enviando" com teto. F1-EXT-10
-// (ADR-025 §6.7 D32): a avaliação "concordo/discordo" do relatório na tela, com o envio em curso e o teto.
+// (ADR-025 §6.7 D32): a avaliação "concordo/discordo" do relatório na tela, com o envio em curso e o teto. F1-EXT-11
+// (ADR-025 §6.8 D34): a religação automática e limitada da porta que caiu.
 import type { AnalysisReport } from "@trampo/contracts/analysis-report";
 import type { ApiError, AnalysisStreamEvent } from "@trampo/contracts/api";
 
@@ -65,6 +66,12 @@ export const SENDING_TIMEOUT_ERROR: ApiError = Object.freeze({
  */
 export const AVALIANDO_TETO_MS = 40_000;
 
+/**
+ * Esperas da religação automática (ADR-025 §6.8 D34): na queda `porta_fechada`, até 3 religações seguidas sem handshake
+ * completo, cada uma depois da espera da sua vez. O teto é o tamanho da lista; depois dele, só o "Reconectar".
+ */
+export const RELIGAR_ESPERAS_MS: readonly number[] = Object.freeze([3_000, 10_000, 30_000]);
+
 /** A avaliação do relatório que está na tela (D32). Só em memória; zera quando a análise da tela muda. */
 export type AvaliacaoView =
   | { readonly estado: "livre" }
@@ -88,6 +95,11 @@ export interface PanelState {
    * redutor a muda, então nenhuma mensagem, tique nem clique ignorado reabre a porta (sem laço, condição 3 do [APPSEC]).
    */
   readonly geracao: number;
+  /**
+   * Religações automáticas seguidas sem handshake completo (ADR-025 §6.8 D34), de 0 ao teto. Zera na `sessao` (a última
+   * mensagem do handshake) e no "Reconectar"; a `religar` aceita soma 1.
+   */
+  readonly religacoes: number;
   readonly conexao: Conexao;
   readonly queda: Queda | null;
   /** O Service Worker tem a API (o `envio` do `ready`): o painel não lê o build (ADR-025 §6.4 D18). */
@@ -118,6 +130,7 @@ const AVALIACAO_LIVRE: AvaliacaoView = { estado: "livre" };
 
 export const INITIAL_PANEL_STATE: PanelState = {
   geracao: 0,
+  religacoes: 0,
   conexao: "conectando",
   queda: null,
   api: false,
@@ -147,7 +160,9 @@ export type PanelAction =
   /** Relógio do App: desliga o "entrando", o "enviando" e a avaliação em curso no teto de cada um. */
   | { readonly type: "tique"; readonly agora: number }
   /** Clique em "Reconectar": o App abre uma porta nova, e o handshake recomeça do zero. */
-  | { readonly type: "reconectar" };
+  | { readonly type: "reconectar" }
+  /** A espera do `autoReconnectDelay` venceu: o App abre uma porta nova, como no "Reconectar" (ADR-025 §6.8 D34). */
+  | { readonly type: "religar" };
 
 /** Os botões da sessão (ADR-004 D12). "entrar" vira um botão por provedor. */
 export type AcaoSessao = "entrar" | "sair" | "tentar_sair";
@@ -185,6 +200,15 @@ export function sessionActions(state: PanelState): readonly AcaoSessao[] {
  */
 export function canReconnect(state: Pick<PanelState, "queda">): boolean {
   return state.queda === "porta_fechada";
+}
+
+/**
+ * A espera da religação automática agora (ADR-025 §6.8 D34): só na queda `porta_fechada` e antes do teto; `null` nos
+ * outros casos. O App arma um `setTimeout` com ela, e o redutor aceita a `religar` pelo mesmo critério.
+ */
+export function autoReconnectDelay(state: Pick<PanelState, "queda" | "religacoes">): number | null {
+  const espera = RELIGAR_ESPERAS_MS[state.religacoes];
+  return state.queda === "porta_fechada" && espera !== undefined ? espera : null;
 }
 
 /**
@@ -266,6 +290,8 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
       return {
         ...state,
         sessao: message.sessao,
+        // O fim do handshake: a conexão provou que o SW responde, e a religação seguinte volta à 1ª espera (D34).
+        religacoes: 0,
         entrandoDesde: null,
         pediuSair: state.pediuSair && !message.sessao.autenticado,
         enviandoDesde: message.sessao.autenticado ? state.enviandoDesde : null,
@@ -292,9 +318,13 @@ export function reducePanel(state: PanelState, action: PanelAction): PanelState 
 function reduceAction(state: PanelState, action: PanelAction): PanelState {
   // Depois da queda, nada mais muda a tela: o usuário reabre o painel, ou, só com a porta fechada, clica em
   // "Reconectar", que recomeça do estado inicial com a porta da geração seguinte. Nenhuma mensagem nem tique
-  // reconecta (sem laço).
+  // reconecta. A religação automática (D34) também só vale com a porta fechada, e até o teto seguido: sem laço de falha.
   if (state.conexao === "desconectado") {
-    return action.type === "reconectar" && canReconnect(state) ? { ...INITIAL_PANEL_STATE, geracao: state.geracao + 1 } : state;
+    if (action.type === "reconectar" && canReconnect(state)) return { ...INITIAL_PANEL_STATE, geracao: state.geracao + 1 };
+    if (action.type === "religar" && autoReconnectDelay(state) !== null) {
+      return { ...INITIAL_PANEL_STATE, geracao: state.geracao + 1, religacoes: state.religacoes + 1 };
+    }
+    return state;
   }
   switch (action.type) {
     case "mensagem":
@@ -328,6 +358,7 @@ function reduceAction(state: PanelState, action: PanelAction): PanelState {
       return enviou ? { ...semAvaliando, enviandoDesde: null, analise: { estado: "erro", error: SENDING_TIMEOUT_ERROR } } : semAvaliando;
     }
     case "reconectar":
+    case "religar":
       return state;
   }
 }
