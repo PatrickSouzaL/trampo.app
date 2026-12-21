@@ -70,7 +70,7 @@ export const LOG_MESSAGES = [
 ] as const;
 export type LogMessage = (typeof LOG_MESSAGES)[number];
 
-/** Mensagens fixas do Fastify 5.12.7 traduzidas para o catálogo. As demais viram `mensagem_fora_do_catalogo`. */
+/** Mensagens fixas do Fastify 5.12.9 traduzidas para o catálogo. As demais viram `mensagem_fora_do_catalogo`. */
 const FASTIFY_MESSAGES: ReadonlyMap<string, LogMessage> = new Map([
   ["incoming request", "requisicao_recebida"],
   ["request completed", "requisicao_concluida"],

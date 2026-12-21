@@ -49,8 +49,8 @@ catalogs:
       specifier: 4.10.2
       version: 4.10.2
     fastify:
-      specifier: 5.12.7
-      version: 5.12.7
+      specifier: 5.12.9
+      version: 5.12.9
     jose:
       specifier: 6.2.12
       version: 6.2.12
@@ -119,13 +119,13 @@ importers:
     dependencies:
       '@fastify/type-provider-zod':
         specifier: 'catalog:'
-        version: 1.0.4(fastify@5.12.7)(zod@4.6.7)
+        version: 1.0.4(fastify@5.12.9)(zod@4.6.7)
       '@trampo/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       fastify:
         specifier: 'catalog:'
-        version: 5.12.7
+        version: 5.12.9
       jose:
         specifier: 'catalog:'
         version: 6.2.12
@@ -2009,8 +2009,8 @@ packages:
   fast-uri@4.2.3:
     resolution: {integrity: sha512-I1PXwP5eAhlNlcdpjt9CgB59op2ZvZfxw+BkqGFVIUOgNpCVTcTqp3HhTX7brxj5vsip+nSY4nTvff+eIA76hg==}
 
-  fastify@5.12.7:
-    resolution: {integrity: sha512-v4pEPsTRPuqlDIYiQFB+BHjVN4SdHX9u0ABk0ZDUKbbdY1vsNryUd1j4Z+jQEZajvYIVk047Kimva9/AJ79GYw==}
+  fastify@5.12.9:
+    resolution: {integrity: sha512-xyRcl5HTE58OhsiIVJv6spliW8tS8dRkBTrty6C39fFzFE2yx3hh1GFlEajmBTMzI9GPaPRw5M2p6iKy4c9PZg==}
 
   fastq@1.20.3:
     resolution: {integrity: sha512-XKv5nnLs6nLF71NgiKJLIZFLkPyIEuOselLG7ujZnGrRfQK8HpvY+WqKhAJUAdLomwVHErVS4LfxFlPq0/FTAw==}
@@ -3692,10 +3692,10 @@ snapshots:
       '@fastify/forwarded': 3.1.1
       ipaddr.js: 2.5.0
 
-  '@fastify/type-provider-zod@1.0.4(fastify@5.12.7)(zod@4.6.7)':
+  '@fastify/type-provider-zod@1.0.4(fastify@5.12.9)(zod@4.6.7)':
     dependencies:
       '@fastify/error': 4.2.1
-      fastify: 5.12.7
+      fastify: 5.12.9
       zod: 4.6.7
 
   '@humanfs/core@0.19.2':
@@ -5100,7 +5100,7 @@ snapshots:
 
   fast-uri@4.2.3: {}
 
-  fastify@5.12.7:
+  fastify@5.12.9:
     dependencies:
       '@fastify/ajv-compiler': 4.0.7
       '@fastify/error': 4.2.1
