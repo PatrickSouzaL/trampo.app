@@ -166,6 +166,7 @@ describe("as formas: o banco nunca é mais estrito que o contrato (D1 a D4)", ()
       "https://empresa.gupy.io/jobs/123",
       "https://minha-empresa.gupy.io/jobs/9",
       `https://${"a".repeat(63)}.vagas.solides.com.br/vaga/${"9".repeat(20)}`,
+      "https://vagas.solides.com.br/vaga/1",
     ];
     for (const job_company of companies) {
       expect(JobCompanySchema.safeParse(job_company).success, job_company).toBe(true);
@@ -208,6 +209,8 @@ describe("as formas: o banco nunca é mais estrito que o contrato (D1 a D4)", ()
         "https://a.b.gupy.io/jobs/1",
         "https://empresa.gupy.io.evil.example/jobs/1",
         "https://empresa.vagas.solides.com.br/vagas/1",
+        "https://.vagas.solides.com.br/vaga/1",
+        "https://outravagas.solides.com.br/vaga/1",
         `https://empresa.vagas.solides.com.br/vaga/${"1".repeat(21)}`,
         `https://www.linkedin.com/jobs/view/${"1".repeat(21)}/`,
         "https://empresa.gupy.io/jobs/1\n",

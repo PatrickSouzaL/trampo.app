@@ -16,11 +16,12 @@ const okFrames = (texto: string) => [
     frameId: 0,
     result: {
       ok: true,
-      versao: "ge1",
+      versao: "ge2",
       raiz: "main",
       texto,
       truncado: false,
       descartes: { naoTexto: 0, ruido: 0, naoRenderizado: 0, ariaHidden: 0, opacidade: 0, recorte: 0, visibilidade: 0, fonteMinuscula: 0, tamanhoZero: 0, foraDaTela: 0, cortado: 0, corDoFundo: 0 },
+      empresa: null,
     },
   },
 ];
@@ -66,9 +67,9 @@ describe("captureView", () => {
     expect(captureView(undefined)).toEqual({ estado: "ocioso" });
     expect(captureView({ estado: "lendo", tabId: 1 })).toEqual({ estado: "lendo" });
     expect(captureView({ estado: "falhou", tabId: null, motivo: "erro" })).toEqual({ estado: "falhou", motivo: "erro" });
-    const vaga = { tabId: 1, capturedAt: 0, platform: "generico" as const, extractorVersion: "ge1", text: "\u{1F600}".repeat(300), truncated: true };
+    const vaga = { tabId: 1, capturedAt: 0, platform: "generico" as const, extractorVersion: "ge2", text: "\u{1F600}".repeat(300), truncated: true, company: null, url: null };
     expect(captureView({ estado: "pronto", vaga })).toEqual({ estado: "pronto", origem: "pagina", caracteres: 300, truncado: true });
-    expect(captureView({ estado: "pronto", vaga: { ...vaga, platform: "texto_colado", tabId: null, truncated: false } })).toEqual({
+    expect(captureView({ estado: "pronto", vaga: { ...vaga, platform: "texto_colado", tabId: null, truncated: false, company: null, url: null } })).toEqual({
       estado: "pronto",
       origem: "texto_colado",
       caracteres: 300,
@@ -82,11 +83,11 @@ describe("createCaptureService", () => {
 
   test("a plataforma do clique chega ao extrator e à vaga guardada (ADR-023 D11)", async () => {
     const frames = okFrames(PAGE_TEXT);
-    const runExtractor = vi.fn<ExtractorRunner>(() => Promise.resolve([{ ...frames[0]!, result: { ...frames[0]!.result, versao: "li1", raiz: "plataforma" } }]));
+    const runExtractor = vi.fn<ExtractorRunner>(() => Promise.resolve([{ ...frames[0]!, result: { ...frames[0]!.result, versao: "li4", raiz: "plataforma" } }]));
     const { service, stored } = setup(runExtractor);
     await service.captureTab(4, "linkedin");
     expect(runExtractor).toHaveBeenCalledWith(4, "linkedin");
-    expect(await stored()).toMatchObject({ estado: "pronto", vaga: { tabId: 4, platform: "linkedin", extractorVersion: "li1" } });
+    expect(await stored()).toMatchObject({ estado: "pronto", vaga: { tabId: 4, platform: "linkedin", extractorVersion: "li4" } });
   });
 
   test("o painel ligado recebe o estado atual, depois lendo e pronto; o texto fica só no storage.session", async () => {
@@ -102,8 +103,12 @@ describe("createCaptureService", () => {
     expect(JSON.stringify(p.received)).not.toContain(SECRET);
     expect(await stored()).toEqual({
       estado: "pronto",
-      vaga: { tabId: 9, capturedAt: 100, platform: "generico", extractorVersion: "ge1", text: PAGE_TEXT, truncated: false },
+      vaga: { tabId: 9, capturedAt: 100, platform: "generico", extractorVersion: "ge2", text: PAGE_TEXT, truncated: false, company: null, url: null },
     });
+    // ADR-037 D4: o link canônico que o clique deu fica na vaga guardada, e nunca vai ao painel.
+    await service.captureTab(9, "gupy", "https://empresa.gupy.io/jobs/1");
+    expect(await stored()).toMatchObject({ vaga: { url: "https://empresa.gupy.io/jobs/1" } });
+    expect(JSON.stringify(p.received)).not.toContain("gupy.io");
     expect(logFailure).not.toHaveBeenCalled();
     // eslint-disable-next-line no-restricted-syntax -- só leitura no fake, para provar que local ficou vazio
     expect(await fakeBrowser.storage.local.get(null)).toEqual({});

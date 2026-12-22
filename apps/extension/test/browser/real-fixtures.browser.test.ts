@@ -27,6 +27,8 @@ interface FixtureMeta {
   verMais?: "aberto" | "fechado";
   raizEsperada: string;
   raizDaPlataforma: string;
+  /** O nome (embaralhado) da empresa da vaga aberta, lido fora do extrator; ausente onde a fixture não o tem mais. */
+  empresaEsperada?: string;
   trechosObrigatorios: string[];
   trechosProibidos: string[];
   /** Com o "ver mais" fechado: texto da vaga recolhido pelo clamp, que entra (ADR-023 D13). */
@@ -46,13 +48,13 @@ const FIXTURES = readdirSync(FIXTURES_DIR)
 function extractorFor(meta: FixtureMeta): { platform: ExtractorPlatform; versao: string; raiz: string } {
   switch (meta.plataforma) {
     case "linkedin":
-      return { platform: "linkedin", versao: meta.sessao === "logada" ? "li2" : "li1", raiz: "plataforma" };
+      return { platform: "linkedin", versao: meta.sessao === "logada" ? "li3" : "li4", raiz: "plataforma" };
     case "gupy":
-      return { platform: "gupy", versao: "gu1", raiz: "plataforma" };
+      return { platform: "gupy", versao: "gu2", raiz: "plataforma" };
     case "solides":
-      return { platform: "solides", versao: "so1", raiz: "plataforma" };
+      return { platform: "solides", versao: "so2", raiz: "plataforma" };
     case "geekhunter":
-      return { platform: "generico", versao: "ge1", raiz: "main" };
+      return { platform: "generico", versao: "ge2", raiz: "main" };
   }
 }
 
@@ -64,7 +66,7 @@ afterAll(async () => {
   await bench.close();
   // Medição para o spike-metrics §3.3 (uma linha por fixture).
   console.info(["extrator da plataforma", "id | versão | raiz | elementos | nós | ms | chars | obrigatórios | proibidos | descartes", ...rows].join("\n"));
-  console.info(["genérico (ge1)", "id | raiz | ms | chars | obrigatórios | proibidos", ...genericRows].join("\n"));
+  console.info(["genérico (ge2)", "id | raiz | ms | chars | obrigatórios | proibidos", ...genericRows].join("\n"));
 });
 
 function ok(r: ExtractionResult): Extract<ExtractionResult, { ok: true }> {
@@ -96,6 +98,8 @@ describe("extrator da plataforma nas fixtures reais (gate)", () => {
       const { result, ms, nodes, allNodes } = await bench.runFixture(id, expected.platform);
       const r = ok(result);
       expect([r.versao, r.raiz, r.truncado]).toEqual([expected.versao, expected.raiz, false]);
+      // ADR-037 D2. As páginas logadas perderam os endereços na anonimização, e as da Gupy e do GeekHunter, os scripts.
+      expect(r.empresa?.replace(/\s+/g, " ") ?? null).toBe(meta.empresaEsperada ?? null);
       for (const s of meta.trechosObrigatorios) expect(r.texto, `obrigatório ausente: ${s}`).toContain(s);
       for (const s of meta.trechosProibidos) {
         expect(r.texto, `proibido presente: ${s}`).not.toContain(s);
@@ -135,15 +139,15 @@ describe("extrator da plataforma nas fixtures reais (gate)", () => {
   }
 });
 
-describe("genérico nas quatro plataformas (medição do ge1)", () => {
+describe("genérico nas quatro plataformas (medição do ge2)", () => {
   for (const { id, meta } of FIXTURES) {
-    test(`${id}: ge1`, async () => {
+    test(`${id}: ge2`, async () => {
       const { result, ms } = await bench.runFixture(id, "generico");
       const r = ok(result);
       const has = (s: string): boolean => r.texto.includes(s);
       const required = meta.trechosObrigatorios.filter(has).length;
       const forbidden = meta.trechosProibidos.filter(has).length;
-      expect([r.versao, r.raiz]).toEqual(["ge1", meta.raizEsperada]);
+      expect([r.versao, r.raiz]).toEqual(["ge2", meta.raizEsperada]);
       if (meta.plataforma === "linkedin" && meta.sessao !== "logada") {
         // A busca pública em dois painéis: o main é a lista. Por isso o LinkedIn tem extrator próprio.
         expect([required, forbidden]).toEqual([0, 1]);

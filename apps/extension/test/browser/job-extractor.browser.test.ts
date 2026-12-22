@@ -23,7 +23,7 @@ describe("fixtures sintéticas: uma por técnica do T2", () => {
   for (const c of SYNTHETIC_CASES) {
     test(`${c.id}: ${c.technique}`, async () => {
       const r = ok(await bench.run(c.html));
-      expect(r.versao).toBe("ge1");
+      expect(r.versao).toBe("ge2");
       expect(r.raiz).toBe("main");
       expect(r.truncado).toBe(false);
       expect(r.texto).not.toContain("CANARIO");
@@ -102,12 +102,12 @@ describe("escolha da raiz (ADR-023 D7)", () => {
 
   test("sem body, o documentElement (e o head não conta)", async () => {
     const r = await bench.run(page("<script>document.body.remove();</script>", "<title>CANARIO-titulo</title>"));
-    expect(r).toEqual({ ok: false, versao: "ge1", motivo: "texto_insuficiente" });
+    expect(r).toEqual({ ok: false, versao: "ge2", motivo: "texto_insuficiente" });
   });
 
   test("ancestral da raiz oculto descarta tudo", async () => {
     const html = '<!doctype html><html><body style="opacity:0"><main>CANARIO-ancestral texto longo</main></body></html>';
-    expect(await bench.run(html)).toEqual({ ok: false, versao: "ge1", motivo: "texto_insuficiente" });
+    expect(await bench.run(html)).toEqual({ ok: false, versao: "ge2", motivo: "texto_insuficiente" });
   });
 
   test("página rolada: o que ficou acima ou à esquerda da viewport continua visível", async () => {
@@ -130,25 +130,25 @@ describe("raiz da plataforma (ADR-023 D11)", () => {
 
   test("LinkedIn: a vaga aberta, irmã do main que é a lista", async () => {
     const r = ok(await bench.run(page(LIST + PANE), LIMITS, "linkedin"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["li1", "plataforma", "Vaga aberta\n\ndescrição da vaga"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["li4", "plataforma", "Vaga aberta\n\ndescrição da vaga"]);
   });
 
   test("LinkedIn: o primeiro painel visível vence", async () => {
     const html = page(`${LIST}<div class="details-pane__content" hidden>CANARIO-painel-oculto</div>${PANE}`);
     const r = ok(await bench.run(html, LIMITS, "linkedin"));
-    expect([r.versao, r.texto]).toEqual(["li1", "Vaga aberta\n\ndescrição da vaga"]);
+    expect([r.versao, r.texto]).toEqual(["li4", "Vaga aberta\n\ndescrição da vaga"]);
   });
 
-  test("LinkedIn: sem painel visível, o genérico roda (ge1) e a raiz diz qual", async () => {
+  test("LinkedIn: sem painel visível, o genérico roda (ge2) e a raiz diz qual", async () => {
     const hidden = ok(await bench.run(page(`<main>lista</main><div class="details-pane__content" style="display:none">CANARIO</div>`), LIMITS, "linkedin"));
-    expect([hidden.versao, hidden.raiz, hidden.texto]).toEqual(["ge1", "main", "lista"]);
+    expect([hidden.versao, hidden.raiz, hidden.texto]).toEqual(["ge2", "main", "lista"]);
     const absent = ok(await bench.run(page("<article>só o artigo</article>"), LIMITS, "linkedin"));
-    expect([absent.versao, absent.raiz, absent.texto]).toEqual(["ge1", "article", "só o artigo"]);
+    expect([absent.versao, absent.raiz, absent.texto]).toEqual(["ge2", "article", "só o artigo"]);
   });
 
   test("LinkedIn: o painel achado decide mesmo com pouco texto (a lista não entra no lugar)", async () => {
     const html = page(`<main>${"lista longa ".repeat(30)}</main><div class="details-pane__content">curto</div>`);
-    expect(await bench.run(html, { ...LIMITS, minChars: 10 }, "linkedin")).toEqual({ ok: false, versao: "li1", motivo: "texto_insuficiente" });
+    expect(await bench.run(html, { ...LIMITS, minChars: 10 }, "linkedin")).toEqual({ ok: false, versao: "li4", motivo: "texto_insuficiente" });
   });
 
   test("LinkedIn: as regras de descarte valem dentro do painel", async () => {
@@ -160,20 +160,20 @@ describe("raiz da plataforma (ADR-023 D11)", () => {
 
   test("Gupy: o main#main, mesmo que não seja o primeiro main", async () => {
     const r = ok(await bench.run(page('<main>CANARIO-outro-main</main><main id="main">vaga da Gupy</main>'), LIMITS, "gupy"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["gu1", "plataforma", "vaga da Gupy"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["gu2", "plataforma", "vaga da Gupy"]);
   });
 
   test("Solides: a vaga aberta ao lado da lista de cartões", async () => {
     const html = page('<div><ul><li>CANARIO-cartao outra vaga</li></ul><div id="vacancy-box-details">vaga da Solides</div></div>');
     const r = ok(await bench.run(html, LIMITS, "solides"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["so1", "plataforma", "vaga da Solides"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["so2", "plataforma", "vaga da Solides"]);
     const sem = ok(await bench.run(page('<div>lista</div><div id="vacancy-box-details" hidden>CANARIO</div>'), LIMITS, "solides"));
-    expect([sem.versao, sem.raiz, sem.texto]).toEqual(["ge1", "body", "lista"]);
+    expect([sem.versao, sem.raiz, sem.texto]).toEqual(["ge2", "body", "lista"]);
   });
 
   test("genérico ignora os seletores das plataformas", async () => {
     const r = ok(await bench.run(page(`<main>lista</main>${PANE}`), LIMITS, "generico"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["ge1", "main", "lista"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["ge2", "main", "lista"]);
   });
 
   const invalid: [string, unknown][] = [
@@ -185,7 +185,7 @@ describe("raiz da plataforma (ADR-023 D11)", () => {
   ];
   for (const [name, platform] of invalid) {
     test(`plataforma inválida (${name}) não lê o DOM`, async () => {
-      expect(await bench.run(page(`<main>texto</main>${PANE}`), LIMITS, platform)).toEqual({ ok: false, versao: "ge1", motivo: "limites_invalidos" });
+      expect(await bench.run(page(`<main>texto</main>${PANE}`), LIMITS, platform)).toEqual({ ok: false, versao: "ge2", motivo: "limites_invalidos" });
     });
   }
 });
@@ -201,9 +201,9 @@ describe("LinkedIn logado (ADR-023 D12)", () => {
         `<div data-sdui-screen="${screen}"><p>CANARIO-perfil: algumas qualificações não constam do seu perfil</p>${pane}</div></main>`,
     );
 
-  test("só a descrição do painel (li2): nem a lista nem os blocos do perfil", async () => {
+  test("só a descrição do painel (li3): nem a lista nem os blocos do perfil", async () => {
     const r = ok(await bench.run(logged(DESC), LIMITS, "linkedin"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["li2", "plataforma", "descrição da vaga logada"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["li3", "plataforma", "descrição da vaga logada"]);
   });
 
   test("a primeira descrição visível vence (a da empresa vem depois)", async () => {
@@ -214,7 +214,7 @@ describe("LinkedIn logado (ADR-023 D12)", () => {
 
   test("o painel é reconhecido pelo sufixo do nome da tela", async () => {
     const r = ok(await bench.run(logged(DESC, "x.SemanticJobDetails"), LIMITS, "linkedin"));
-    expect(r.versao).toBe("li2");
+    expect(r.versao).toBe("li3");
   });
 
   const closed: [string, string][] = [
@@ -224,25 +224,25 @@ describe("LinkedIn logado (ADR-023 D12)", () => {
   ];
   for (const [name, html] of closed) {
     test(`layout logado ${name}: nada é lido (o genérico pegaria a lista e o perfil)`, async () => {
-      expect(await bench.run(html, LIMITS, "linkedin")).toEqual({ ok: false, versao: "li2", motivo: "texto_insuficiente" });
+      expect(await bench.run(html, LIMITS, "linkedin")).toEqual({ ok: false, versao: "li3", motivo: "texto_insuficiente" });
     });
   }
 
   test("layout logado oculto não fecha: o genérico roda", async () => {
     const r = ok(await bench.run(page('<main id="workspace" hidden>CANARIO</main><main>lista</main>'), LIMITS, "linkedin"));
-    expect([r.versao, r.raiz, r.texto]).toEqual(["ge1", "main", "lista"]);
+    expect([r.versao, r.raiz, r.texto]).toEqual(["ge2", "main", "lista"]);
   });
 
   test("a raiz pública achada vence o layout logado sem descrição", async () => {
     const html = page('<main id="workspace">CANARIO-lista</main><div class="details-pane__content">vaga pública</div>');
     const r = ok(await bench.run(html, LIMITS, "linkedin"));
-    expect([r.versao, r.texto]).toEqual(["li1", "vaga pública"]);
+    expect([r.versao, r.texto]).toEqual(["li4", "vaga pública"]);
   });
 
-  test("com as duas raízes, a logada (li2) vem primeiro", async () => {
+  test("com as duas raízes, a logada (li3) vem primeiro", async () => {
     const html = page(`<div class="details-pane__content">CANARIO-publica</div><div data-sdui-screen="${SCREEN}">${DESC}</div>`);
     const r = ok(await bench.run(html, LIMITS, "linkedin"));
-    expect([r.versao, r.texto]).toEqual(["li2", "descrição da vaga logada"]);
+    expect([r.versao, r.texto]).toEqual(["li3", "descrição da vaga logada"]);
   });
 
   // ADR-023 D13: o clamp de linhas da própria descrição não corta. As outras regras do D4 continuam
@@ -252,7 +252,7 @@ describe("LinkedIn logado (ADR-023 D12)", () => {
 
   test('"ver mais" fechado: o que o clamp da descrição recolhe entra (D13)', async () => {
     const r = ok(await bench.run(logged(box("linha 1<br>linha 2<br>recolhida linha 3<br>recolhida linha 4")), LIMITS, "linkedin"));
-    expect([r.versao, r.texto, r.descartes.cortado]).toEqual(["li2", "linha 1\nlinha 2\nrecolhida linha 3\nrecolhida linha 4", 0]);
+    expect([r.versao, r.texto, r.descartes.cortado]).toEqual(["li3", "linha 1\nlinha 2\nrecolhida linha 3\nrecolhida linha 4", 0]);
   });
 
   test('"ver mais" fechado: o oculto dentro do recolhido continua de fora', async () => {
@@ -309,15 +309,15 @@ describe("LinkedIn logado (ADR-023 D12)", () => {
     const inner = "linha 1<br>linha 2<br>CANARIO-recolhido linha 3";
     const linkedinPublic = ok(await bench.run(page(`<div class="details-pane__content" style="${CLAMP}">${inner}</div>`), LIMITS, "linkedin"));
     const generic = ok(await bench.run(logged(box(inner)), LIMITS, "generico"));
-    expect([linkedinPublic.versao, linkedinPublic.texto]).toEqual(["li1", "linha 1\nlinha 2"]);
-    expect(generic.versao).toBe("ge1");
+    expect([linkedinPublic.versao, linkedinPublic.texto]).toEqual(["li4", "linha 1\nlinha 2"]);
+    expect(generic.versao).toBe("ge2");
     expect(generic.texto).not.toContain("CANARIO-recolhido");
   });
 
   test("DOM Clobbering: <form> que sombreia scrollHeight não estende o clamp (NaN corta tudo)", async () => {
     const form = `<form data-testid="expandable-text-box" style="${CLAMP}">linha 1<br>linha 2<br>CANARIO-recolhido<input name="scrollHeight"><input name="clientHeight"></form>`;
     const r = await bench.run(logged(form), LIMITS, "linkedin");
-    expect(r).toEqual({ ok: false, versao: "li2", motivo: "texto_insuficiente" });
+    expect(r).toEqual({ ok: false, versao: "li3", motivo: "texto_insuficiente" });
   });
 });
 
@@ -336,7 +336,7 @@ describe("limites (ADR-023 D1 e D7)", () => {
   ];
   for (const [name, limits] of invalid) {
     test(`inválido: ${name}`, async () => {
-      expect(await bench.run(page("<main>texto</main>"), limits)).toEqual({ ok: false, versao: "ge1", motivo: "limites_invalidos" });
+      expect(await bench.run(page("<main>texto</main>"), limits)).toEqual({ ok: false, versao: "ge2", motivo: "limites_invalidos" });
     });
   }
 
@@ -350,7 +350,7 @@ describe("limites (ADR-023 D1 e D7)", () => {
   test("minChars: abaixo do mínimo é texto_insuficiente", async () => {
     expect(await bench.run(page("<main>abcde</main>"), { ...LIMITS, minChars: 6 })).toEqual({
       ok: false,
-      versao: "ge1",
+      versao: "ge2",
       motivo: "texto_insuficiente",
     });
   });
@@ -374,6 +374,91 @@ describe("limites (ADR-023 D1 e D7)", () => {
     const html = page("<main><div><p>um</p><p>CANARIO-a</p></div><p>CANARIO-b</p><div><p>CANARIO-c</p></div></main>");
     const r = ok(await bench.run(html, { ...LIMITS, maxNodes: 4 }));
     expect([r.texto, r.truncado]).toEqual(["um", true]);
+  });
+});
+
+describe("a empresa (ADR-037 D2)", () => {
+  const texto = "<p>descrição da vaga</p>";
+  const run = async (html: string, platform: string) => ok(await bench.run(html, LIMITS, platform));
+  const ld = (value: unknown) => `<script type="application/ld+json">${typeof value === "string" ? value : JSON.stringify(value)}</script>`;
+  const posting = (name: unknown) => ({ "@type": "JobPosting", hiringOrganization: { "@type": "Organization", name } });
+  const LOGGED = (top: string) =>
+    page(`<main id="workspace"><a href="/company/lista">CANARIO-lista</a><div data-sdui-screen="x.SemanticJobDetails">${top}<div data-testid="expandable-text-box">${texto}</div></div></main>`);
+
+  test("LinkedIn logado: o link da empresa no topo da vaga, nunca o da lista nem o texto da vaga", async () => {
+    const r = await run(LOGGED('<a href="/company/acme"><img alt="logo"></a><p><a href="/company/acme"> Acme\n Ltda </a></p>'), "linkedin");
+    expect([r.versao, r.empresa, r.texto]).toEqual(["li3", "Acme Ltda", "descrição da vaga"]);
+  });
+
+  test("a empresa escondida é pulada (as regras do T2), e a visível seguinte vence", async () => {
+    const hidden = ["display:none", "opacity:0", "color:#fff", "font-size:1px", "position:absolute;left:-9999px", "visibility:hidden"]
+      .slice(0, 4)
+      .map((style, i) => `<p style="${style}"><a style="color:inherit" href="/company/${i}">CANARIO-${i}</a></p>`)
+      .join("");
+    expect((await run(LOGGED(`${hidden}<p><a href="/company/acme">Acme</a></p>`), "linkedin")).empresa).toBe("Acme");
+    expect((await run(LOGGED(hidden), "linkedin")).empresa).toBeNull();
+  });
+
+  test("só os cinco primeiros candidatos são olhados", async () => {
+    const empty = '<p><a href="/company/x"></a></p>'.repeat(5);
+    expect((await run(LOGGED(`${empty}<p><a href="/company/acme">CANARIO-sexto</a></p>`), "linkedin")).empresa).toBeNull();
+  });
+
+  test("LinkedIn público e Sólides: o seletor de cada um, dentro da vaga aberta", async () => {
+    const pane = `<main><a class="topcard__org-name-link">CANARIO-lista</a></main><section class="details-pane__content"><a class="topcard__org-name-link">Acme</a>${texto}</section>`;
+    const li = await run(page(pane), "linkedin");
+    expect([li.versao, li.empresa]).toEqual(["li4", "Acme"]);
+    const so = await run(page(`<h3>x</h3><p>CANARIO-lista</p><div id="vacancy-box-details"><h3>Dev</h3><p>Acme Ltda</p>${texto}</div>`), "solides");
+    expect([so.versao, so.empresa]).toEqual(["so2", "Acme Ltda"]);
+  });
+
+  test("com o seletor da plataforma, os dados estruturados não entram: podem ser de outra vaga", async () => {
+    const r = await run(page(`<div id="vacancy-box-details">${texto}</div>`, ld(posting("CANARIO-outra"))), "solides");
+    expect(r.empresa).toBeNull();
+  });
+
+  test("o nome longo atravessa cortado em 300 (a higiene é do Service Worker)", async () => {
+    expect((await run(LOGGED(`<p><a href="/company/a">${"a".repeat(400)}</a></p>`), "linkedin")).empresa).toHaveLength(300);
+    expect((await run(page(`<main>${texto}</main>`, ld(posting("b".repeat(400)))), "generico")).empresa).toHaveLength(300);
+  });
+
+  test.each([
+    ["solto", posting(" Acme ")],
+    ["em lista", [{ "@type": "WebSite" }, posting("Acme")]],
+    ["no @graph", { "@graph": [{ "@type": "BreadcrumbList" }, posting("Acme")] }],
+  ])("genérico: o JobPosting do JSON-LD (%s)", async (_caso, value) => {
+    const r = await run(page(`<main>${texto}</main>`, ld(value)), "generico");
+    expect([r.versao, r.empresa, r.texto]).toEqual(["ge2", "Acme", "descrição da vaga"]);
+  });
+
+  test("dois scripts com o mesmo nome valem um; dois nomes diferentes não dizem qual é", async () => {
+    expect((await run(page(`<main>${texto}</main>`, ld(posting("Acme")) + ld(posting("Acme"))), "generico")).empresa).toBe("Acme");
+    expect((await run(page(`<main>${texto}</main>`, ld(posting("Acme")) + ld(posting("Outra"))), "generico")).empresa).toBeNull();
+  });
+
+  test.each([
+    ["sem script", ""],
+    ["script vazio", ld("")],
+    ["JSON quebrado", ld("{")],
+    ["nulo", ld("null")],
+    ["outro tipo", ld({ "@type": "Organization", name: "CANARIO" })],
+    ["outro tipo com a mesma forma", ld({ ...posting("CANARIO"), "@type": "Event" })],
+    ["a empresa em texto solto", ld({ "@type": "JobPosting", hiringOrganization: "CANARIO" })],
+    ["o nome que não é texto", ld(posting({ a: 1 }))],
+    ["o nome vazio", ld(posting("  "))],
+    ["acima de 1 milhão de caracteres", ld(JSON.stringify(posting("CANARIO")) + " ".repeat(1_000_000))],
+    ["o __NEXT_DATA__ fora da Gupy", '<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"job":{"careerPage":{"name":"CANARIO"}}}}}</script>'],
+  ])("genérico, nada lido: %s", async (_caso, head) => {
+    expect((await run(page(`<main>${texto}</main>`, head), "generico")).empresa).toBeNull();
+  });
+
+  test("Gupy: o JSON-LD primeiro; sem ele, a página de carreira do __NEXT_DATA__; sem nenhum, null", async () => {
+    const next = (name: unknown) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { job: { careerPage: { name } } } } })}</script>`;
+    const body = `<main id="main">${texto}</main>`;
+    const both = await run(page(body, ld(posting("Acme")) + next("Outra")), "gupy");
+    expect([both.versao, both.empresa]).toEqual(["gu2", "Acme"]);
+    expect((await run(page(body, next("Acme Carreiras")), "gupy")).empresa).toBe("Acme Carreiras");
+    expect((await run(page(body), "gupy")).empresa).toBeNull();
   });
 });
 

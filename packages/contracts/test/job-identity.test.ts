@@ -97,7 +97,7 @@ describe('JobUrlSchema (D4 com o D-37-2 A: só as três formas canônicas)', () 
   });
 
   test('aceita a forma canônica de cada plataforma', () => {
-    for (const url of [LINKEDIN, GUPY, SOLIDES, 'https://a.gupy.io/jobs/1', 'https://minha-empresa.gupy.io/jobs/9', `https://${'a'.repeat(63)}.vagas.solides.com.br/vaga/${'9'.repeat(20)}`]) {
+    for (const url of [LINKEDIN, GUPY, SOLIDES, 'https://vagas.solides.com.br/vaga/1', 'https://a.gupy.io/jobs/1', 'https://minha-empresa.gupy.io/jobs/9', `https://${'a'.repeat(63)}.vagas.solides.com.br/vaga/${'9'.repeat(20)}`]) {
       expect(JobUrlSchema.safeParse(url).success, url).toBe(true);
     }
   });
@@ -128,7 +128,10 @@ describe('JobUrlSchema (D4 com o D-37-2 A: só as três formas canônicas)', () 
     `https://${'a'.repeat(64)}.gupy.io/jobs/1`,
     'https://empresa.vagas.solides.com.br/vagas/1',
     `https://empresa.vagas.solides.com.br/vaga/${'1'.repeat(21)}`,
-    'https://vagas.solides.com.br/vaga/1',
+    'https://.vagas.solides.com.br/vaga/1',
+    'https://a.b.vagas.solides.com.br/vaga/1',
+    'https://outravagas.solides.com.br/vaga/1',
+    'https://solides.com.br/vaga/1',
     `${GUPY}\n`,
     ` ${GUPY}`,
     'https://empresa.gupy.io/jobs/1\\@evil.example',
@@ -143,6 +146,7 @@ describe('JobUrlSchema (D4 com o D-37-2 A: só as três formas canônicas)', () 
       id.map((n) => `https://www.linkedin.com/jobs/view/${n}/`),
       fc.tuple(sub, id).map(([s, n]) => `https://${s}.gupy.io/jobs/${n}`),
       fc.tuple(sub, id).map(([s, n]) => `https://${s}.vagas.solides.com.br/vaga/${n}`),
+      id.map((n) => `https://vagas.solides.com.br/vaga/${n}`),
     );
     fc.assert(
       fc.property(canonical, (url) => {

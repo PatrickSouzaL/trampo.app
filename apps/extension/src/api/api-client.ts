@@ -1,6 +1,7 @@
 // O único `fetch` da extensão (ADR-004 D10 B9; o lint B2 barra `fetch` no resto de src/). Fala só com a
 // origem da API, em caminhos de lista fechada, e o Bearer vai só nas 3 rotas que o exigem: o token nunca
 // sai para uma rota pública nem para outra origem. Nada daqui vai a log: status e corpo voltam a quem chamou.
+// A 4ª rota com Bearer é a leitura das opções da conta (ADR-037, SR-35): só ela é GET, e só volta um booleano.
 import {
   ANALYSIS_FEEDBACK_ROUTE,
   type AnalysisFeedbackRequest,
@@ -19,7 +20,7 @@ import {
   type AuthRefreshRequest,
   AuthRefreshRequestSchema,
 } from "@trampo/contracts/auth";
-import type { z } from "zod";
+import { z } from "zod";
 
 /** Caminho do `POST /v1/analyze` (ADR-017 D6). */
 export const ANALYZE_PATH = "/v1/analyze";
@@ -50,6 +51,15 @@ export const API_CLIENT_POLICY = Object.freeze({
     referrerPolicy: "no-referrer",
   } satisfies RequestInit),
 });
+
+/**
+ * A leitura das opções da conta (ADR-037 D5 e D-37-3 A), antes do envio da vaga: prazo curto, para nunca segurar a
+ * análise, e um corpo de dois booleanos. O schema é local de propósito: o subpath `account` do contrato traz os
+ * critérios do usuário, que a extensão não pode ver (F-02); o teste compara os dois.
+ */
+export const ACCOUNT_SETTINGS_PATH = "/v1/account/settings";
+export const IDENTITY_CONSENT_POLICY = Object.freeze({ timeoutMs: 1_500, responseMaxBytes: 1_024 });
+const AccountSettingsSchema = z.strictObject({ analysisHistory: z.boolean(), jobIdentity: z.boolean() });
 
 /** A avaliação responde 204 vazio ou um `ApiError` (F1-EXT-10; ADR-025 §6.7 D30). */
 const FEEDBACK_RESPONSE_MAX_BYTES = 16_384;
@@ -131,6 +141,11 @@ export interface ApiClient {
    * (D15); depois dele, o `onText` não é mais chamado. Nunca rejeita.
    */
   analyze(call: AnalyzeCall, onText: (text: string) => StreamControl, signal?: AbortSignal): Promise<AnalyzeResult>;
+  /**
+   * O usuário aceitou guardar a empresa e o link (SR-35)? `true` só com o 200 do contrato e as duas opções ligadas;
+   * rede, prazo, outro status ou corpo fora da forma são `false`. Nunca rejeita.
+   */
+  identityAllowed(accessToken: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 export interface ApiClientOptions {
@@ -290,6 +305,34 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       } finally {
         clearTimeout(timer);
         controller.abort();
+      }
+    },
+
+    async identityAllowed(accessToken, signal) {
+      const token = AccessTokenSchema.safeParse(accessToken);
+      if (!token.success || signal?.aborted === true) return false;
+      const controller = new AbortController();
+      const abort = (): void => controller.abort();
+      signal?.addEventListener("abort", abort);
+      const timer = setTimeout(abort, IDENTITY_CONSENT_POLICY.timeoutMs);
+      try {
+        const response = await send(`${apiOrigin}${ACCOUNT_SETTINGS_PATH}`, {
+          method: "GET",
+          headers: { accept: "application/json", authorization: `Bearer ${token.data}` },
+          ...API_CLIENT_POLICY.init,
+          signal: controller.signal,
+        });
+        if (response.status !== 200) return false;
+        const body = await readBody(response, IDENTITY_CONSENT_POLICY.responseMaxBytes);
+        if (body === undefined) return false;
+        const settings = AccountSettingsSchema.safeParse(JSON.parse(body));
+        return settings.success && settings.data.analysisHistory && settings.data.jobIdentity;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(timer);
+        controller.abort();
+        signal?.removeEventListener("abort", abort);
       }
     },
 

@@ -30,10 +30,10 @@ export const FORBIDDEN_MANIFEST_KEYS: readonly string[] = [
 
 /**
  * A listagem da loja (ADR-031 §7.12 D1 e P-1; SR-29): o texto versionado em `store/listing.json` que vai aos painéis da
- * Chrome Web Store e do Edge Add-ons (o propósito único, uma justificativa por permissão, o código remoto e a declaração
- * de Uso Limitado) e à página de privacidade do portal. Lista fechada de chaves, nesta ordem.
+ * Chrome Web Store e do Edge Add-ons (o propósito único, uma justificativa por permissão, o que se guarda da vaga com o
+ * aceite do ADR-037, o código remoto e a declaração de Uso Limitado) e à página de privacidade do portal. Lista fechada de chaves, nesta ordem.
  */
-export const LISTING_KEYS: readonly string[] = Object.freeze(["versao", "propositoUnico", "permissoes", "codigoRemoto", "usoLimitado"]);
+export const LISTING_KEYS: readonly string[] = Object.freeze(["versao", "propositoUnico", "permissoes", "dadosDaVaga", "codigoRemoto", "usoLimitado"]);
 /** O teto de cada texto da listagem (a caixa de justificativa dos painéis). */
 export const LISTING_TEXT_MAX = 1_000;
 const LISTING_VERSION = /^l\d+$/;
@@ -74,7 +74,7 @@ export function auditStoreListing(listing: unknown, manifest: unknown): string[]
     return ["listagem_invalida"];
   }
   const out: string[] = [];
-  for (const field of ["propositoUnico", "codigoRemoto", "usoLimitado"]) {
+  for (const field of ["propositoUnico", "dadosDaVaga", "codigoRemoto", "usoLimitado"]) {
     if (!listingTextOk(listing[field])) out.push(`listagem_texto:${field}`);
   }
   const permissions = isRecord(manifest) && Array.isArray(manifest["permissions"]) ? manifest["permissions"].map(String) : [];

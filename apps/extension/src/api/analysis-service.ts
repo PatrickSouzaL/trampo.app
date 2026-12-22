@@ -39,7 +39,7 @@ type LocalCode = keyof typeof LOCAL_ERROR_MESSAGES;
 
 export interface AnalysisServiceDeps {
   /** O cliente da composição (ADR-025 §6 D13); ausente no build sem as duas origens. */
-  readonly api: Pick<ApiClient, "analyze"> | undefined;
+  readonly api: Pick<ApiClient, "analyze" | "identityAllowed"> | undefined;
   /** O `hasSession` é só um booleano, lido nos caminhos sem token (ADR-025 §6.6 D26). */
   readonly auth: Pick<AuthService, "accessToken" | "onUnauthorized" | "hasSession">;
   readonly consent: Pick<ConsentService, "isGranted">;
@@ -183,12 +183,16 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
     if (job === undefined) return fail("analise_sem_vaga", "ERRO_INTERNO", null);
     const token = await deps.auth.accessToken();
     if (token === undefined) return withoutToken("analise_sem_token", "analise_sem_token", null);
+    // SR-35: a empresa e o link só saem com o aceite conferido na API agora; na dúvida, a vaga vai sem eles. Sem nenhum
+    // dos dois, nem a leitura das opções acontece.
+    const identified = (job.company !== null || job.url !== null) && (await api.identityAllowed(token, current.signal));
     const body: AnalyzeJobRequestInput = {
       schemaVersion: 1,
       requestId: deps.randomUUID(),
       source: { platform: job.platform, extractorVersion: job.extractorVersion },
       job: { titleHint: null, text: job.text, clientTruncated: job.truncated },
       mode,
+      ...(identified ? { identificacao: { empresa: job.company, url: job.url } } : {}),
     };
     const sent = await transmit(current, api, body, token, true);
     if (sent.kind !== "nao_autenticado") return sent;

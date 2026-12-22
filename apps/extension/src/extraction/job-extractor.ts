@@ -5,6 +5,8 @@
 // da aba. Nada do escopo do módulo pode ser usado aqui dentro: auxiliares e constantes são internos.
 // Só lê o `data` de nós de texto que o usuário vê; nunca atributo como conteúdo, nunca decodifica,
 // nunca muda a página (lint em eslint.config.js, ADR-023 D8).
+// Única exceção: sem a empresa visível, o nome dela vem dos dados estruturados da página (ADR-037 D2), num campo à parte
+// que nunca vai ao LLM nem se mistura ao texto da vaga.
 
 export interface ExtractionLimits {
   /** Teto do texto em unidades UTF-16; o Service Worker trunca de novo em code points. */
@@ -35,10 +37,11 @@ export type DiscardCounts = Record<DiscardReason, number>;
 export type ExtractorPlatform = "generico" | "linkedin" | "gupy" | "solides";
 
 /**
- * `ge1` é o genérico; as outras, o seletor da plataforma que achou a raiz (ADR-023 D11 e D12): `li2`
- * no LinkedIn logado, `li1` no público, `gu1` na Gupy e `so1` na Solides. Sem raiz, roda o `ge1`.
+ * `ge2` é o genérico; as outras, o seletor da plataforma que achou a raiz (ADR-023 D11 e D12): `li3`
+ * no LinkedIn logado, `li4` no público, `gu2` na Gupy e `so2` na Solides. Sem raiz, roda o `ge2`. Todas
+ * mudaram na leitura da empresa (ADR-037 D2); o texto da vaga sai igual ao das versões anteriores.
  */
-export type ExtractorVersion = "ge1" | "li1" | "li2" | "gu1" | "so1";
+export type ExtractorVersion = "ge2" | "li3" | "li4" | "gu2" | "so2";
 
 export type ExtractionResult =
   | {
@@ -48,6 +51,8 @@ export type ExtractionResult =
       texto: string;
       truncado: boolean;
       descartes: DiscardCounts;
+      /** O nome da empresa como a página o mostra, ainda sem a higiene do Service Worker (ADR-037 D2). */
+      empresa: string | null;
     }
   | { ok: false; versao: ExtractorVersion; motivo: "limites_invalidos" | "texto_insuficiente" };
 
@@ -56,8 +61,10 @@ export function extractJobText(limites: ExtractionLimits, plataforma: ExtractorP
   // com um elemento visível vence, e o resultado leva a versão dela. `layout` reconhece uma página da
   // plataforma onde o genérico pegaria o que não é a vaga: achado sem a raiz, nada é lido. `verMais`:
   // o clamp de linhas da própria raiz não corta (o "ver mais" fechado, D13).
+  // `empresa`: onde a plataforma mostra o nome da empresa daquela vaga (ADR-037 D2), nunca o de um cartão da
+  // lista; `null` onde ela só existe nos dados estruturados da página.
   // Map, e não objeto, para "__proto__" e afins não acharem nada.
-  const PLATAFORMAS = new Map<string, { versao: ExtractorVersion; raiz: string; layout: string | null; verMais: boolean }[]>([
+  const PLATAFORMAS = new Map<string, { versao: ExtractorVersion; raiz: string; layout: string | null; verMais: boolean; empresa: string | null }[]>([
     [
       "linkedin",
       [
@@ -65,20 +72,21 @@ export function extractJobText(limites: ExtractionLimits, plataforma: ExtractorP
         // usuário ("qualificações que não constam do seu perfil", "pessoas que você pode contatar"), e o
         // `main#workspace` junta a lista e o painel.
         {
-          versao: "li2",
+          versao: "li3",
           raiz: '[data-sdui-screen$=".SemanticJobDetails"] [data-testid="expandable-text-box"]',
           layout: "main#workspace",
           verMais: true,
+          empresa: '[data-sdui-screen$=".SemanticJobDetails"] p > a[href*="/company/"]',
         },
         // Público: busca em dois painéis; a vaga aberta é irmã do `main`, que é a lista de vagas.
-        { versao: "li1", raiz: ".details-pane__content", layout: null, verMais: false },
+        { versao: "li4", raiz: ".details-pane__content", layout: null, verMais: false, empresa: ".details-pane__content .topcard__org-name-link" },
       ],
     ],
-    ["gupy", [{ versao: "gu1", raiz: "main#main", layout: null, verMais: false }]],
+    ["gupy", [{ versao: "gu2", raiz: "main#main", layout: null, verMais: false, empresa: null }]],
     // Busca em dois painéis: a lista de cartões e, ao lado, a vaga aberta.
-    ["solides", [{ versao: "so1", raiz: "#vacancy-box-details", layout: null, verMais: false }]],
+    ["solides", [{ versao: "so2", raiz: "#vacancy-box-details", layout: null, verMais: false, empresa: "#vacancy-box-details h3 + p" }]],
   ]);
-  let versao: ExtractorVersion = "ge1";
+  let versao: ExtractorVersion = "ge2";
   const inteiroEm = (v: unknown, min: number, max: number): boolean =>
     Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
   if (
@@ -349,9 +357,52 @@ export function extractJobText(limites: ExtractionLimits, plataforma: ExtractorP
     return { texto: aparar(linhas.join("\n").replace(/\n{3,}/g, "\n\n"), "\n"), truncado, descartes };
   };
 
+  // A empresa (ADR-037 D2). Visível: pelas mesmas regras de descarte do texto da vaga; o primeiro dos poucos
+  // candidatos com texto vence. O teto só limita o que atravessa a fronteira: a higiene é do Service Worker.
+  const TETO_EMPRESA = 300;
+  const empresaVisivel = (seletor: string): string | null => {
+    for (const el of Array.from(document.querySelectorAll(seletor)).slice(0, 5)) {
+      const { texto } = extrair(el);
+      if (texto !== "") return texto.slice(0, TETO_EMPRESA);
+    }
+    return null;
+  };
+  const campo = (v: unknown, chave: string): unknown => (typeof v === "object" && v !== null ? (v as Record<string, unknown>)[chave] : undefined);
+  const lerJson = (el: Element): unknown => {
+    const no = el.firstChild;
+    if (!(no instanceof Text) || no.data.length > 1_000_000) return undefined;
+    try {
+      return JSON.parse(no.data) as unknown;
+    } catch {
+      return undefined;
+    }
+  };
+  // Estruturada: o `JobPosting` do JSON-LD (solto, em lista ou no `@graph`) e, na Gupy, os dados da página de
+  // carreira. Dois nomes diferentes (página com várias vagas) não dizem qual é: nada é lido.
+  const empresaEstruturada = (): string | null => {
+    const nomes = new Set<string>();
+    const guardar = (v: unknown): void => {
+      if (typeof v === "string" && v.trim() !== "") nomes.add(v.trim().slice(0, TETO_EMPRESA));
+    };
+    for (const script of Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0, 20)) {
+      const json = lerJson(script);
+      const grafo = campo(json, "@graph");
+      for (const item of [json, ...(Array.isArray(json) ? json : []), ...(Array.isArray(grafo) ? grafo : [])]) {
+        if (campo(item, "@type") === "JobPosting") guardar(campo(campo(item, "hiringOrganization"), "name"));
+      }
+    }
+    if (nomes.size === 0 && plataforma === "gupy") {
+      const dados = document.querySelector("script#__NEXT_DATA__");
+      const vaga = campo(campo(campo(dados === null ? undefined : lerJson(dados), "props"), "pageProps"), "job");
+      guardar(campo(campo(vaga, "careerPage"), "name"));
+    }
+    return nomes.size === 1 ? (Array.from(nomes)[0] as string) : null;
+  };
+
   type Raiz = "plataforma" | "main" | "article" | "body";
   let raiz: Raiz = "plataforma";
   let melhor: ReturnType<typeof extrair> | undefined;
+  let seletorDaEmpresa: string | null = null;
   const visivel = (seletor: string): Element | undefined => Array.from(document.querySelectorAll(seletor)).find((e) => e.checkVisibility());
   const alvos = PLATAFORMAS.get(plataforma) ?? [];
   for (const alvo of alvos) {
@@ -359,6 +410,7 @@ export function extractJobText(limites: ExtractionLimits, plataforma: ExtractorP
     // Raiz da plataforma achada: ela decide, mesmo com pouco texto (no LinkedIn, o `main` é a lista).
     if (doAlvo !== undefined) {
       versao = alvo.versao;
+      seletorDaEmpresa = alvo.empresa;
       melhor = extrair(doAlvo, alvo.verMais);
       break;
     }
@@ -392,5 +444,6 @@ export function extractJobText(limites: ExtractionLimits, plataforma: ExtractorP
     texto: cortado ? melhor.texto.slice(0, limites.maxChars) : melhor.texto,
     truncado: melhor.truncado || cortado,
     descartes: melhor.descartes,
+    empresa: seletorDaEmpresa === null ? empresaEstruturada() : empresaVisivel(seletorDaEmpresa),
   };
 }

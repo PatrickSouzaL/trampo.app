@@ -47,7 +47,8 @@ const SUBDOMAIN = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 export const JOB_URL_PATTERNS = Object.freeze({
   linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/[0-9]{1,20}\/$/,
   gupy: new RegExp(`^https://${SUBDOMAIN}\\.gupy\\.io/jobs/[0-9]{1,20}$`),
-  solides: new RegExp(`^https://${SUBDOMAIN}\\.vagas\\.solides\\.com\\.br/vaga/[0-9]{1,20}$`),
+  // O portal de vagas da Sólides não tem subdomínio (as 4 páginas reais); a página da empresa pode ter.
+  solides: new RegExp(`^https://(?:${SUBDOMAIN}\\.)?vagas\\.solides\\.com\\.br/vaga/[0-9]{1,20}$`),
 });
 
 export const JobUrlSchema = z.string().refine((s) => Object.values(JOB_URL_PATTERNS).some((pattern) => pattern.test(s)), {

@@ -111,9 +111,41 @@ const zeros = {
   cortado: 0,
   corDoFundo: 0,
 };
-const okResult = (texto: unknown, extra: Record<string, unknown> = {}) => ({ ok: true, versao: "ge1", raiz: "main", texto, truncado: false, descartes: zeros, ...extra });
+const okResult = (texto: unknown, extra: Record<string, unknown> = {}) => ({ ok: true, versao: "ge2", raiz: "main", texto, truncado: false, descartes: zeros, empresa: null, ...extra });
 const frame = (result: unknown, extra: Record<string, unknown> = {}) => ({ documentId: "D0C", frameId: 0, result, ...extra });
 const run = (value: unknown) => () => Promise.resolve(value);
+
+describe("a empresa e o link na vaga capturada (ADR-037 D2 e D4)", () => {
+  const capture = (empresa: unknown, url?: string | null) => captureFromTab(1, "generico", run([frame(okResult(body(MIN), { empresa }))]), 0, url);
+  const URL_OK = "https://empresa.gupy.io/jobs/1";
+
+  test("a empresa sai limpa, e o link é o que o Service Worker deu", async () => {
+    const out = await capture("  Acme\n Ltda ", URL_OK);
+    expect(out.ok && [out.job.company, out.job.url]).toEqual(["Acme Ltda", URL_OK]);
+    expect(CapturedJobSchema.safeParse(out.ok && out.job).success).toBe(true);
+  });
+
+  test("a empresa recusada pela higiene vira null, e a vaga segue; sem o link, null", async () => {
+    const out = await capture("veja https://evil.example");
+    expect(out.ok && [out.job.company, out.job.url]).toEqual([null, null]);
+  });
+
+  test.each([["ausente", undefined], ["número", 1], ["longa demais", "a".repeat(301)]])("a empresa %s no retorno do extrator: erro (entrada hostil)", async (_caso, empresa) => {
+    expect(await capture(empresa)).toEqual({ ok: false, motivo: "erro" });
+  });
+
+  test("o texto colado não tem empresa nem link", () => {
+    const out = capturePasted(body(MIN), 0);
+    expect(out.ok && [out.job.company, out.job.url]).toEqual([null, null]);
+  });
+
+  test("a vaga guardada recusa link e empresa fora do contrato", async () => {
+    const out = await capture("Acme", URL_OK);
+    if (!out.ok) throw new Error("captura");
+    expect(CapturedJobSchema.safeParse({ ...out.job, url: `${URL_OK}?trk=x` }).success).toBe(false);
+    expect(CapturedJobSchema.safeParse({ ...out.job, company: "acme.com.br" }).success).toBe(false);
+  });
+});
 
 describe("platformForUrl", () => {
   test.each([
@@ -156,53 +188,53 @@ describe("captureFromTab", () => {
     const out = await captureFromTab(7, "generico", run([frame(okResult(texto, { descartes: { ...zeros, opacidade: 3 } }))]), 1_000);
     expect(out).toEqual({
       ok: true,
-      job: { tabId: 7, capturedAt: 1_000, platform: "generico", extractorVersion: "ge1", text: `Título\n\n${body(MIN)}​`, truncated: false },
+      job: { tabId: 7, capturedAt: 1_000, platform: "generico", extractorVersion: "ge2", text: `Título\n\n${body(MIN)}​`, truncated: false, company: null, url: null },
     });
     expect(CapturedJobSchema.safeParse(out.ok && out.job).success).toBe(true);
   });
 
   test("o extrator da plataforma achou a raiz dela: a vaga leva a plataforma e a versão", async () => {
-    const li = await captureFromTab(3, "linkedin", run([frame(okResult(body(MIN), { versao: "li1", raiz: "plataforma" }))]), 0);
-    expect(li.ok && [li.job.platform, li.job.extractorVersion]).toEqual(["linkedin", "li1"]);
-    const gu = await captureFromTab(3, "gupy", run([frame(okResult(body(MIN), { versao: "gu1", raiz: "plataforma" }))]), 0);
-    expect(gu.ok && [gu.job.platform, gu.job.extractorVersion]).toEqual(["gupy", "gu1"]);
-    const so = await captureFromTab(3, "solides", run([frame(okResult(body(MIN), { versao: "so1", raiz: "plataforma" }))]), 0);
-    expect(so.ok && [so.job.platform, so.job.extractorVersion]).toEqual(["solides", "so1"]);
+    const li = await captureFromTab(3, "linkedin", run([frame(okResult(body(MIN), { versao: "li4", raiz: "plataforma" }))]), 0);
+    expect(li.ok && [li.job.platform, li.job.extractorVersion]).toEqual(["linkedin", "li4"]);
+    const gu = await captureFromTab(3, "gupy", run([frame(okResult(body(MIN), { versao: "gu2", raiz: "plataforma" }))]), 0);
+    expect(gu.ok && [gu.job.platform, gu.job.extractorVersion]).toEqual(["gupy", "gu2"]);
+    const so = await captureFromTab(3, "solides", run([frame(okResult(body(MIN), { versao: "so2", raiz: "plataforma" }))]), 0);
+    expect(so.ok && [so.job.platform, so.job.extractorVersion]).toEqual(["solides", "so2"]);
   });
 
-  test("LinkedIn: o logado (li2) e o público (li1) valem, e o layout logado sem a vaga recusa (ADR-023 D12)", async () => {
-    const logged = await captureFromTab(3, "linkedin", run([frame(okResult(body(MIN), { versao: "li2", raiz: "plataforma" }))]), 0);
-    expect(logged.ok && [logged.job.platform, logged.job.extractorVersion]).toEqual(["linkedin", "li2"]);
-    const closed = await captureFromTab(3, "linkedin", run([frame({ ok: false, versao: "li2", motivo: "texto_insuficiente" })]), 0);
+  test("LinkedIn: o logado (li3) e o público (li4) valem, e o layout logado sem a vaga recusa (ADR-023 D12)", async () => {
+    const logged = await captureFromTab(3, "linkedin", run([frame(okResult(body(MIN), { versao: "li3", raiz: "plataforma" }))]), 0);
+    expect(logged.ok && [logged.job.platform, logged.job.extractorVersion]).toEqual(["linkedin", "li3"]);
+    const closed = await captureFromTab(3, "linkedin", run([frame({ ok: false, versao: "li3", motivo: "texto_insuficiente" })]), 0);
     expect(closed).toEqual({ ok: false, motivo: "texto_insuficiente" });
   });
 
-  test("sem a raiz da plataforma, o genérico roda: a plataforma fica e a versão diz ge1 (sinal de seletor quebrado)", async () => {
+  test("sem a raiz da plataforma, o genérico roda: a plataforma fica e a versão diz ge2 (sinal de seletor quebrado)", async () => {
     const out = await captureFromTab(3, "linkedin", run([frame(okResult(body(MIN)))]), 0);
-    expect(out.ok && [out.job.platform, out.job.extractorVersion]).toEqual(["linkedin", "ge1"]);
-    const insufficient = await captureFromTab(3, "gupy", run([frame({ ok: false, versao: "gu1", motivo: "texto_insuficiente" })]), 0);
+    expect(out.ok && [out.job.platform, out.job.extractorVersion]).toEqual(["linkedin", "ge2"]);
+    const insufficient = await captureFromTab(3, "gupy", run([frame({ ok: false, versao: "gu2", motivo: "texto_insuficiente" })]), 0);
     expect(insufficient).toEqual({ ok: false, motivo: "texto_insuficiente" });
   });
 
   const mismatched: Array<[string, Parameters<typeof captureFromTab>[1], unknown]> = [
-    ["versão de plataforma no genérico", "generico", okResult(body(MIN), { versao: "li1", raiz: "plataforma" })],
-    ["versão de outra plataforma", "gupy", okResult(body(MIN), { versao: "li1", raiz: "plataforma" })],
-    ["versão da plataforma com raiz genérica", "linkedin", okResult(body(MIN), { versao: "li1", raiz: "main" })],
-    ["ge1 com raiz de plataforma", "linkedin", okResult(body(MIN), { raiz: "plataforma" })],
-    ["ok:false com versão de outra plataforma", "linkedin", { ok: false, versao: "gu1", motivo: "texto_insuficiente" }],
-    ["ok:false com versão de plataforma no genérico", "generico", { ok: false, versao: "li1", motivo: "texto_insuficiente" }],
-    ["li2 na Gupy", "gupy", okResult(body(MIN), { versao: "li2", raiz: "plataforma" })],
-    ["so1 no LinkedIn", "linkedin", okResult(body(MIN), { versao: "so1", raiz: "plataforma" })],
-    ["li1 na Solides", "solides", okResult(body(MIN), { versao: "li1", raiz: "plataforma" })],
-    ["so1 com raiz genérica", "solides", okResult(body(MIN), { versao: "so1", raiz: "body" })],
-    ["li2 no genérico", "generico", okResult(body(MIN), { versao: "li2", raiz: "plataforma" })],
+    ["versão de plataforma no genérico", "generico", okResult(body(MIN), { versao: "li4", raiz: "plataforma" })],
+    ["versão de outra plataforma", "gupy", okResult(body(MIN), { versao: "li4", raiz: "plataforma" })],
+    ["versão da plataforma com raiz genérica", "linkedin", okResult(body(MIN), { versao: "li4", raiz: "main" })],
+    ["ge2 com raiz de plataforma", "linkedin", okResult(body(MIN), { raiz: "plataforma" })],
+    ["ok:false com versão de outra plataforma", "linkedin", { ok: false, versao: "gu2", motivo: "texto_insuficiente" }],
+    ["ok:false com versão de plataforma no genérico", "generico", { ok: false, versao: "li4", motivo: "texto_insuficiente" }],
+    ["li3 na Gupy", "gupy", okResult(body(MIN), { versao: "li3", raiz: "plataforma" })],
+    ["so2 no LinkedIn", "linkedin", okResult(body(MIN), { versao: "so2", raiz: "plataforma" })],
+    ["li4 na Solides", "solides", okResult(body(MIN), { versao: "li4", raiz: "plataforma" })],
+    ["so2 com raiz genérica", "solides", okResult(body(MIN), { versao: "so2", raiz: "body" })],
+    ["li3 no genérico", "generico", okResult(body(MIN), { versao: "li3", raiz: "plataforma" })],
   ];
   test.each(mismatched)("versão incoerente com a plataforma pedida vira erro: %s", async (_label, platform, result) => {
     expect(await captureFromTab(1, platform, run([frame(result)]), 0)).toEqual({ ok: false, motivo: "erro" });
   });
 
   test("o runner recebe a aba e a plataforma pedidas", async () => {
-    const runner = vi.fn(() => Promise.resolve([frame(okResult(body(MIN), { versao: "gu1", raiz: "plataforma" }))]));
+    const runner = vi.fn(() => Promise.resolve([frame(okResult(body(MIN), { versao: "gu2", raiz: "plataforma" }))]));
     await captureFromTab(11, "gupy", runner, 0);
     expect(runner).toHaveBeenCalledWith(11, "gupy");
   });
@@ -230,8 +262,8 @@ describe("captureFromTab", () => {
   });
 
   test("o extrator recusou: texto_insuficiente fica, limites_invalidos é erro", async () => {
-    expect(await captureFromTab(1, "generico", run([frame({ ok: false, versao: "ge1", motivo: "texto_insuficiente" })]), 0)).toEqual({ ok: false, motivo: "texto_insuficiente" });
-    expect(await captureFromTab(1, "generico", run([frame({ ok: false, versao: "ge1", motivo: "limites_invalidos" })]), 0)).toEqual({ ok: false, motivo: "erro" });
+    expect(await captureFromTab(1, "generico", run([frame({ ok: false, versao: "ge2", motivo: "texto_insuficiente" })]), 0)).toEqual({ ok: false, motivo: "texto_insuficiente" });
+    expect(await captureFromTab(1, "generico", run([frame({ ok: false, versao: "ge2", motivo: "limites_invalidos" })]), 0)).toEqual({ ok: false, motivo: "erro" });
   });
 
   const hostile: Array<[string, unknown]> = [
@@ -243,8 +275,9 @@ describe("captureFromTab", () => {
     ["não é array", frame(okResult(body(MIN)))],
     ["undefined", undefined],
     ["chave extra no resultado", [frame(okResult(body(MIN), { html: "<b>" }))]],
-    ["versão desconhecida", [frame(okResult(body(MIN), { versao: "ge2" }))]],
-    ["ok:false com versão desconhecida", [frame({ ok: false, versao: "ge2", motivo: "texto_insuficiente" })]],
+    ["versão desconhecida", [frame(okResult(body(MIN), { versao: "ge9" }))]],
+    ["a versão anterior, sem a empresa", [frame(okResult(body(MIN), { versao: "ge" + "1" }))]],
+    ["ok:false com versão desconhecida", [frame({ ok: false, versao: "ge9", motivo: "texto_insuficiente" })]],
     ["raiz desconhecida", [frame(okResult(body(MIN), { raiz: "section" }))]],
     ["texto acima do teto do extrator", [frame(okResult(body(EXTRACTION_LIMITS.maxChars + 1)))]],
     ["texto não string", [frame(okResult(["x"]))]],
@@ -254,8 +287,8 @@ describe("captureFromTab", () => {
     ["contador negativo", [frame(okResult(body(MIN), { descartes: { ...zeros, ruido: -1 } }))]],
     ["contador fracionário", [frame(okResult(body(MIN), { descartes: { ...zeros, ruido: 0.5 } }))]],
     ["contador acima do teto de nós", [frame(okResult(body(MIN), { descartes: { ...zeros, ruido: EXTRACTION_LIMITS.maxNodes + 1 } }))]],
-    ["ok:false com motivo desconhecido", [frame({ ok: false, versao: "ge1", motivo: "x" })]],
-    ["ok:false com chave extra", [frame({ ok: false, versao: "ge1", motivo: "texto_insuficiente", texto: "x" })]],
+    ["ok:false com motivo desconhecido", [frame({ ok: false, versao: "ge2", motivo: "x" })]],
+    ["ok:false com chave extra", [frame({ ok: false, versao: "ge2", motivo: "texto_insuficiente", texto: "x" })]],
     ["ok como string", [frame(okResult(body(MIN), { ok: "true" }))]],
   ];
   test.each(hostile)("retorno fora da forma vira erro: %s", async (_label, value) => {
@@ -274,7 +307,7 @@ describe("capturePasted", () => {
   test("texto colado tem a mesma limpeza, sem aba", () => {
     expect(capturePasted(`\uD83D ${body(MIN)}\u0000 `, 5)).toEqual({
       ok: true,
-      job: { tabId: null, capturedAt: 5, platform: "texto_colado", extractorVersion: PASTED_EXTRACTOR_VERSION, text: body(MIN), truncated: false },
+      job: { tabId: null, capturedAt: 5, platform: "texto_colado", extractorVersion: PASTED_EXTRACTOR_VERSION, text: body(MIN), truncated: false, company: null, url: null },
     });
     expect(PASTED_EXTRACTOR_VERSION).toBe("colado-1");
   });
@@ -292,15 +325,15 @@ describe("capturePasted", () => {
 });
 
 describe("CapturedJobSchema", () => {
-  const job = { tabId: 1, capturedAt: 0, platform: "generico", extractorVersion: "ge1", text: body(MIN), truncated: false };
+  const job = { tabId: 1, capturedAt: 0, platform: "generico", extractorVersion: "ge2", text: body(MIN), truncated: false, company: null, url: null };
   test("aceita a vaga dentro dos limites, em code points", () => {
     expect(CapturedJobSchema.safeParse(job).success).toBe(true);
     expect(CapturedJobSchema.safeParse({ ...job, text: "\u{1F600}".repeat(MAX) }).success).toBe(true);
     expect(CapturedJobSchema.safeParse({ ...job, tabId: null, platform: "texto_colado" }).success).toBe(true);
-    expect(CapturedJobSchema.safeParse({ ...job, platform: "linkedin", extractorVersion: "li1" }).success).toBe(true);
-    expect(CapturedJobSchema.safeParse({ ...job, platform: "gupy", extractorVersion: "gu1" }).success).toBe(true);
-    expect(CapturedJobSchema.safeParse({ ...job, platform: "solides", extractorVersion: "so1" }).success).toBe(true);
-    expect(CapturedJobSchema.safeParse({ ...job, platform: "linkedin", extractorVersion: "li2" }).success).toBe(true);
+    expect(CapturedJobSchema.safeParse({ ...job, platform: "linkedin", extractorVersion: "li4" }).success).toBe(true);
+    expect(CapturedJobSchema.safeParse({ ...job, platform: "gupy", extractorVersion: "gu2" }).success).toBe(true);
+    expect(CapturedJobSchema.safeParse({ ...job, platform: "solides", extractorVersion: "so2" }).success).toBe(true);
+    expect(CapturedJobSchema.safeParse({ ...job, platform: "linkedin", extractorVersion: "li3" }).success).toBe(true);
   });
   test.each([
     ["texto curto", { text: body(MIN - 1) }],

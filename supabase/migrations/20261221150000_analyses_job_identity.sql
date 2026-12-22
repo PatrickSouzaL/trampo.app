@@ -46,7 +46,7 @@ set search_path = ''
 as $$
   select p_value ~ '^https://www\.linkedin\.com/jobs/view/[0-9]{1,20}/$'
     or p_value ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.gupy\.io/jobs/[0-9]{1,20}$'
-    or p_value ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.vagas\.solides\.com\.br/vaga/[0-9]{1,20}$'
+    or p_value ~ '^https://([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)?vagas\.solides\.com\.br/vaga/[0-9]{1,20}$'
 $$;
 
 -- D1: o resumo só com os três enums do relatório (as listas iguais às do contrato), uma linha por dimensão, de 1 a 9

@@ -3,7 +3,7 @@ import { htmlSinkSelectors, security } from "@trampo/config/eslint/security";
 
 // A extensão só vê os subpaths de contrato que não carregam perfil do usuário
 // (contratos-zod §2; revisão M1.6, F-02). A raiz reexporta user-criteria e contornaria o bloqueio.
-const CONTRACTS_ALLOWED = "limits|primitives|api|analysis-report";
+const CONTRACTS_ALLOWED = "limits|primitives|api|analysis-report|job-identity";
 // O subpath de auth só entra no código do Service Worker que fala com o BFF (src/auth e src/api) e nos
 // testes: o painel e o extrator nunca veem os contratos da sessão (ADR-004 D10 B3).
 const CONTRACTS_ALLOWED_IN_WORKER_AUTH = `${CONTRACTS_ALLOWED}|auth`;

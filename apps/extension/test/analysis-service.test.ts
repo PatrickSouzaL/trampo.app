@@ -18,7 +18,7 @@ const RENOVADO = "tok.dois.bbb";
 const ID = "6f1c2a52-3b7e-4c1d-9a55-0d6b3f4e8a11";
 const OUTRO_ID = "0b1c2a52-3b7e-4c1d-9a55-0d6b3f4e8a99";
 const TEXTO = "CANARIO-VAGA texto da vaga ".repeat(12);
-const JOB: CapturedJob = { tabId: 7, capturedAt: 1, platform: "gupy", extractorVersion: "gp1", text: TEXTO, truncated: true };
+const JOB: CapturedJob = { tabId: 7, capturedAt: 1, platform: "gupy", extractorVersion: "gp1", text: TEXTO, truncated: true, company: null, url: null };
 
 type Event = AnalysisStreamEvent;
 const STAGE: Event = { type: "stage", stage: "recebido", elapsedMs: 0 };
@@ -47,7 +47,7 @@ function fakePort() {
   return { port, received, events: () => received.map((m) => (m.kind === "stream" ? m.event : m)), drop: () => onDisconnect.forEach((l) => l()) };
 }
 
-function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], over: Partial<AnalysisServiceDeps> = {}) {
+function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], over: Partial<AnalysisServiceDeps> = {}, allowed = false) {
   const calls: AnalyzeCall[] = [];
   const controls: StreamControl[][] = [];
   const signals: Array<AbortSignal | undefined> = [];
@@ -66,9 +66,10 @@ function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], ove
     }
     return { ok: true, stream: true, fim: step.fim ?? "completo" };
   });
+  const identityAllowed = vi.fn(async (_token: string, _signal?: AbortSignal) => allowed);
   const logs: string[] = [];
   const deps: AnalysisServiceDeps = {
-    api: { analyze },
+    api: { analyze, identityAllowed },
     auth: {
       accessToken: vi.fn(async () => TOKEN),
       onUnauthorized: vi.fn(async (tentativa: 1 | 2) => (tentativa === 1 ? RENOVADO : undefined)),
@@ -83,7 +84,7 @@ function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], ove
   const service = createAnalysisService(deps);
   const panel = fakePort();
   service.attach(panel.port);
-  return { service, deps, calls, controls, signals, analyze, logs, panel, events: panel.events };
+  return { service, deps, identityAllowed, calls, controls, signals, analyze, logs, panel, events: panel.events };
 }
 
 const expectedBody = (mode: "auto" | "aprofundada", job: CapturedJob = JOB): AnalyzeJobRequestInput => ({
@@ -99,6 +100,62 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+
+describe("a identificação da vaga (ADR-037 D5; T73, SR-35)", () => {
+  const IDENTIFIED: CapturedJob = { ...JOB, company: "CANARIO-EMPRESA", url: "https://empresa.gupy.io/jobs/123" };
+  const identificacao = { empresa: "CANARIO-EMPRESA", url: "https://empresa.gupy.io/jobs/123" };
+
+  test("com o aceite: a empresa e o link vão no pedido, conferidos com o mesmo token e o mesmo sinal", async () => {
+    const { service, calls, signals, identityAllowed, panel, logs } = setup(undefined, { job: vi.fn(async () => IDENTIFIED) }, true);
+    await service.analyze("auto");
+    expect(calls).toEqual([{ body: { ...expectedBody("auto"), identificacao }, accessToken: TOKEN }]);
+    expect(identityAllowed.mock.calls).toEqual([[TOKEN, signals[0]]]);
+    expect(JSON.stringify([panel.received, logs])).not.toMatch(/CANARIO-EMPRESA|gupy\.io/);
+  });
+
+  test("sem o aceite (ou sem saber dele): o pedido sai sem o campo, e a análise segue", async () => {
+    const { service, calls, events } = setup(undefined, { job: vi.fn(async () => IDENTIFIED) }, false);
+    await service.analyze("auto");
+    expect(calls).toEqual([{ body: expectedBody("auto"), accessToken: TOKEN }]);
+    expect(Object.keys(calls[0]?.body ?? {})).not.toContain("identificacao");
+    expect(events()).toEqual([STAGE, RESULT]);
+  });
+
+  test("sem empresa nem link, o aceite nem é lido", async () => {
+    const { service, calls, identityAllowed } = setup(undefined, {}, true);
+    await service.analyze("auto");
+    expect(identityAllowed).not.toHaveBeenCalled();
+    expect(calls).toEqual([{ body: expectedBody("auto"), accessToken: TOKEN }]);
+  });
+
+  test.each([
+    ["só a empresa", { company: "Acme", url: null }, { empresa: "Acme", url: null }],
+    ["só o link", { company: null, url: identificacao.url }, { empresa: null, url: identificacao.url }],
+  ])("%s também vale", async (_caso, over, expected) => {
+    const { service, calls } = setup(undefined, { job: vi.fn(async () => ({ ...JOB, ...over })) }, true);
+    await service.analyze("auto");
+    expect(calls[0]?.body.identificacao).toEqual(expected);
+  });
+
+  test("a captura que muda enquanto o aceite é lido: nada sai", async () => {
+    const answer = deferred<boolean>();
+    const { service, analyze, identityAllowed, events } = setup(undefined, { job: vi.fn(async () => IDENTIFIED) });
+    identityAllowed.mockImplementation(() => answer.promise);
+    const pending = service.analyze("auto");
+    await vi.waitFor(() => expect(identityAllowed).toHaveBeenCalled());
+    service.cancel();
+    answer.resolve(true);
+    await pending;
+    expect(analyze).not.toHaveBeenCalled();
+    expect(events()).toEqual([]);
+  });
+
+  test("sem o consentimento de envio, o aceite nem é lido", async () => {
+    const blocked = setup([], { job: vi.fn(async () => IDENTIFIED), consent: { isGranted: vi.fn(async () => false) } }, true);
+    await blocked.service.analyze("auto");
+    expect(blocked.identityAllowed).not.toHaveBeenCalled();
+  });
+});
 
 describe("portões, antes de qualquer rede (D10)", () => {
   test("sem api: ERRO_INTERNO sem requestId, e nem o consentimento é lido", async () => {
@@ -223,6 +280,7 @@ describe("stream (D8 e D10)", () => {
     let seenAtStage: number | undefined;
     const { service, panel } = setup([], {
       api: {
+        identityAllowed: async () => false,
         analyze: async (_call, onText) => {
           onText(frame(STAGE));
           seenAtStage = panel.received.length;
@@ -270,7 +328,7 @@ describe("stream (D8 e D10)", () => {
       for (const text of [frame(STAGE), "id: 1\n", frame(STAGE2), frame(RESULT)]) onText(text);
       return { ok: true, stream: true, fim: "completo" };
     });
-    const { service, events, logs } = setup([], { api: { analyze } });
+    const { service, events, logs } = setup([], { api: { analyze, identityAllowed: async () => false } });
     await service.analyze("auto");
     expect(events()).toEqual([STAGE, local("ERRO_INTERNO", ID)]);
     expect(logs).toEqual(["analise_violacao"]);
@@ -368,7 +426,7 @@ describe("401 da análise (ADR-004 D11.4, Emenda da F1-EXT-07)", () => {
   test("cancelada com o 1º envio em voo, que volta 401: nem renovação, nem reenvio", async () => {
     const answer = deferred<AnalyzeResult>();
     const analyze = vi.fn(() => answer.promise);
-    const { service, deps, events } = setup([], { api: { analyze } });
+    const { service, deps, events } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const running = service.analyze("auto");
     await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
     service.cancel();
@@ -487,7 +545,7 @@ describe("cancelamento e concorrência (D10)", () => {
       onText(frame(RESULT));
       return { ok: true, stream: true, fim: "completo" };
     });
-    const { service, logs, events } = setup([], { api: { analyze } });
+    const { service, logs, events } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const first = service.analyze("auto");
     await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
     await service.analyze("aprofundada");
@@ -511,7 +569,7 @@ describe("cancelamento e concorrência (D10)", () => {
       controls.push(control);
       return { ok: true, stream: true, fim: control === "parar" ? "parado" : "completo" };
     });
-    const { service, events, logs } = setup([], { api: { analyze } });
+    const { service, events, logs } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const first = service.analyze("auto");
     await vi.waitFor(() => expect(analyze).toHaveBeenCalledTimes(1));
     service.cancel();
@@ -558,7 +616,7 @@ describe("cancelamento e concorrência (D10)", () => {
 
   test("cancelada depois do envio, antes do status: nada no painel", async () => {
     const answer = deferred<AnalyzeResult>();
-    const { service, events } = setup([], { api: { analyze: vi.fn(() => answer.promise) } });
+    const { service, events } = setup([], { api: { identityAllowed: async () => false, analyze: vi.fn(() => answer.promise) } });
     const running = service.analyze("auto");
     await vi.waitFor(() => expect(events).toBeDefined());
     await Promise.resolve();
@@ -605,7 +663,7 @@ describe("cancelamento imediato (ADR-025 §6.3 D16)", () => {
 
   test("o envio leva um sinal vivo, e o cancel o aborta na hora, sem esperar o próximo pedaço", async () => {
     const { analyze, signals } = silentApi();
-    const { service, events, logs } = setup([], { api: { analyze } });
+    const { service, events, logs } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const running = service.analyze("auto");
     await vi.waitFor(() => expect(signals).toHaveLength(1));
     expect(signals[0]?.aborted).toBe(false);
@@ -618,7 +676,7 @@ describe("cancelamento imediato (ADR-025 §6.3 D16)", () => {
 
   test("cada análise tem o seu sinal: a nova não nasce abortada, e o cancel de antes não a atinge", async () => {
     const { analyze, signals } = silentApi();
-    const { service } = setup([], { api: { analyze } });
+    const { service } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const first = service.analyze("auto");
     await vi.waitFor(() => expect(signals).toHaveLength(1));
     service.cancel();
@@ -644,7 +702,7 @@ describe("cancelamento imediato (ADR-025 §6.3 D16)", () => {
   test("cancelada com o reenvio em voo: o mesmo sinal cai, e nada chega ao painel", async () => {
     const silent = silentApi();
     const analyze = vi.fn().mockResolvedValueOnce(unauthorized).mockImplementation(silent.analyze);
-    const { service, events } = setup([], { api: { analyze } });
+    const { service, events } = setup([], { api: { analyze, identityAllowed: async () => false } });
     const running = service.analyze("auto");
     await vi.waitFor(() => expect(silent.signals).toHaveLength(1));
     service.cancel();

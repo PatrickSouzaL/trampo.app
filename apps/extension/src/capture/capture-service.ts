@@ -56,8 +56,8 @@ export interface CaptureServiceDeps {
 }
 
 export interface CaptureService {
-  /** Clique no ícone (gesto do usuário, activeTab concedido): lê a aba com o extrator da plataforma. */
-  captureTab(tabId: number, platform: ExtractorPlatform): Promise<void>;
+  /** Clique no ícone (gesto do usuário, activeTab concedido): lê a aba com o extrator da plataforma. A `url` é a canônica. */
+  captureTab(tabId: number, platform: ExtractorPlatform, url?: string | null): Promise<void>;
   /** Texto colado no painel. */
   paste(texto: string): Promise<void>;
   /** Porta confiável do painel: recebe o estado atual e as mudanças seguintes. */
@@ -98,11 +98,11 @@ export function createCaptureService(deps: CaptureServiceDeps): CaptureService {
   };
 
   return {
-    async captureTab(tabId, platform) {
+    async captureTab(tabId, platform, url = null) {
       generation += 1;
       const mine = generation;
       await publish({ estado: "lendo", tabId });
-      const outcome = await captureFromTab(tabId, platform, deps.runExtractor, deps.now());
+      const outcome = await captureFromTab(tabId, platform, deps.runExtractor, deps.now(), url);
       if (mine !== generation) return;
       await settle(outcome, tabId);
     },

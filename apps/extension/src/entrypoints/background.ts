@@ -6,6 +6,7 @@ import { createAnalysisService } from "../api/analysis-service";
 import { createFeedbackService } from "../api/feedback-service";
 import { createWorkerAuth } from "../auth/worker-auth";
 import { extractorRunner, platformForUrl } from "../capture/capture";
+import { canonicalJobUrl } from "../capture/job-identity";
 import { CAPTURE_STORAGE_KEY, CaptureStateSchema, createCaptureService, readyJob } from "../capture/capture-service";
 import { CONSENT_STORAGE_KEY, ConsentRecordSchema, createConsentService } from "../consent/consent-service";
 import { sessionStore } from "../messaging/session-store";
@@ -78,8 +79,9 @@ export default defineBackground(() => {
     // Primeira instrução do handler: sidePanel.open exige gesto do usuário e não pode vir depois de
     // um await. A leitura vem depois, com o activeTab já concedido pelo clique (ADR-024 D2).
     void browser.sidePanel.open({ tabId: tab.id });
-    // O activeTab entrega a URL da aba no clique; só o host vira a plataforma (ADR-023 D11).
-    capture.captureTab(tab.id, platformForUrl(tab.url)).catch(internalFailure);
+    // O activeTab entrega a URL da aba no clique: o host vira a plataforma (ADR-023 D11), e a forma canônica da vaga
+    // fica só na memória de sessão até o aceite ser conferido (ADR-037 D4 e D5).
+    capture.captureTab(tab.id, platformForUrl(tab.url), canonicalJobUrl(tab.url)).catch(internalFailure);
   });
   // Sem a permissão "tabs": onRemoved só entrega o id, o bastante para apagar a captura da aba.
   browser.tabs.onRemoved.addListener((tabId) => {
