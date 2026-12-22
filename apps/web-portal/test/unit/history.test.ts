@@ -13,7 +13,7 @@ import { createApiClient, type ApiClient } from "../../src/server/api-client";
 import { parsePortalConfig, type PortalConfig } from "../../src/server/config";
 import { COOKIE_NAMES, type CookieWrite } from "../../src/server/cookies";
 import { createGotrueClient } from "../../src/server/gotrue";
-import { HISTORY_POLICY, createHistoryDal, safeJobHref, type HistoryDal, type HistoryPageView } from "../../src/server/history";
+import { HISTORY_POLICY, createHistoryDal, historyPath, safeJobHref, type HistoryDal, type HistoryPageView } from "../../src/server/history";
 import { formatBrasilia } from "../../src/server/history-labels";
 import { HISTORY_NOTICES, parseHistoryNotice } from "../../src/server/notices";
 import { createPortalAuth, type PortalAuth, type Redirect } from "../../src/server/session";
@@ -110,7 +110,7 @@ function plant(count: number): string[] {
   return ids;
 }
 
-const listRequests = () => api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses"));
+const listRequests = () => api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses") && !request.url.endsWith("/summary"));
 const feedbackPosts = () => api.requests.filter((request) => request.method === "POST" && request.url.endsWith("/feedback"));
 const asList = (view: HistoryPageView) => {
   if (view.kind !== "lista") throw new Error(`esperava a lista, veio ${view.kind}`);
@@ -141,6 +141,7 @@ describe("os rótulos e a data (D10.3)", () => {
       "avaliacao_nao_encontrada",
       "avaliacao_recusada",
       "avaliacao_registrada",
+      "planilha_indisponivel",
     ]);
   });
 });
@@ -322,6 +323,7 @@ describe("a página (D10.2; PH1 a PH6)", () => {
       notice: null,
       cursor: null,
       nextCursor: null,
+      filter: { verdict: null, search: null },
       rows: [
         {
           id: ID_A,
@@ -590,5 +592,138 @@ describe("a avaliação (D10.5; PH7 a PH11)", () => {
     fake.mode = { kind: "responde", status: 503, body: "" };
     expect(asRedirect(await rate(short, [["analise", ID_A], ["acordo", "concordo"]])).location).toBe(`${HISTORICO}?aviso=avaliacao_indisponivel`);
     expect(feedbackPosts()).toHaveLength(0);
+  });
+});
+
+describe("os filtros (ADR-040 D1)", () => {
+  const NONE = { verdict: null, search: null };
+  const plantJobs = () => {
+    api.history.set(OWNER, true);
+    api.analyses.push(
+      { ...analysis(ID_A, "2026-11-15T14:00:00.000Z", { verdict: "foge" }), jobTitle: "Dev Python", jobCompany: "Acme" },
+      { ...analysis(ID_B, "2026-11-15T15:00:00.000Z"), jobTitle: "Suporte N2", jobCompany: "Beta" },
+    );
+  };
+
+  it("o veredito e a busca normalizada vão à API, e a vista os devolve para a tela e os links", async () => {
+    const cookie = await login();
+    plantJobs();
+    const view = asList(await dal.page({ sessionCookie: cookie, query: { veredito: "foge", busca: "  dev \t PYTHON " } }));
+    expect(view.rows.map((row) => row.id)).toEqual([ID_A]);
+    expect(view.filter).toEqual({ verdict: "foge", search: "dev PYTHON" });
+    expect(listRequests().map((request) => request.url)).toEqual(["/v1/account/analyses?verdict=foge&q=dev+PYTHON"]);
+  });
+
+  it("os campos vazios do formulário são sem filtro", async () => {
+    const cookie = await login();
+    plantJobs();
+    const view = asList(await dal.page({ sessionCookie: cookie, query: { veredito: "", busca: "   " } }));
+    expect([view.rows.length, view.filter]).toEqual([2, NONE]);
+    expect(listRequests().map((request) => request.url)).toEqual(["/v1/account/analyses"]);
+  });
+
+  it("o veredito fora do enum ou repetido é link_invalido; a busca que não serve é busca_invalida; nada vai à rede", async () => {
+    const cookie = await login();
+    for (const query of [{ veredito: "otimo" }, { veredito: "constructor" }, { veredito: ["foge", "foge"] }, { busca: ["ab", "cd"] }, { q: "dev" }]) {
+      expect(await dal.page({ sessionCookie: cookie, query })).toEqual({ kind: "link_invalido" });
+    }
+    for (const busca of ["a", "a".repeat(61), "a\u200Bb"]) {
+      expect(await dal.page({ sessionCookie: cookie, query: { busca, veredito: "foge" } })).toEqual({ kind: "busca_invalida", notice: null, filter: { verdict: "foge", search: null } });
+    }
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("historyPath: na ordem fixa e com tudo codificado", () => {
+    expect(historyPath({})).toBe("/conta/analises");
+    expect(historyPath({ notice: "avaliacao_registrada", cursor: "abc", filter: { verdict: "foge", search: 'a&b="c"#' } })).toBe("/conta/analises?aviso=avaliacao_registrada&cursor=abc&veredito=foge&busca=a%26b%3D%22c%22%23");
+  });
+
+  it("a avaliação volta à mesma página com os mesmos filtros; um filtro adulterado recusa o formulário", async () => {
+    const cookie = await login();
+    plantJobs();
+    const rate = (extra: Record<string, string>) =>
+      dal.rate({
+        origin: PORTAL,
+        secFetchSite: "same-origin",
+        contentType: URLENCODED,
+        body: new Blob([new URLSearchParams({ analise: ID_A, acordo: "concordo", ...extra }).toString()]).stream(),
+        sessionCookie: cookie,
+      });
+    expect(await rate({ veredito: "foge", busca: "é".repeat(60) })).toMatchObject({ location: `${HISTORICO}?aviso=avaliacao_registrada&veredito=foge&busca=${"%C3%A9".repeat(60)}` });
+    // O pior caso da busca (4 bytes por caractere, codificados) cabe no teto do corpo.
+    expect(await rate({ veredito: "altamente_recomendado", busca: "😀".repeat(60), cursor: "a".repeat(160) })).toMatchObject({ location: expect.stringContaining("aviso=avaliacao_registrada") });
+    api.requests.length = 0;
+    for (const bad of [{ veredito: "otimo" }, { busca: "a" }]) expect(await rate(bad)).toMatchObject({ location: `${HISTORICO}?aviso=avaliacao_recusada` });
+    expect(api.requests).toHaveLength(0);
+  });
+});
+
+describe("o painel (ADR-040 D2)", () => {
+  type Detail = NonNullable<(typeof api.analyses)[number]["scoreDetail"]>;
+  const detail = (...rows: Array<[Detail[number]["dimension"], Detail[number]["outcome"]]>): Detail => rows.map(([dimension, outcome]) => ({ dimension, outcome, importance: "ponderado" }));
+
+  it("os números e os três critérios de cada lista, com o empate na ordem do catálogo; uma chamada", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    api.analyses.push(
+      { ...analysis(ID_A, "2026-11-15T14:00:00.000Z", { verdict: "altamente_recomendado", score: 90 }), scoreDetail: detail(["beneficios", "nao_atende"], ["salario", "nao_atende"], ["stack", "nao_atende"], ["idiomas", "nao_informado"]) },
+      { ...analysis(ID_B, "2026-11-15T15:00:00.000Z", { score: 71 }), scoreDetail: detail(["contrato", "nao_atende"], ["salario", "nao_atende"], ["stack", "atende"]) },
+    );
+    expect(await dal.overview(cookie)).toEqual({
+      kind: "resumo",
+      total: 2,
+      cortado: false,
+      media: 81,
+      altamente: 1,
+      recomendadas: 1,
+      faltaram: [{ dimensao: "Salário", vezes: 2 }, { dimensao: "Tecnologias", vezes: 1 }, { dimensao: "Contrato", vezes: 1 }],
+      naoInformados: [{ dimensao: "Idiomas", vezes: 1 }],
+    });
+    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(["GET /v1/account/analyses/summary"]);
+  });
+
+  it("desligado, vazio e sem sessão", async () => {
+    const cookie = await login();
+    expect(await dal.overview(cookie)).toEqual({ kind: "desligado" });
+    api.history.set(OWNER, true);
+    expect(await dal.overview(cookie)).toEqual({ kind: "vazio" });
+    api.requests.length = 0;
+    expect(await dal.overview(undefined)).toEqual({ kind: "sem_sessao" });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("a falha é indisponível, nunca zero: o mapa do cliente", async () => {
+    const cookie = await login();
+    const empty = { schemaVersion: 1, analysisHistory: true, total: 0, truncated: false, averageScore: null, verdicts: { altamente_recomendado: 0, recomendado: 0, neutro: 0, baixo_alinhamento: 0, foge: 0 }, dimensions: [] };
+    const reply = async (status: number, body: string, type = "application/json") => {
+      const server = createServer((_request, response) => {
+        response.writeHead(status, { "content-type": type });
+        response.end(body);
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const at = createApiClient({ apiOrigin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, timeoutMs: 1_000 });
+      const read = await at.readSummary(TOKEN);
+      const view = await createHistoryDal({ config, auth, api: at }).overview(cookie);
+      await new Promise((resolve) => server.close(resolve));
+      return [read, view.kind];
+    };
+    expect(await reply(200, JSON.stringify(empty))).toEqual([{ ok: true, summary: empty }, "vazio"]);
+    const lost = [{ ok: false, reason: "nao_recebido" }, "indisponivel"];
+    expect(await reply(200, JSON.stringify({ ...empty, total: 3 }))).toEqual(lost);
+    expect(await reply(200, "{")).toEqual(lost);
+    expect(await reply(404, JSON.stringify({ code: "PROIBIDO" }))).toEqual(lost);
+    expect(await reply(503, "")).toEqual(lost);
+    expect(await client.readSummary("fora da forma")).toEqual(lost[0]);
+    // A resposta 200 que cai no meio do corpo também é "não recebido".
+    const cut = new ReadableStream({ pull: (controller) => controller.error(new Error("corte")) });
+    const real = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response(cut, { status: 200, headers: { "content-type": "application/json" } }));
+    try {
+      expect(await client.readSummary(TOKEN)).toEqual(lost[0]);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(await createApiClient({ apiOrigin: "http://127.0.0.1:1", timeoutMs: 1_000 }).readSummary(TOKEN)).toEqual(lost[0]);
+    expect(await client.readSummary("xxx.yyy.zzz")).toEqual({ ok: false, reason: "recusado" });
   });
 });

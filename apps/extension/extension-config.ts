@@ -5,6 +5,7 @@ import type { UserConfig } from "wxt";
 
 import type { BuildEnv } from "./build-env";
 import { panelCspPlugin } from "./panel-csp";
+import { RADAR_ORIGINS } from "./src/radar/platforms";
 
 // Manifesto endurecido: ADR-001 §5.0 e §5.0.1; threat-model SR-02; ADR-004 D13.
 export function extensionConfig(env: BuildEnv): UserConfig {
@@ -29,11 +30,16 @@ export function extensionConfig(env: BuildEnv): UserConfig {
       // activeTab + scripting só sob clique; sem host_permissions e sem <all_urls> (AGENTS §1.3).
       // identity: launchWebAuthFlow e getRedirectURL, sem aviso ao usuário e sem identity.email (ADR-004 D13).
       permissions: ["activeTab", "identity", "scripting", "sidePanel", "storage"],
+      // O radar de vagas (ADR-039 D1): opcionais, pedidas ao navegador só no clique da pessoa. A instalação não pede site algum.
+      optional_host_permissions: Object.values(RADAR_ORIGINS),
       // ID fixo só com a chave: Redirect URL exata no Supabase e origem exata no CORS (ADR-004 D13 e D15).
       ...(env.extensionKey === undefined ? {} : { key: env.extensionKey.key }),
       // O clique abre o popup (o `default_popup` sai do src/entrypoints/popup), que concede o activeTab como o clique sem
       // popup concedia (ADR-001 §5.0.1, emenda da sessão 58). Nenhuma permissão nova.
       action: { default_title: "Analisar esta vaga com o Trampo" },
+      // O atalho do teclado abre o mesmo popup, com o mesmo activeTab do clique. Nenhuma permissão; a pessoa troca nas
+      // configurações do navegador. O Alt+Shift+T é do Edge e do Chrome (barra de ferramentas) e ficaria sem efeito, calado (medido na sessão 59).
+      commands: { _execute_action: { suggested_key: { default: "Alt+Shift+V" } } },
       // Declarado de forma explícita e vazio: nenhuma extensão e nenhuma página conecta.
       // Omitir a chave liberaria TODAS as extensões (D-H7).
       externally_connectable: { ids: [], matches: [] },

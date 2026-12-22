@@ -6,20 +6,63 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { COOKIE_NAMES, readCookie } from "../../../server/cookies";
+import { FIELD_LABELS } from "../../../server/criteria-labels";
+import { CRITERIA_MODELS, CRITERIA_MODEL_IDS, SCORED_FIELDS_TOTAL, activeCriteria } from "../../../server/criteria-models";
 import { SESSION_STATE_HEADER } from "../../../server/edge";
+import type { FormValues } from "../../../server/criteria-form";
 import { CRITERIA_NOTICES, CRITERIA_PAGE_TEXTS } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
 import { getPortalCriteria } from "../../../server/runtime";
 import { AccountNav } from "../nav";
 import { CriteriaForm } from "./form";
 
+/** Quantos critérios contam na nota, com o alerta quando nenhum conta. */
+function ActiveSummary({ values }: { readonly values: FormValues }) {
+  const active = activeCriteria(values);
+  if (active.length === 0) {
+    return (
+      <p data-ativos="0" className="rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-sm font-medium text-danger">
+        {CRITERIA_PAGE_TEXTS.nenhumAtivo}
+      </p>
+    );
+  }
+  return (
+    <p data-ativos={active.length} className="card text-sm">
+      <strong>
+        {active.length} de {SCORED_FIELDS_TOTAL} critérios contam na nota:
+      </strong>{" "}
+      {active.map((field) => FIELD_LABELS[field]).join(", ")}.
+    </p>
+  );
+}
+
+function Models() {
+  return (
+    <nav aria-labelledby="modelos-titulo" data-modelos="" className="card flex flex-col gap-3">
+      <h2 id="modelos-titulo" className="section-title">
+        Modelos prontos
+      </h2>
+      <p className="hint">{CRITERIA_PAGE_TEXTS.modelos}</p>
+      <p className="flex flex-wrap gap-x-4 gap-y-2">
+        {CRITERIA_MODEL_IDS.map((id) => (
+          <a key={id} href={`/conta/criterios?modelo=${id}`} className="link">
+            {CRITERIA_MODELS[id].label}
+          </a>
+        ))}
+      </p>
+    </nav>
+  );
+}
+
 export default async function Criterios({ searchParams }: PageProps<"/conta/criterios">) {
   const requestHeaders = await headers();
   const cookie = requestHeaders.get("cookie");
+  const query = await searchParams;
   const view = await getPortalCriteria().page({
     sessionCookie: readCookie(cookie, COOKIE_NAMES.sessao),
     draftCookie: readCookie(cookie, COOKIE_NAMES.rascunho),
-    aviso: (await searchParams)["aviso"],
+    aviso: query["aviso"],
+    modelo: query["modelo"],
   });
   if (view.kind === "sem_sessao") redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
@@ -48,6 +91,13 @@ export default async function Criterios({ searchParams }: PageProps<"/conta/crit
             </p>
           ) : null}
           {view.origin === "padroes" ? <p className="rounded-xl border border-line bg-brand-soft px-4 py-3 text-sm text-ink">{CRITERIA_PAGE_TEXTS.padroes}</p> : null}
+          {view.model === undefined ? null : (
+            <p role="status" data-modelo={view.model} className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm font-medium text-warn">
+              Modelo {CRITERIA_MODELS[view.model].label}. {CRITERIA_PAGE_TEXTS.modeloCarregado}
+            </p>
+          )}
+          <ActiveSummary values={view.values} />
+          <Models />
           <CriteriaForm values={view.values} fields={view.fields} />
         </section>
       )}

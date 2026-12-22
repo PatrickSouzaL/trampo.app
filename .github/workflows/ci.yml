@@ -198,8 +198,9 @@ jobs:
       - name: Tipos gerados do WXT
         run: pnpm --filter @trampo/extension exec wxt prepare
       # Desde a sessão 56 (ADR-019), o mesmo passo prova também o painel ocioso (o SW vivo e a religação silenciosa).
-      - name: E2E da CSP e do painel ocioso
-        run: xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts
+      # Desde a sessão 59, também o popup, a captura, o painel e o radar, na mesma rodada: um global-setup só, um Edge por arquivo.
+      - name: E2E da extensão (CSP, ociosidade, popup, captura, painel e radar)
+        run: xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts test/e2e/radar.e2e.test.ts
 
   # B3 (ADR-033 D5 e D6; T57 a T59): o único job com token OIDC. Só no push ao master, depois dos 6 checks, atrás do
   # Environment production (o humano aprova cada deploy). Constrói e confere a imagem como o job image, sem credencial;

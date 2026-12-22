@@ -69,10 +69,10 @@ module.exports = {
       name: "extension-panel-no-auth",
       severity: "error",
       comment:
-        "O painel nunca alcança a sessão: nem src/auth, nem src/api, nem o session-store, nem os contratos de auth (ADR-004 D10 B3).",
-      from: { path: "^apps/extension/src/(entrypoints/sidepanel|panel)/" },
+        "O painel nunca alcança a sessão: nem src/auth, nem src/api, nem o session-store, nem a memória do radar (ADR-039), nem os contratos de auth (ADR-004 D10 B3).",
+      from: { path: "^apps/extension/src/(entrypoints/(sidepanel|popup)|panel)/" },
       to: {
-        path: "^(apps/extension/src/(auth|api)/|apps/extension/src/messaging/session-store\\.ts$|packages/contracts/(src|dist)/auth\\.)",
+        path: "^(apps/extension/src/(auth|api)/|apps/extension/src/radar/radar-service\\.ts$|apps/extension/src/messaging/session-store\\.ts$|packages/contracts/(src|dist)/auth\\.)",
       },
     },
     {

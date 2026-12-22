@@ -34,7 +34,7 @@ function Group({ id, title, hint, children }: { readonly id: string; readonly ti
 function Section({ field, fields, children }: { readonly field: CriteriaField; readonly fields: readonly CriteriaField[]; readonly children: ReactNode }) {
   const wrong = fields.includes(field);
   return (
-    <fieldset data-secao={field} aria-invalid={wrong ? true : undefined} className="flex flex-col gap-3 rounded-xl border border-line px-4 py-3">
+    <fieldset data-secao={field} aria-invalid={wrong ? true : undefined} className="flex min-w-0 flex-col gap-3 rounded-xl border border-line px-4 py-3">
       <legend className="px-1 font-semibold text-ink">{FIELD_LABELS[field]}</legend>
       {wrong ? (
         <p data-erro={field} className="text-sm font-medium text-danger">
@@ -63,7 +63,7 @@ function Select({ name, label, options, labels, values, empty }: { readonly name
   return (
     <label className="flex flex-wrap items-center gap-2 text-sm">
       <span className="min-w-28 text-muted">{label}</span>
-      <select name={name} defaultValue={first(values, name)} className="input w-auto">
+      <select name={name} defaultValue={first(values, name)} className="input w-auto max-w-full min-w-0">
         {empty === undefined ? null : <option value="">{empty}</option>}
         {options.map((option) => (
           <option key={option} value={option}>

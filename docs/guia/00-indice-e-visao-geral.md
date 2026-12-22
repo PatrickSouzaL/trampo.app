@@ -17,7 +17,7 @@ relacionados: ["[01-jornada-dos-dados-ponta-a-ponta](01-jornada-dos-dados-ponta-
 
 **O problema:** ler e triar vagas consome horas. Muita vaga esconde o que importa (salário, modelo de trabalho, senioridade real) ou mistura exigências com "diferenciais". O trampo.app troca esse tempo de leitura por processamento, comparando a vaga com **critérios que você definiu antes**, no portal: pretensão, stack, senioridade, modelo de trabalho, contrato, idiomas e o que é eliminatório para você.
 
-**Não é** um buscador de vagas, não candidata você a nada e não lê páginas sozinho. Fonte: *ideia_projeto* (somente leitura).
+**Não é** um buscador de vagas, não candidata você a nada e não lê páginas sozinho (o aviso de vaga aberta, opcional, olha só o endereço da aba nos sites que você ligar). Fonte: *ideia_projeto* (somente leitura).
 
 ## 2. Por que uma arquitetura híbrida
 
@@ -132,6 +132,7 @@ Documentos de arquitetura que não são ADRs: [contratos-zod](../arquitetura/con
 | **MV3** | Manifest V3, o formato atual de extensões do Chrome e do Edge. O "cérebro" é um Service Worker que dorme e acorda |
 | **Service Worker (SW)** | o processo de fundo da extensão: guarda os tokens, fala com a API e injeta o extrator |
 | **Side Panel** | o painel lateral do navegador onde o relatório aparece. Aqui ele é tratado como **não confiável** |
+| **Popup** | o cartão compacto que abre no clique do ícone, com a nota, o veredito e o resumo; o painel lateral tem o resto |
 | **BFF** | *Backend for Frontend*: a API faz a troca e a renovação de tokens no lugar da extensão |
 | **PKCE** | uma prova de que quem termina o login é quem o começou. Impede que um código de login roubado seja trocado por outra pessoa |
 | **RLS** | *Row Level Security*: o Postgres filtra cada linha pelo dono |

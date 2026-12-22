@@ -69,6 +69,13 @@ export const ACCOUNT_EXPORT_MAX_ROWS = 10_000;
  */
 export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
 
+/** A busca do histórico (ADR-040 D1): o tamanho em *code points*, depois da normalização. */
+export const ACCOUNT_ANALYSES_SEARCH_MIN_CHARS = 2;
+export const ACCOUNT_ANALYSES_SEARCH_MAX_CHARS = 60;
+
+/** O painel (ADR-040 D2) resume só as análises mais novas, numa leitura só: o `max_rows` do PostgREST. */
+export const ACCOUNT_SUMMARY_MAX_ROWS = 1_000;
+
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 

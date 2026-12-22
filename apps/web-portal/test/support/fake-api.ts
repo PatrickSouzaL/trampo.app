@@ -13,7 +13,7 @@
 // - a opção do histórico (ADR-031 §7.2 D6.5): `GET /v1/account/settings` devolve as duas opções do dono (sem
 //   valor = desligada); `PUT /v1/account/analysis-history` exige `application/json`, até 64 bytes e o
 //   `AnalysisHistoryRequestSchema` (senão 415, 413 ou 400) e responde 204; desligar apaga as listas da exportação;
-// - o histórico (ADR-031 §7.9): `GET /v1/account/analyses` com a query estrita (só o `cursor`; outra chave, 400), o
+// - o histórico (ADR-031 §7.9): `GET /v1/account/analyses` com a query estrita (o `cursor`, o `verdict` e a busca `q`; outra chave, 400), o
 //   cursor como a API real o escreve (o base64url canônico do par `[chave crua, id]`; fora da forma, 400), a opção
 //   desligada com a lista vazia, e páginas de 20 da mais nova para a mais velha (a 21ª só diz que há próxima). A
 //   chave crua de cada análise é `rawKeys` (o valor do Postgres, com microssegundos) ou, sem ela, o `createdAt`;
@@ -29,7 +29,7 @@ import type { AddressInfo } from "node:net";
 /** O e-mail da identidade na exportação simulada (F1-PORTAL-05), montado em tempo de execução. */
 export const FAKE_API_EMAIL = ["dono", "exemplo.invalid"].join("@");
 
-import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, JobIdentityConsentRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
+import { AccountAnalysesQuerySchema, AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, JobIdentityConsentRequestSchema, type AccountAnalysesQuery, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { AnalysisFeedbackParamsSchema, AnalysisFeedbackRequestSchema } from "@trampo/contracts/api";
 import {
   ACCOUNT_ANALYSES_PAGE_ROWS,
@@ -161,14 +161,17 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const error = (status: number, code: string, extra: Readonly<Record<string, string>> = {}): Reply => ({ status, body: apiErrorBody(code), headers: extra });
 
   /** A página do histórico do dono (as listas são de um usuário só), a partir do cursor já conferido. */
-  const historyPage = (owner: string, after: readonly [string, string] | null): Reply => {
+  const historyPage = (owner: string, after: readonly [string, string] | null, filter: AccountAnalysesQuery): Reply => {
     if (history.get(owner) !== true) return { status: 200, body: JSON.stringify({ schemaVersion: 1, analysisHistory: false, analyses: [], nextCursor: null }) };
     const keyOf = (row: ExportedAnalysis): string => rawKeys.get(row.id) ?? row.createdAt.replace(/Z$/, "+00:00");
     const newerFirst = (a: ExportedAnalysis, b: ExportedAnalysis): number => {
       const byKey = microsOf(keyOf(b)) - microsOf(keyOf(a));
       return byKey === 0n ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : byKey > 0n ? 1 : -1;
     };
-    const ordered = [...analyses].sort(newerFirst);
+    // O "contém" sem diferença de maiúsculas do `ilike` (o escape de verdade se prova na API e no job `db`).
+    const holds = (text: string | null): boolean => text !== null && filter.q !== undefined && text.toLowerCase().includes(filter.q.toLowerCase());
+    const wanted = analyses.filter((row) => (filter.verdict === undefined || row.verdict === filter.verdict) && (filter.q === undefined || holds(row.jobTitle) || holds(row.jobCompany)));
+    const ordered = [...wanted].sort(newerFirst);
     // A borda exata da chave composta: só o que vem depois do par, na mesma ordem (o `or` cru da API).
     const rest = after === null ? ordered : ordered.filter((row) => microsOf(keyOf(row)) < microsOf(after[0]) || (microsOf(keyOf(row)) === microsOf(after[0]) && row.id < after[1]));
     const page = rest.slice(0, ACCOUNT_ANALYSES_PAGE_ROWS);
@@ -188,20 +191,39 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     const switching = method === "PUT" && path === "/v1/account/analysis-history";
     const identifying = method === "PUT" && path === "/v1/account/job-identity";
     const listing = method === "GET" && path === "/v1/account/analyses";
+    const summing = method === "GET" && path === "/v1/account/analyses/summary";
     const rated = method === "POST" ? /^\/v1\/analyses\/([^/]+)\/feedback$/.exec(path)?.[1] : undefined;
-    const known = exporting || deleting || reading || switching || identifying || listing || rated !== undefined;
+    const known = exporting || deleting || reading || switching || identifying || listing || summing || rated !== undefined;
     if (!known && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
     const token = BEARER.exec(headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : options.owner(token);
     if (owner === null) return error(401, "NAO_AUTENTICADO", { "www-authenticate": "Bearer" });
     if (reading) return { status: 200, body: JSON.stringify({ analysisHistory: history.get(owner) ?? false, jobIdentity: identity.get(owner) ?? false }) };
     if (listing) {
-      const keys = [...search.keys()];
-      if (keys.some((key) => key !== "cursor") || search.getAll("cursor").length > 1) return error(400, "PAYLOAD_INVALIDO");
+      const filter = AccountAnalysesQuerySchema.safeParse(Object.fromEntries(search));
+      if (!filter.success || new Set(search.keys()).size !== search.size) return error(400, "PAYLOAD_INVALIDO");
       const text = search.get("cursor");
       const after = text === null ? null : readHistoryCursor(text);
       if (text !== null && after === null) return error(400, "PAYLOAD_INVALIDO");
-      return historyPage(owner, after);
+      return historyPage(owner, after, filter.data);
+    }
+    if (summing) {
+      const on = history.get(owner) === true;
+      const rows = on ? analyses : [];
+      const verdicts = { altamente_recomendado: 0, recomendado: 0, neutro: 0, baixo_alinhamento: 0, foge: 0 };
+      const dimensions = new Map<string, { missed: number; notInformed: number }>();
+      for (const row of rows) {
+        verdicts[row.verdict] += 1;
+        for (const { dimension, outcome, importance } of row.scoreDetail ?? []) {
+          if (importance === "ignorar" || (outcome !== "nao_atende" && outcome !== "nao_informado")) continue;
+          const count = dimensions.get(dimension) ?? { missed: 0, notInformed: 0 };
+          count[outcome === "nao_atende" ? "missed" : "notInformed"] += 1;
+          dimensions.set(dimension, count);
+        }
+      }
+      const averageScore = rows.length === 0 ? null : Math.round(rows.reduce((sum, row) => sum + row.score, 0) / rows.length);
+      const summary = { schemaVersion: 1, analysisHistory: on, total: rows.length, truncated: false, averageScore, verdicts, dimensions: [...dimensions].map(([dimension, count]) => ({ dimension, ...count })) };
+      return { status: 200, body: JSON.stringify(summary) };
     }
     if (rated !== undefined) {
       if (!AnalysisFeedbackParamsSchema.safeParse({ analysisId: rated }).success) return error(400, "PAYLOAD_INVALIDO");

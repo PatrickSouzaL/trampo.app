@@ -14,7 +14,7 @@ const OWNER = GOTRUE_CANARIES.userId;
 let stack: Stack;
 let tab: Tab;
 
-const lists = () => stack.api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses"));
+const lists = () => stack.api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses") && !request.url.endsWith("/summary"));
 const feedbackPosts = () => stack.api.requests.filter((request) => request.method === "POST" && request.url.endsWith("/feedback"));
 const rowIds = async (): Promise<string[]> => tab.page.locator("tr[data-analise]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-analise") ?? ""));
 const landed = (): string => {
@@ -179,5 +179,50 @@ describe("o histórico das análises (ADR-031 §7.10)", () => {
     expect(await submit(() => row.getByRole("button", { name: HISTORY_PAGE_TEXTS.concordo }).click())).toBe("/conta/analises?aviso=avaliacao_nao_encontrada");
     await tab.page.getByText(HISTORY_NOTICES.avaliacao_nao_encontrada).waitFor({ timeout: 10_000 });
     expect(stack.api.feedback).toEqual([]);
+  });
+
+  it("(ADR-040) filtrar pelo formulário, avaliar sem perder o filtro, limpar, e o painel que leva ao filtro", async () => {
+    stack.api.history.set(OWNER, true);
+    const [a, b] = plant(2) as [string, string];
+    Object.assign(stack.api.analyses[0] as object, { verdict: "foge", jobTitle: "Dev Python", jobCompany: "Acme" });
+    Object.assign(stack.api.analyses[1] as object, { jobTitle: "Suporte N2" });
+    await openHistory();
+    const filters = tab.page.getByRole("search");
+    await filters.getByLabel(HISTORY_PAGE_TEXTS.filtroVeredito).selectOption("foge");
+    await filters.getByLabel(HISTORY_PAGE_TEXTS.filtroBusca).fill("python");
+    await filters.getByRole("button", { name: HISTORY_PAGE_TEXTS.filtrar }).click();
+    await tab.page.waitForURL((url) => url.searchParams.get("busca") === "python", { timeout: 10_000 });
+    expect(await rowIds()).toEqual([a]);
+    const row = tab.page.locator(`tr[data-analise="${a}"]`);
+    expect(await submit(() => row.getByRole("button", { name: HISTORY_PAGE_TEXTS.concordo }).click())).toBe("/conta/analises?aviso=avaliacao_registrada&veredito=foge&busca=python");
+    await tab.page.getByRole("link", { name: HISTORY_PAGE_TEXTS.limparFiltros }).click();
+    await tab.page.waitForURL((url) => url.search === "", { timeout: 10_000 });
+    expect(await rowIds()).toEqual([b, a]);
+    await tab.page.goto(`${stack.portal}/conta`);
+    await tab.page.locator('[data-painel="resumo"]').getByRole("link", { name: "Recomendadas", exact: true }).click();
+    await tab.page.waitForURL((url) => url.searchParams.get("veredito") === "recomendado", { timeout: 10_000 });
+    expect(await rowIds()).toEqual([b]);
+  });
+
+  it("(ADR-040) o botão da planilha baixa o CSV com o nome fixo", async () => {
+    stack.api.history.set(OWNER, true);
+    plant(1);
+    await openHistory();
+    const [file] = await Promise.all([tab.page.waitForEvent("download", { timeout: 10_000 }), tab.page.getByRole("button", { name: HISTORY_PAGE_TEXTS.planilha }).click()]);
+    expect(file.suggestedFilename()).toBe("trampo-analises.csv");
+  });
+
+  it("a 360 px, o histórico e a conta não pedem rolagem horizontal, e cada célula diz a coluna", async () => {
+    stack.api.history.set(OWNER, true);
+    plant(2);
+    for (const entry of stack.api.analyses) Object.assign(entry, { jobTitle: `Analista ${"Desenvolvimento".repeat(6)}`, jobCompany: "Empresa ".repeat(12).trim(), jobUrl: "https://acme.gupy.io/jobs/1" });
+    await openHistory();
+    await tab.page.setViewportSize({ width: 360, height: 740 });
+    for (const path of ["/conta/analises", "/conta"]) {
+      await tab.page.goto(`${stack.portal}${path}`);
+      expect(await tab.page.evaluate(() => [...document.querySelectorAll("html, .card")].every((node) => node.scrollWidth <= node.clientWidth)), path).toBe(true);
+    }
+    await tab.page.goto(`${stack.portal}/conta/analises`);
+    expect(await tab.page.locator("td[data-coluna]").first().evaluate((cell) => getComputedStyle(cell, "::before").content)).toBe(`"${HISTORY_PAGE_TEXTS.colunaData}"`);
   });
 });

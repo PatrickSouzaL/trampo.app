@@ -353,6 +353,36 @@ describe("page e confirmPage (ADR-029 D9)", () => {
   });
 });
 
+describe("exportSheet (POST /conta/analises/planilha, ADR-040 D3)", () => {
+  it.each(CSRF)("%s: 403, sem cookie e sem rede", async (_caso, input) => {
+    const session = await login();
+    expect(await dal.exportSheet({ ...input, sessionCookie: session })).toEqual({ kind: "forbidden" });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("o arquivo em CSV, com nome fixo e uma leitura na API; nada dos critérios nem do e-mail", async () => {
+    const session = await login();
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    api.analyses.push({ ...analysis, jobTitle: "=Dev" });
+    const file = (await dal.exportSheet({ ...allowed, sessionCookie: session })) as Download;
+    expect([file.kind, file.filename, file.contentType]).toEqual(["download", "trampo-analises.csv", "text/csv; charset=utf-8"]);
+    expect(file.body).toContain(`"'=Dev"`);
+    expect(file.body).not.toContain(String(SALARY_CANARY));
+    expect(file.body).not.toContain("@");
+    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(["GET /v1/account/export"]);
+  });
+
+  it("a falha volta ao histórico com o aviso, nunca um arquivo pela metade; sem sessão, a página inicial", async () => {
+    const session = await login();
+    const back = { kind: "redirect", location: `${PORTAL}/conta/analises?aviso=planilha_indisponivel`, cookies: [] };
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    expect(await dal.exportSheet({ ...allowed, sessionCookie: session })).toEqual(back);
+    api.mode = { kind: "responde", status: 401, code: "NAO_AUTENTICADO" };
+    expect(await dal.exportSheet({ ...allowed, sessionCookie: session })).toMatchObject({ location: back.location });
+    expect(await dal.exportSheet({ ...allowed, sessionCookie: undefined })).toMatchObject({ location: `${PORTAL}/` });
+  });
+});
+
 describe("exportData (POST /conta/dados/exportar)", () => {
   it.each(CSRF)("%s: 403, sem cookie e sem rede", async (_caso, input) => {
     const session = await login();
@@ -544,6 +574,7 @@ describe("deleteAccount (POST /conta/dados/excluir/confirmar)", () => {
       historyField: "historico",
       identityField: "identificacao",
       exportFilename: "trampo-meus-dados.json",
+      sheetFilename: "trampo-analises.csv",
     });
   });
 

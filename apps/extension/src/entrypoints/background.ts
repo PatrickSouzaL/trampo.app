@@ -13,6 +13,9 @@ import { sessionStore } from "../messaging/session-store";
 import { createKeepAlive } from "../messaging/keepalive";
 import type { PanelPage } from "../messaging/protocol";
 import { handlePanelConnection } from "../messaging/worker-port";
+import { ICON_TITLES, describeIconScore } from "../panel/texts";
+import { RADAR_ORIGINS } from "../radar/platforms";
+import { RADAR_STORAGE_KEY, type RadarMark, RadarMemorySchema, createRadarService, grantedPlatforms } from "../radar/radar-service";
 
 export default defineBackground(() => {
   // setPanelBehavior é upsert: um valor antigo persistiria entre versões, então é forçado sempre.
@@ -52,9 +55,47 @@ export default defineBackground(() => {
     job: readyJob(captureStore),
     reports: sessionStore(REPORT_STORAGE_KEY, LastReportSchema),
     randomUUID: () => crypto.randomUUID(),
+    onScored: (job, nota) => {
+      radar.scored(job, nota).catch(radarFailure);
+    },
     log: (motivo) => console.warn("[trampo] análise:", motivo),
   });
   const analysisFailure = (): void => console.warn("[trampo] falha interna na análise");
+
+  // O radar de vagas (ADR-039): só nos sites que a pessoa ligou, só o endereço da aba e só o ícone como saída. Nenhuma
+  // leitura da página e nenhuma chamada à API saem daqui. A aba que fecha no meio recusa a escrita, e isso é ignorado.
+  const markIcon = (tabId: number, mark: RadarMark): void => {
+    const text = mark === null ? "" : mark === "vaga" ? "•" : String(mark);
+    const title = mark === null ? ICON_TITLES.padrao : mark === "vaga" ? ICON_TITLES.vaga : describeIconScore(mark);
+    Promise.all([
+      browser.action.setBadgeText({ tabId, text }),
+      browser.action.setBadgeBackgroundColor({ tabId, color: "#4338ca" }),
+      browser.action.setTitle({ tabId, title }),
+    ]).catch(() => undefined);
+  };
+  const radar = createRadarService({
+    store: sessionStore(RADAR_STORAGE_KEY, RadarMemorySchema),
+    enabled: () => grantedPlatforms((platform) => browser.permissions.contains({ origins: [RADAR_ORIGINS[platform]] })),
+    tabs: async () => (await browser.tabs.query({})).flatMap(({ id, url }) => (id === undefined ? [] : [{ id, url }])),
+    mark: markIcon,
+    hasSession: () => auth.hasSession(),
+    job: readyJob(captureStore),
+    digest: async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    schedule: (run, ms) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    },
+  });
+  const radarFailure = (): void => console.warn("[trampo] falha interna no radar");
+  browser.tabs.onUpdated.addListener((tabId, change, tab) => {
+    // O fim do carregamento cobre o recarregar da mesma vaga, em que o navegador limpa o aviso da aba.
+    if (change.url !== undefined || change.status === "complete") radar.seen(tabId, tab.url);
+  });
+  const sitesChanged = (): void => {
+    radar.permissionsChanged().catch(radarFailure);
+  };
+  browser.permissions.onAdded.addListener(sitesChanged);
+  browser.permissions.onRemoved.addListener(sitesChanged);
 
   // A avaliação "concordo/discordo" (F1-EXT-10; ADR-025 §6.7): só o relatório que a análise entregou àquela porta, pelo
   // mesmo api-client e pela mesma sessão. A resposta volta só à porta que pediu; o log, só o motivo da lista fechada.
@@ -84,10 +125,12 @@ export default defineBackground(() => {
     // O activeTab entrega a URL da aba no clique: o host vira a plataforma (ADR-023 D11), e a forma canônica da vaga
     // fica só na memória de sessão até o aceite ser conferido (ADR-037 D4 e D5).
     await capture.captureTab(tab.id, platformForUrl(tab.url), canonicalJobUrl(tab.url));
+    await radar.refresh();
   };
   // Sem a permissão "tabs": onRemoved só entrega o id, o bastante para apagar a captura da aba.
   browser.tabs.onRemoved.addListener((tabId) => {
     capture.tabClosed(tabId).catch(internalFailure);
+    radar.tabClosed(tabId);
   });
 
   const ctx = {
@@ -108,10 +151,14 @@ export default defineBackground(() => {
         .then(() => auth.attach(port))
         // Depois do handshake: o relatório desta vaga ou o estágio em curso, e os eventos das análises seguintes.
         .then(() => analysis.attach(port))
+        .then(() => radar.attach(port))
         .catch(internalFailure);
     },
     onPaste: (texto: string) => {
-      capture.paste(texto).catch(internalFailure);
+      capture
+        .paste(texto)
+        .then(() => radar.refresh())
+        .catch(internalFailure);
     },
     onConsent: () => {
       consent.grant().catch(consentFailure);
@@ -123,10 +170,12 @@ export default defineBackground(() => {
     onLogin: (provedor: Parameters<typeof auth.login>[0]) => {
       // O resultado que chegou depois do sair, ou o da sessão que o servidor recusou, não passa para a conta que entra.
       analysis.forget();
+      radar.forget().catch(radarFailure);
       auth.login(provedor).catch(sessionFailure);
     },
     onLogout: () => {
       analysis.forget();
+      radar.forget().catch(radarFailure);
       auth.logout().catch(sessionFailure);
     },
     // Nunca rejeita e sempre termina com um terminal no painel (ou é ignorado com outra em curso); o catch é a 2ª trava.

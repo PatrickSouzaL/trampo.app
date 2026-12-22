@@ -173,15 +173,20 @@ export {
   type AccountDeleteOutcome,
   type AccountExportOutcome,
   type AccountSettingsOutcome,
+  type AccountSummaryOutcome,
   type AnalysisHistoryOutcome,
   type AccountServiceDeps,
 } from "./account/account-service.js";
+export { summarizeAnalyses } from "./account/analyses-summary.js";
 export { decodeAnalysesCursor, encodeAnalysesCursor, RAW_TIMESTAMP } from "./account/analyses-cursor.js";
 export type {
   AccountDeletion,
   AnalysesCursor,
+  AnalysesFilter,
   AnalysesPageRead,
   AnalysisHistoryRow,
+  AnalysisScoreRow,
+  AnalysisScoresRead,
   AccountRecords,
   AccountSettingsLookup,
   AccountStore,

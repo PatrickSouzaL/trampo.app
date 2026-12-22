@@ -13,6 +13,7 @@ import {
   FORBIDDEN_MANIFEST_KEYS,
   LISTING_KEYS,
   LISTING_TEXT_MAX,
+  STORE_OPTIONAL_HOSTS,
   STORE_ICONS,
   STORE_PERMISSIONS,
   apiOriginOf,
@@ -26,6 +27,7 @@ import {
   storeManifest,
   type PackageFile,
 } from "../store/store-package";
+import { RADAR_ORIGINS } from "../src/radar/platforms";
 import { readZip } from "./support/read-zip";
 
 const API = "https://api.trampo.test";
@@ -34,6 +36,7 @@ const MANIFEST = {
   name: "Trampo",
   minimum_chrome_version: "116",
   permissions: ["activeTab", "identity", "scripting", "sidePanel", "storage"],
+  optional_host_permissions: ["https://www.linkedin.com/*", "https://*.gupy.io/*", "https://*.solides.com.br/*"],
   key: "MIIB-chave-publica-de-dev",
   externally_connectable: { ids: [], matches: [] },
   content_security_policy: { extension_pages: `script-src 'self'; object-src 'self'; default-src 'self'; connect-src ${API}` },
@@ -76,7 +79,6 @@ describe("auditStoreManifest: a lista fechada do manifesto de loja", () => {
   const FORBIDDEN = [
     "host_permissions",
     "optional_permissions",
-    "optional_host_permissions",
     "content_scripts",
     "web_accessible_resources",
     "key",
@@ -187,7 +189,7 @@ describe("auditStoreListing: a listagem da loja contra o manifesto", () => {
   test("a listagem versionada do repositório é conforme e cobre as 5 permissões, na ordem da página", () => {
     const real = listing();
     expect(auditStoreListing(real, MANIFEST)).toEqual([]);
-    expect(real["versao"]).toBe("l2");
+    expect(real["versao"]).toBe("l3");
     // ADR-037 §4, condição 9: a empresa e a página da vaga só com o aceite, o prazo e o que apaga.
     expect(real["dadosDaVaga"]).toMatch(/^Só se o usuário ligar, no portal, o histórico e também/);
     expect(real["dadosDaVaga"]).toMatch(/sem parâmetros de rastreamento.*90 dias.*apagados na hora/);
@@ -268,7 +270,7 @@ describe("runStorePackage e o executável", () => {
     const zipPath = join(work, "ok.zip");
     const result = run([build("ok", MANIFEST), zipPath]);
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l2$/)]);
+    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l3$/)]);
     const manifest = JSON.parse(readZip(readFileSync(zipPath)).get("manifest.json")?.bytes.toString("utf8") ?? "") as Record<string, unknown>;
     expect(manifest).toEqual(storeManifest(MANIFEST));
   });
@@ -312,7 +314,43 @@ describe("runStorePackage e o executável", () => {
     const script = fileURLToPath(new URL("../store/build-loja.ts", import.meta.url));
     const zipPath = join(work, "cli.zip");
     const output = execFileSync(process.execPath, [script, build("cli", MANIFEST), zipPath], { encoding: "utf8" });
-    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l2\n$/);
+    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l3\n$/);
     expect(readZip(readFileSync(zipPath)).size).toBe(7);
+  });
+});
+
+// ADR-039 D1 e [APPSEC], condições 1 e 2: os sites opcionais do radar, exatos no manifesto e justificados na listagem.
+describe("os sites opcionais do radar", () => {
+  test("a lista da loja é a do código", () => {
+    expect(STORE_OPTIONAL_HOSTS).toEqual(Object.values(RADAR_ORIGINS));
+  });
+
+  test.each([
+    ["ausente", undefined],
+    ["vazia", []],
+    ["com um a menos", STORE_OPTIONAL_HOSTS.slice(1)],
+    ["com um a mais", [...STORE_OPTIONAL_HOSTS, "https://outro.test/*"]],
+    ["com o curinga amplo", ["<all_urls>"]],
+    ["com o domínio inteiro do LinkedIn", ["https://*.linkedin.com/*", ...STORE_OPTIONAL_HOSTS.slice(1)]],
+  ])("lista %s derruba o pacote", (_nome, hosts) => {
+    expect(auditStoreManifest({ ...storeManifest(MANIFEST), optional_host_permissions: hosts })).toEqual(["sites_opcionais"]);
+  });
+
+  test("site sem justificativa, justificativa sobrando e texto fora da forma derrubam a listagem", () => {
+    const [first = ""] = STORE_OPTIONAL_HOSTS;
+    const sites = (l: Record<string, unknown>) => l["sitesOpcionais"] as Record<string, string>;
+    const missing = structuredClone(readStoreListing()) as Record<string, unknown>;
+    delete sites(missing)[first];
+    expect(auditStoreListing(missing, MANIFEST)).toEqual([`listagem_justificativa_ausente:${first}`]);
+    const extra = structuredClone(readStoreListing()) as Record<string, unknown>;
+    sites(extra)["https://outro.test/*"] = "sobra.";
+    expect(auditStoreListing(extra, MANIFEST)).toEqual(["listagem_justificativa_sobrando:https://outro.test/*"]);
+    const bad = structuredClone(readStoreListing()) as Record<string, unknown>;
+    sites(bad)[first] = "veja www.exemplo.test";
+    expect(auditStoreListing(bad, MANIFEST)).toEqual([`listagem_texto:sitesOpcionais.${first}`]);
+    const shape = { ...(readStoreListing() as Record<string, unknown>), sitesOpcionais: [] };
+    expect(auditStoreListing(shape, MANIFEST)).toEqual(["listagem_invalida"]);
+    // O texto promete o que o radar faz: opcional, desligado, só o endereço, sem envio.
+    for (const text of Object.values(sites(readStoreListing() as Record<string, unknown>))) expect(text).toMatch(/^opcional e desligado na instalação.*apenas o endereço.*não lê nem altera a página e não envia nada\.$/);
   });
 });

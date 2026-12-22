@@ -2,13 +2,15 @@
 // PostgREST simulado em socket real (127.0.0.1): a página pelas colunas da exportação, o filtro pelo dono, a ordem e o
 // `or` de borda exata com o valor cru (empates de microssegundo na fronteira das páginas, sem repetição nem buraco), as
 // avaliações só dos ids da página e do dono, e a falha de qualquer leitura derrubando a página inteira.
-import { ACCOUNT_ANALYSES_PAGE_ROWS } from "@trampo/contracts/limits";
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_SUMMARY_MAX_ROWS } from "@trampo/contracts/limits";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { AccountService, decodeAnalysesCursor, type AccountStore, type AnalysesCursor } from "../../src/application/index.js";
 import {
   ANALYSES_SELECT,
   HISTORY_FEEDBACK_SELECT,
+  SCORES_SELECT,
+  containsPattern,
   createSupabaseAccountStore,
 } from "../../src/infrastructure/persistence/supabase-account-store.js";
 import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
@@ -178,5 +180,87 @@ describe("falha fechada (H7)", () => {
     };
     expect(await store.analysesPage(SUBJECT, null, LIMIT)).toEqual({ found: false, unavailable: true });
     expect(postgrest.requests).toHaveLength(2);
+  });
+});
+
+describe("os filtros (ADR-040 D1)", () => {
+  const CURSOR: AnalysesCursor = { key: "2026-11-15T09:00:00.123456-03:00", id: uuid(9) };
+  const EDGE = `(created_at.lt."${CURSOR.key}",and(created_at.eq."${CURSOR.key}",id.lt.${CURSOR.id}))`;
+
+  test.each([
+    ["dev", String.raw`"%dev%"`],
+    ["100%", String.raw`"%100\\%%"`],
+    ["a_b", String.raw`"%a\\_b%"`],
+    [String.raw`a\b`, String.raw`"%a\\\\b%"`],
+    ['"x"', String.raw`"%\"x\"%"`],
+    ["C*", String.raw`"%C_%"`],
+    ["x),id.gt.(0", String.raw`"%x),id.gt.(0%"`],
+    [String.raw`\"),or(id.gt.0`, String.raw`"%\\\\\"),or(id.gt.0%"`],
+  ])("o texto %s vira o padrão literal %s", (text, pattern) => {
+    expect(containsPattern(text)).toBe(pattern);
+  });
+
+  /** Lê a citação do PostgREST de volta: só a aspa sem barra antes fecha o valor. */
+  test("nenhum texto fecha a citação antes do fim (todo par de caracteres especiais)", () => {
+    const special = ['"', "\\", "%", "_", "*", ",", "(", ")", ".", "a"];
+    for (const first of special) for (const second of special) for (const third of special) {
+      const text = first + second + third;
+      const quoted = containsPattern(text);
+      expect(/^"(?:[^"\\]|\\.)*"$/.test(quoted), text).toBe(true);
+      const like = quoted.slice(1, -1).replace(/\\(.)/g, "$1");
+      expect(like.slice(1, -1).replace(/\\(.)/g, "$1"), text).toBe(text.replaceAll("*", "_"));
+      // Fora das pontas, nenhum `%` solto: a barra antes dele é ímpar.
+      expect(/(?<!\\)(?:\\\\)*%/.test(like.slice(1, -1)), text).toBe(false);
+    }
+  });
+
+  test("a busca sozinha vai no `or`; o veredito, no `eq.`; o dono continua no filtro", async () => {
+    await store.analysesPage(SUBJECT, null, LIMIT, undefined, { verdict: "foge", search: "dev" });
+    expect(Object.fromEntries(query(0))).toEqual({
+      select: ANALYSES_SELECT,
+      user_id: `eq.${USER}`,
+      order: "created_at.desc,id.desc",
+      limit: String(LIMIT),
+      verdict: "eq.foge",
+      or: '(job_title.ilike."%dev%",job_company.ilike."%dev%")',
+    });
+  });
+
+  test("a busca com o cursor: as duas condições num `and`, sem um `or` solto", async () => {
+    await store.analysesPage(SUBJECT, CURSOR, LIMIT, undefined, { verdict: null, search: "dev" });
+    const sent = query(0);
+    expect(sent.get("and")).toBe(`(or${EDGE},or(job_title.ilike."%dev%",job_company.ilike."%dev%"))`);
+    expect([sent.has("or"), sent.has("verdict"), sent.get("user_id")]).toEqual([false, false, `eq.${USER}`]);
+  });
+});
+
+describe("as notas do painel (ADR-040 D2)", () => {
+  test("uma leitura, só com a nota e os enums, do dono, da mais nova para a mais velha", async () => {
+    postgrest.analyses.push(analysisRow(1, "2026-11-15T09:00:00.000001+00:00"), analysisRow(2, "2026-11-15T09:00:00.000002+00:00", OTHER));
+    await store.analysisScores(SUBJECT);
+    expect(postgrest.requests).toHaveLength(1);
+    expect(Object.fromEntries(query(0))).toEqual({ select: SCORES_SELECT, user_id: `eq.${USER}`, order: "created_at.desc,id.desc", limit: String(ACCOUNT_SUMMARY_MAX_ROWS) });
+    expect(SCORES_SELECT).toBe("verdict,score,score_detail");
+  });
+
+  const reading = (value: unknown) =>
+    createSupabaseAccountStore({ client: { select: async () => (value === undefined ? { ok: false } : { ok: true, value }) } as never }).analysisScores(SUBJECT);
+  const scoreRow = { verdict: "foge", score: 3, score_detail: null };
+
+  test("o resumo que o contrato recusa vira nulo, sem derrubar o painel", async () => {
+    expect(await reading([scoreRow, { ...scoreRow, score_detail: [{ dimension: "x" }] }])).toEqual({
+      found: true,
+      rows: [{ verdict: "foge", score: 3, scoreDetail: null }, { verdict: "foge", score: 3, scoreDetail: null }],
+      truncated: false,
+    });
+  });
+
+  test("o teto cheio diz que pode haver mais; acima dele, ou fora da forma, indisponível", async () => {
+    const many = (n: number) => Array.from({ length: n }, () => scoreRow);
+    expect(await reading(many(ACCOUNT_SUMMARY_MAX_ROWS))).toMatchObject({ found: true, truncated: true });
+    expect(await reading(many(ACCOUNT_SUMMARY_MAX_ROWS - 1))).toMatchObject({ found: true, truncated: false });
+    for (const bad of [many(ACCOUNT_SUMMARY_MAX_ROWS + 1), [{ ...scoreRow, score: 101 }], [{ ...scoreRow, id: uuid(1) }], {}, undefined]) {
+      expect(await reading(bad)).toEqual({ found: false, unavailable: true });
+    }
   });
 });

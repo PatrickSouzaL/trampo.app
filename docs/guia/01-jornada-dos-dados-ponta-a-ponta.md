@@ -69,13 +69,16 @@ sequenceDiagram
 
 ### A.1 O clique é a autorização
 
-A extensão pede só as permissões `activeTab`, `identity`, `scripting`, `sidePanel` e `storage` (`apps/extension/extension-config.ts:31`). **Não existe `host_permissions` nem `<all_urls>`**, e um teste confere isso no manifesto gerado (`test/manifest.test.ts:188-189`).
+A extensão pede só as permissões `activeTab`, `identity`, `scripting`, `sidePanel` e `storage` (`apps/extension/extension-config.ts`). **A instalação não pede nenhum site**, e não existe `<all_urls>`; um teste confere isso no manifesto gerado (`test/manifest.test.ts`).
 
-O que isso significa na prática: a extensão **não consegue ler nenhuma página sozinha**. A permissão `activeTab` é um "passe de um dia só": o navegador libera a aba atual *apenas* quando você clica no ícone, e só para aquela aba. Por isso não há raspagem em segundo plano: sem o seu clique, não há leitura.
+O que isso significa na prática: a extensão **não lê nenhuma página sozinha**. A permissão `activeTab` é um "passe de um dia só": o navegador libera a aba atual *apenas* quando você clica no ícone (ou usa o atalho Alt+Shift+V), e só para aquela aba. Sem o seu gesto, não há leitura.
 
-- O clique dispara `browser.action.onClicked` no Service Worker (`src/entrypoints/background.ts:64-71`).
-- A primeira coisa que ele faz é abrir o painel (`sidePanel.open`, que o navegador só permite logo após um gesto) e depois capturar a aba.
-- O Service Worker força `openPanelOnActionClick: false`: se fosse `true`, o navegador abriria o painel sozinho e **não** dispararia o `onClicked` nem concederia o `activeTab` (`background.ts:14-20`).
+- O clique abre o **popup**, um cartão compacto com o login, o botão "Analisar vaga", a nota, o veredito e o resumo ([ADR-025-side-panel-ui](../arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.10).
+- O popup conversa com o Service Worker, que lê a aba da frente antes de mostrar o botão.
+- "Ver detalhes completos" abre o **painel lateral** com o mesmo relatório, sem analisar de novo.
+- "Copiar resumo" põe um texto simples na área de transferência, só no clique.
+
+**O aviso de vaga aberta (opcional, desligado por padrão).** No painel lateral você pode ligar o aviso para o LinkedIn, a Gupy ou a Sólides. O navegador pede a sua permissão para aquele site. Com ela, a extensão olha só o **endereço** da aba e põe um ponto no ícone quando ele é de uma vaga, ou a nota, se você já a analisou nesta sessão do navegador. Ela não lê a página, não usa a rede e não gasta a sua cota: a análise continua dependendo do seu clique ([ADR-039-automatic-job-detection](../arquitetura/ADRs/ADR-039-automatic-job-detection.md)).
 
 ### A.2 O mundo ISOLATED
 
@@ -390,7 +393,9 @@ A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, **só s
 
 - **Guardar o meu histórico (ou não):** a página mostra a opção (desligada até você ligar) e um botão. Ligar grava o seu consentimento (a data é do banco); desligar avisa **antes do clique** que apaga tudo, e o aviso "histórico apagado" só aparece quando a API confirma. Se a API não confirmar, a página diz "não confirmado" e pede para recarregar.
 
-- **Ver o meu histórico:** a página **Seu histórico de análises** lista as análises guardadas, 20 por página, da mais nova para a mais velha, com a data no horário de Brasília, a nota, o veredito e a sua avaliação. Cada linha tem "Concordo" e "Discordo" (com um motivo opcional): o servidor do portal manda a avaliação à mesma rota que o Side Panel usa, com o token da sua sessão, e volta à mesma página. Com a opção desligada, a página só convida a ligá-la.
+- **Ver o meu histórico:** a página **Seu histórico de análises** lista as análises guardadas, 20 por página, da mais nova para a mais velha, com a data no horário de Brasília, a nota, o veredito e a sua avaliação. Cada linha tem "Concordo" e "Discordo" (com um motivo opcional): o servidor do portal manda a avaliação à mesma rota que o Side Panel usa, com o token da sua sessão, e volta à mesma página. Com a opção desligada, a página só convida a ligá-la. Dá para filtrar por veredito, buscar por cargo ou empresa e baixar uma planilha `.csv`, que abre no Excel sem risco de fórmula escondida ([ADR-040-history-search-summary-and-csv](../arquitetura/ADRs/ADR-040-history-search-summary-and-csv.md)).
+
+- **Ver o resumo:** o topo da sua conta mostra a média das notas, quantas vagas caíram em cada veredito e os critérios que mais faltaram. É uma conta sobre as suas próprias análises (até as 1.000 mais novas), sem IA.
 
 - **Baixar meus dados:** o servidor do portal pede à API o `GET /v1/account/export` com o token da sua sessão. A API lê os critérios (decifrando a pretensão) e as duas listas com a RLS valendo, monta um documento, confere contra o contrato (`AccountExportSchema`) e só então responde. Se uma das leituras falhar, não sai arquivo nenhum: nunca um arquivo pela metade parecendo completo. No navegador, ele chega como download (`trampo-meus-dados.json`), sem passar por URL nem cache.
 - **Excluir minha conta:** página de confirmação, frase digitada, e um `POST /v1/account/delete`. A API chama a função `delete_own_account` do banco com o seu próprio token. Em uma transação, a conta, as sessões e todos os seus dados somem. A extensão e os outros navegadores saem sozinhos em até 15 minutos, quando o token deles vencer.

@@ -23,6 +23,7 @@ import {
   JOB_IDENTITY_ROW_SQL,
   JOB_IDENTITY_SETTINGS_SQL,
 } from "./support/job-identity-sql.js";
+import type { AnalysesCursor } from "../../src/application/index.js";
 import { ACCOUNT_POSTGREST_CLIENT } from "../../src/composition/compose-app.js";
 import { createSupabaseAccountStore } from "../../src/infrastructure/persistence/supabase-account-store.js";
 import { createSupabaseAnalysisLog } from "../../src/infrastructure/persistence/supabase-analysis-log.js";
@@ -276,6 +277,46 @@ describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
     expect(records.analyses).toEqual(page.rows.map((row) => row.analysis));
     return page.rows.map(({ analysis: { scoreDetail, jobCompany, jobTitle, jobUrl } }) => ({ scoreDetail, jobCompany, jobTitle, jobUrl }));
   };
+
+  test("(ADR-040) a busca trata curingas e delimitadores como texto, combina com o veredito e o cursor, e só vê o dono", async () => {
+    const [user, stranger] = [await signUp(stack), await signUp(stack)];
+    const store = createSupabaseAccountStore({ client: client() });
+    const log = createSupabaseAnalysisLog({ client: client() });
+    const backslash = String.fromCharCode(92);
+    const titles = ["Dev 100% remoto", "Dev 100 vagas", "a_b", "axb", `c${backslash}d`, 'Dev "Pleno", (SP)', "C* embarcado", "Dev Python"];
+    for (const who of [user, stranger]) {
+      await expect(store.setAnalysisHistory(subjectOf(who), true)).resolves.toMatchObject({ done: true });
+      await expect(store.setJobIdentity(subjectOf(who), true)).resolves.toMatchObject({ done: true });
+    }
+    await expect(log.append(subjectOf(stranger), { ...entry(), jobTitle: "Dev do outro" })).resolves.toBe("gravada");
+    for (const [index, jobTitle] of titles.entries()) {
+      await expect(log.append(subjectOf(user), { ...entry(), jobTitle, jobCompany: index === 7 ? "Acme, Ltda." : null, verdict: index === 7 ? "foge" : "neutro" })).resolves.toBe("gravada");
+    }
+    const find = async (search: string | null, verdict: "foge" | "neutro" | null = null, cursor: AnalysesCursor | null = null) => {
+      const read = await store.analysesPage(subjectOf(user), cursor, 21, undefined, { search, verdict });
+      if (!read.found) throw new Error(`a busca falhou: ${search}`);
+      return read.rows;
+    };
+    const names = async (...args: Parameters<typeof find>) => (await find(...args)).map((row) => row.analysis.jobTitle);
+
+    await expect(names("100%")).resolves.toEqual(["Dev 100% remoto"]);
+    await expect(names("a_b")).resolves.toEqual(["a_b"]);
+    await expect(names(`c${backslash}d`)).resolves.toEqual([`c${backslash}d`]);
+    await expect(names('"Pleno", (SP)')).resolves.toEqual(['Dev "Pleno", (SP)']);
+    await expect(names("C*")).resolves.toContain("C* embarcado");
+    await expect(names("x),id.not.is.(null")).resolves.toEqual([]);
+    await expect(names("DEV PYTHON")).resolves.toEqual(["Dev Python"]);
+    await expect(names("acme, ltda.")).resolves.toEqual(["Dev Python"]);
+    await expect(names(null, "foge")).resolves.toEqual(["Dev Python"]);
+    await expect(names("dev", "neutro")).resolves.toEqual(['Dev "Pleno", (SP)', "Dev 100 vagas", "Dev 100% remoto"]);
+    const [first] = await find("dev");
+    await expect(names("dev", null, first?.cursor ?? null)).resolves.toEqual(['Dev "Pleno", (SP)', "Dev 100 vagas", "Dev 100% remoto"]);
+
+    const scores = await store.analysisScores(subjectOf(user));
+    expect(scores).toMatchObject({ found: true, truncated: false });
+    expect(scores.found && scores.rows.length).toBe(titles.length);
+    expect(scores.found && scores.rows[0]).toEqual({ verdict: "foge", score: 50, scoreDetail: DETAIL });
+  });
 
   test("sem o aceite só o resumo fica; com ele, os quatro campos voltam no histórico e na exportação; desligar apaga os três", async () => {
     const user = await signUp(stack);

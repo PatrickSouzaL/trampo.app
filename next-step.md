@@ -1,69 +1,55 @@
-**Última entrega (sessão 58, 2026-12-22):** o ADR-037 completo no código, o popup compacto e o ADR-039 proposto. Detalhe no `SESSION-LOG.md`.
+Siga este prompt na sessão 60. Responda em português.
 
-**Antes de colar (só o que é seu):**
+**Última entrega (sessão 59, 36º ciclo):** o radar de vagas no ícone, o popup com atalho e "Copiar resumo", o histórico com filtros, resumo e planilha, e os modelos prontos de critérios. O detalhe está no `SESSION-LOG.md`.
 
-1. **Mergeie o PR #52** com os 6 checks verdes. O `deploy` fica em espera.
-2. **Aplique a migration `20261221150000`** no Supabase real, pelo runbook `../base/03-infra-runbook/identificacao-historico.md` (HITL-069, 10 minutos).
-3. **Só então aprove o `deploy`** da API.
+**O que é obrigatoriamente humano (nada a preencher aqui; a equipe confere pelo `gh`):**
+1. **HITL-037:** abrir o PR do `spike/s1-extraction` para o `master`, esperar os 6 checks verdes, fazer o merge e **aprovar o `deploy` logo em seguida**. Não há migration neste ciclo. Entre o merge e a aprovação, o portal novo fala com a API antiga: o resumo da conta diz "indisponível" e os filtros não funcionam.
+2. **HITL-071 (8 minutos, não bloqueia nada):** a validação visual, runbook `validacao-visual-mvp` §9 e §10. Só você pode aceitar o "Permitir" do navegador no aviso de vaga.
 
-**Opcional:** para liberar a detecção automática de vagas, acrescente ao fim do prompt a linha `HITL-070: sim, A, A, A` (as recomendadas: só o aviso no ícone; as três plataformas; teto 5). Sem essa linha, a equipe pula a Etapa 2.
-
-**Quando quiser, depois do deploy:** a validação visual do popup e do histórico (HITL-071, 5 minutos, `../base/03-infra-runbook/validacao-visual-mvp.md` §9).
-
----
-
-Siga este prompt na sessão 59. Responda em português.
-
-HITL-037 (34º e 35º ciclos, PR #52) e HITL-069: confira merge, checks e `deploy` pelo `gh` na Etapa 0, sem pedir preenchimento.
 HITLs externos congelados (056, 059 §2, 058, 054, 046 E1, modo portfólio): sem mudança, não bloqueiam nada abaixo.
 Estação compartilhada: Portão Híbrido (AGENTS.md §4.5), sem Docker local por padrão; a regressão completa fica no CI.
-Modo batelada autônoma: encadeie as Etapas 0 a 5 sem encerrar antes, em custo zero, sem painéis externos e sem cota de LLM. Pare só no freio de contexto (cerca de 75%), para garantir o Portão Final, a Fase 4 e a reescrita deste arquivo.
-Push do `spike/s1-extraction` autorizado ao fim de cada etapa, depois de `git fetch` e do `prepush.sh` com `PORTAO: ok`.
+Modo batelada autônoma prolongada: encadeie as Etapas 0 a 6 sem encerrar antecipadamente, em custo zero estrito, sem painéis externos, sem novas migrations no Supabase e sem gastar cota de LLM. Só pare antes do fim no freio de contexto (~85%), para garantir o Portão Final, a Fase 4 e a reescrita do `next-step.md`.
+Push do `spike/s1-extraction` autorizado ao fim de cada etapa, depois do `git fetch`, das suítes dos pacotes mexidos verdes e do `prepush.sh` com `PORTAO: ok`.
 
-Equipe ([ORCHESTRATOR], [ARCHITECT], [APPSEC], [DEV], [QA_EVALS], [SCRIBE]): siga o AGENTS.md. Leitura mínima na entrada: o bloco da sessão 58 no `STATE.md`, os cuidados 60 a 63 do `TRILHAS.md` e os arquivos tocados. Micro-checkpoint no `STATE.md` e commit atômico com push ao fim de cada etapa.
+Equipe ([ORCHESTRATOR], [ARCHITECT], [APPSEC], [DEV], [QA_EVALS], [SCRIBE]): sigam o AGENTS.md. Leitura mínima na entrada: o bloco da sessão 59 no `STATE.md`, os cuidados 62 a 64 do `TRILHAS.md`, o ADR-040 e os arquivos tocados. Micro-checkpoint no `STATE.md` e commit atômico com push ao fim de cada etapa.
 
-**ETAPA 0: sincronização e estado real** [ORCHESTRATOR] + [SCRIBE]
-- Procure cópias " (" e `.tmp.drive*`; rode `git fsck` e `git fetch`; veja `gh pr list --state all --limit 3`.
-- Valide o PR #52 pelos logs (`ci_counts.py`). No `ef21ae3` eram: `test` 9.972, `db` 270, `e2e-csp` 13, `image`, `quality` e `secrets` verdes.
-- Se o PR #52 ainda estiver aberto, siga no mesmo branch: os commits novos entram nele. Não abra nem mergeie PR.
-- Se o `deploy` saiu e o humano não declarou a migration aplicada, registre o risco no HITL-069 e avise no início da resposta final. Não toque no Supabase real.
-- Se algum job caiu, a correção é a prioridade absoluta (AGENTS §1.5).
+**ETAPA 0: sincronização e o que só o CI prova** [ORCHESTRATOR] + [QA_EVALS] + [SCRIBE]
+- Procure cópias " (" e `.tmp.drive*`; rode `git fsck` e `git fetch`; confira `gh pr list --state all --limit 3`, o merge e o run do `deploy` no `master`.
+- Se o PR do 36º ciclo existir, confira com o `ci_counts.py`: `test` 10.170 (contratos 930, sonda 30, ci-policy 563, API 4.962, evals 111, extensão 2.689, portal 885), `db` 271, `e2e-csp` 97.
+- Três coisas nunca rodaram no runner: o tempo do `e2e-csp` com os 6 arquivos (se passar de 6 minutos, mantenha a CSP, a ociosidade, o popup, a captura e o radar), o popup no `xvfb` e o teste do escape da busca contra o PostgREST real. Se algo caiu, corrija primeiro (AGENTS §1.5).
+- Se o PR não existir, registre e siga: as etapas abaixo não dependem dele.
 
-**ETAPA 1: o E2E da extensão no CI** [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
-- Motivo: na sessão 58, dois defeitos ficaram escondidos porque o CI só roda a CSP e a ociosidade.
-- Acrescente ao job `e2e-csp` o `popup.e2e.test.ts`, o `capture.e2e.test.ts` e o `panel.e2e.test.ts`, sem check novo, sem permissão nova no workflow e sem download. Emende o ADR-019.
-- Atualize a política do `@trampo/ci-policy` e os testes dela, se o comando do job estiver preso.
-- Meça o tempo no runner. Acima de 6 minutos no job, deixe só o popup e a captura. Se o popup não abrir no `xvfb`, registre a causa medida e deixe-o na estação.
+**ETAPA 1: a busca que ignora acentos (sem migration)** [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
+- Hoje "analise" não acha "Análise" (ADR-040 D1). Avalie o operador `imatch` do PostgREST com uma classe por letra (`[aáàâã]`), gerada só a partir de uma lista fechada, com todo metacaractere de regex escapado. Meça o risco de regex cara: a entrada tem no máximo 60 caracteres e nenhum quantificador vem do usuário.
+- Se a classe não for segura ou não passar no teste, mantenha o `ilike` e registre a recusa no ADR-040. TDD, mutação dirigida no escape e um caso no `test:db`. Commit + push.
 
-**ETAPA 2: o radar de vagas do ADR-039** (só com a linha `HITL-070: sim` no prompt) [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
-- A resposta autoriza `optional_host_permissions` no manifesto só para as plataformas escolhidas. O `host_permissions` continua ausente.
-- Primeiro a sondagem da §6 do ADR, no Edge: a URL no `tabs.onUpdated` só com a permissão opcional, o aviso do navegador e o `activeTab` pelo popup. Se um dos três falhar, pare a etapa e emende o ADR.
-- Depois, em commits separados: (a) o detector puro (espera de 3,5 s, uma vez por vaga, badge), com TDD e Mutação Direcionada; (b) o botão por plataforma no painel, o `permissions.request` no clique, o `remove` e o `onRemoved`; (c) a `/privacidade`, o `listing.json` novo com a conferência no `build:loja`, e o threat model.
-- As 7 condições do `[APPSEC]` na §4 são critério de aceite. O alcance B (análise automática) fica para outra sessão, mesmo se escolhido, porque exige mudança na API.
+**ETAPA 2: comparar duas vagas do histórico** [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
+- Em `/conta/analises`, escolher duas análises e abrir `/conta/analises/comparar`: nota, veredito e cada critério lado a lado, com a diferença em destaque. Formulário `GET` nativo com os dois códigos validados por Zod, zero JS de cliente e zero migration.
+- A leitura usa o JWT da pessoa e a RLS. Um código de outra conta, apagado ou inventado dá a mesma resposta de "não encontrada". Legível em 360 px. Integração, E2E e o caso de isolamento entre contas. Commit + push.
 
-**ETAPA 3: a exportação grande no portal** [ARCHITECT] + [DEV] + [QA_EVALS]
-- O QA-05 do `BACKLOG.md`: o portal aceita até 24 MiB da API, e o limite de resposta da Vercel não foi medido. Confira o limite na documentação oficial, por busca.
-- Se for menor, transmita em partes, sem montar tudo na memória, mantendo o teto e a falha fechada. TDD, integração e o E2E da conta.
+**ETAPA 3: levar os critérios de um lugar para outro** [ARCHITECT] + [APPSEC] + [DEV] + [QA_EVALS]
+- "Baixar critérios (.json)" em `/conta/criterios`, com as barreiras da exportação, e "Carregar de um arquivo", que enche o formulário como **rascunho**, como os modelos prontos (ADR-028 §4.7). Nada grava sem o "Salvar critérios".
+- O arquivo é entrada hostil: teto de bytes antes de ler, `multipart` com um campo só, JSON estrito pelo `UserCriteriaSchema`, e o rascunho selado de uso único que já existe. A pretensão nunca vai a URL, aviso ou log. Mutação dirigida na leitura do arquivo. Commit + push.
 
-**ETAPA 4: polimento do popup e do histórico** [DEV] + [QA_EVALS]
-- Popup: foco inicial na ação principal, leitura correta por leitor de tela quando o resultado chega, contraste AA e nenhum corte com zoom de 200%.
-- Histórico no celular: cargo, empresa, link e detalhe da nota legíveis em 360 px, sem rolagem horizontal.
-- Sem dependência nova e sem JavaScript de cliente no portal. Prove no E2E.
+**ETAPA 4: acessibilidade do portal inteiro** [DEV] + [QA_EVALS]
+- Um E2E que percorre todas as páginas (início, privacidade, conta, critérios, histórico, exclusão) em 360 px e com o texto em 200%: nenhuma rolagem horizontal, um `h1` por página, todo campo com rótulo, foco visível e contraste AA calculado dos tokens do `globals.css`. Corrija o que aparecer, sem dependência nova. Commit + push.
 
-**ETAPA 5: dependências** [APPSEC] + [DEV]
-- Produção: `next` 16.5.2 ou mais nova, só a partir de 2026-12-29. Leia as notas e a triagem das sessões 56 e 58 no ADR-001 §10.2, confira o `proxy.ts` e rode a integração e o E2E do portal.
-- Desenvolvimento, só com pelo menos 4 GB de RAM livres: `vitest` 5.1.2, `turbo` 2.11.14, `wxt` 0.21.5, `playwright-core` 1.65.2 e `tailwindcss` 4.3.5, com mais de 14 dias e notas lidas, um commit por pacote. O portão completo é do CI.
+**ETAPA 5: o `next` depois da quarentena (só a partir de 2026-12-29)** [APPSEC] + [DEV]
+- `next` 16.5.2 ou a correção mais nova com mais de 14 dias: leia as notas e os avisos, confira os cabeçalhos, a CSP com *nonce* e a exportação em *streaming*, e rode a suíte completa do portal. Commit + push.
+
+**ETAPA 6 (só com contexto < 68% e RAM livre >= 4 GB): pacotes de dev do F1-OPS-02** [APPSEC] + [DEV]
+- `vitest` 5.1.2, `turbo` 2.11.14, `wxt` 0.21.5, `playwright-core` 1.65.2 e `tailwindcss` 4.3.5 (idade > 14 dias, notas lidas, 1 commit por pacote). Adiada nas sessões 57, 58 e 59 por falta de RAM na estação.
 
 **Restrições invioláveis**
-- Custo zero, zero cota de LLM e nenhum painel real; a equipe nunca aplica migration no Supabase real.
+- Custo zero estrito, zero cota de LLM e nenhum painel real; a equipe nunca aplica migration no Supabase real.
 - Nenhuma URL real, ID, e-mail ou segredo em arquivo rastreado; literal com arroba em teste nasce em tempo de execução.
-- Push só depois do `prepush.sh` com `PORTAO: ok`; nunca no `master`, nunca com `--force`.
-- Mutação dirigida só em código crítico novo; nenhuma edição entre o `tree_check save` e o `tree_check check`.
-- Mudou extrator, aviso, protocolo ou manifesto: rode o E2E da extensão na mesma etapa.
+- Push só com as suítes verdes (o `ship.sh` recebe os logs) e o `prepush.sh` com `PORTAO: ok`; nunca no `master`, nunca com `--force`.
+- Mutação dirigida só em código crítico novo; nenhuma edição entre `tree_check save` e `tree_check check`.
+- Mudou extrator, aviso, protocolo ou manifesto: rode o E2E da extensão na mesma etapa. O E2E nunca escreve na área de transferência de verdade.
 - Texto com barra invertida vai pela ferramenta de edição, nunca por heredoc do Bash.
 
 **PORTÃO FINAL E FASE 4** [SCRIBE]
 - Portão Híbrido nos pacotes alterados, `pnpm lint:deps` e `prepush.sh`.
 - Atualize `STATE.md`, `SESSION-LOG.md` (só acréscimo), `HITL-QUEUE.md`, `BACKLOG.md` e `TRILHAS.md`.
 - Atualize o espelho `docs/` (`publish_docs.py ../base .`, `gitleaks dir docs`, `scan_public.py`), o `README.md` e o mapa (`check_map.py`).
-- Reescreva este `next-step.md` no mesmo padrão: no topo, só o que é obrigatoriamente humano; nenhum campo a preencher; a batelada completa pronta para colar.
+- Reescreva este `next-step.md` no padrão autônomo: no topo, só o que é obrigatoriamente humano; nenhum campo a preencher; a batelada completa pronta para colar.

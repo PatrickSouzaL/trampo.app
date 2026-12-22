@@ -4,9 +4,10 @@
 import { useState, type FormEvent } from "react";
 
 import { CONSENT_VERSION, PASTE_MAX_UTF16, type AnalysisMode, type FeedbackAgreement, type FeedbackReason } from "../../messaging/protocol";
-import { analysisControl, canReconnect, feedbackView, type PanelState } from "../../panel/panel-state";
-import { ANALYZE_LABELS, SESSION_ACTION_LABELS, describeCapture, describeConnection } from "../../panel/texts";
+import { analysisControl, canReconnect, feedbackView, knownScore, type PanelState } from "../../panel/panel-state";
+import { ANALYZE_AGAIN_LABEL, ANALYZE_LABELS, SESSION_ACTION_LABELS, describeCapture, describeConnection, describeKnownScore } from "../../panel/texts";
 import { AnalyzeButton, CompactReport, Consent, ErrorNotice, Feedback, Progress, Report, Sending } from "./Analysis";
+import { Radar } from "./Radar";
 import { Session } from "./Session";
 import { usePanel, type Post } from "./use-panel";
 
@@ -56,11 +57,17 @@ export function AnalysisArea({
   const { analise } = state;
   const oferta = analysisControl(state);
   const avaliacao = feedbackView(state);
+  const nota = knownScore(state);
   const controle =
     oferta === null ? null : oferta === "aviso" ? (
       <Consent onAccept={() => post({ kind: "consentir", versao: CONSENT_VERSION })} />
     ) : (
-      <AnalyzeButton label={ANALYZE_LABELS[oferta.mode]} bloqueio={oferta.bloqueio} onClick={() => onAnalisar(oferta.mode)} />
+      <AnalyzeButton
+        label={nota === null ? ANALYZE_LABELS[oferta.mode] : ANALYZE_AGAIN_LABEL}
+        aviso={nota === null ? null : describeKnownScore(nota)}
+        bloqueio={oferta.bloqueio}
+        onClick={() => onAnalisar(oferta.mode)}
+      />
     );
   switch (analise.estado) {
     case "andamento":
@@ -107,6 +114,7 @@ export function App() {
       {status !== null && <p data-captura={view.captura.estado}>{status}</p>}
       {online && view.captura.estado === "falhou" && <PasteForm post={post} />}
       {online && <AnalysisArea state={view} post={post} onAnalisar={analisar} onAvaliar={avaliar} />}
+      {online && view.radar !== null && <Radar radar={view.radar} />}
       {online && view.consentimento === true && (
         <p className="rodape">
           <button type="button" className="secundario" onClick={() => post({ kind: "revogar" })}>

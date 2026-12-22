@@ -121,6 +121,31 @@ describe("critérios no Edge (ADR-028 §4.3)", () => {
     expect(secretsIn(`${tab.urls.join("\n")}?v=${SALARY_TYPED}`, [SALARY_CANARY_TEXT])).toEqual([SALARY_CANARY_TEXT]);
   });
 
+  it("sem critério ativo, o alerta; o modelo enche o formulário sem gravar, e só o Salvar grava", async () => {
+    await openCriteria();
+    expect(await tab.page.locator("[data-ativos]").getAttribute("data-ativos")).toBe("0");
+    expect(await tab.page.getByText(CRITERIA_PAGE_TEXTS.nenhumAtivo).count()).toBe(1);
+    await tab.page.getByRole("link", { name: "TI e Desenvolvimento" }).click();
+    await tab.page.locator('section[data-origem="modelo"]').waitFor({ timeout: 10_000 });
+    expect(await tab.page.getByRole("status").innerText()).toContain("ainda não está salvo");
+    expect(await field("stack.niceToHave").inputValue()).toContain("Docker");
+    expect(await tab.page.locator("[data-ativos]").innerText()).toContain("4 de 9 critérios contam na nota");
+    expect(puts()).toHaveLength(0);
+    // A tela estreita: nada passa da largura.
+    await tab.page.setViewportSize({ width: 360, height: 740 });
+    const wide = () => {
+      const view = document.documentElement.clientWidth;
+      return document.documentElement.scrollWidth <= view ? [] : [...document.querySelectorAll("main *")].filter((e) => e.getBoundingClientRect().right > view).map((e) => `${e.tagName} ${e.getAttribute("name") ?? e.className}`);
+    };
+    expect(await tab.page.evaluate(wide)).toEqual([]);
+    await field("stack.niceToHave").fill("Git");
+    await save();
+    expect(puts()).toHaveLength(1);
+    expect(savedRow()?.stack.niceToHave).toEqual(["Git"]);
+    expect(await tab.page.locator("section[data-origem]").getAttribute("data-origem")).toBe("salvos");
+    expect(await tab.page.locator("[data-ativos]").getAttribute("data-ativos")).toBe("4");
+  });
+
   it("o 503 do PUT mantém a sessão e devolve o rascunho, de uso único", async () => {
     await openCriteria();
     const session = (await cookieNamed(COOKIE_NAMES.sessao))?.value;

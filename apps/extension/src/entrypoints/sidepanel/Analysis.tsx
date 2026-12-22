@@ -9,6 +9,8 @@ import { FeedbackReasonSchema, type FeedbackAgreement, type FeedbackReason } fro
 import type { AnaliseView, BloqueioAnalise, FeedbackViewState } from "../../panel/panel-state";
 import {
   ANALYZE_BLOCKED_TEXTS,
+  COPY_TEXTS,
+  DEAL_BREAKER_TEXT,
   DECISION_PATH_LABELS,
   DIMENSION_LABELS,
   ERROR_TEXTS,
@@ -21,6 +23,7 @@ import {
   STAGE_ORDER,
   VERDICT_LABELS,
   WARNING_LABELS,
+  describeReport,
   describeStage,
   describeWarningCount,
   formatPoints,
@@ -30,7 +33,7 @@ import {
 
 export function Consent({ onAccept }: { onAccept: () => void }) {
   return (
-    <section data-consentimento="pendente" aria-labelledby="consentimento-titulo">
+    <section data-consentimento="pendente" aria-labelledby="consentimento-titulo" tabIndex={-1}>
       <h2 id="consentimento-titulo">Antes da primeira análise</h2>
       <p>Para dar a nota, o texto desta vaga sai do seu navegador:</p>
       <ul>
@@ -51,9 +54,10 @@ export function Consent({ onAccept }: { onAccept: () => void }) {
  * "Analisar vaga" e "Reanalisar com IA", pelo portão do analyzeBlock (ADR-004 D12): desabilitados, com o motivo, sem a
  * API, o consentimento ou a sessão. O clique só avisa o App, que despacha a ação e posta o `analisar` (ADR-025 §6.4).
  */
-export function AnalyzeButton({ label, bloqueio, onClick }: { label: string; bloqueio: BloqueioAnalise | null; onClick: () => void }) {
+export function AnalyzeButton({ label, aviso, bloqueio, onClick }: { label: string; aviso: string | null; bloqueio: BloqueioAnalise | null; onClick: () => void }) {
   return (
     <div data-acao={label}>
+      {aviso !== null && <p data-nota-conhecida="">{aviso}</p>}
       <button type="button" disabled={bloqueio !== null} aria-describedby={bloqueio === null ? undefined : "analise-bloqueada"} onClick={onClick}>
         {label}
       </button>
@@ -138,8 +142,29 @@ function Score({ report }: { report: AnalysisReport }) {
       <p data-veredito={report.verdict}>
         <strong>{VERDICT_LABELS[report.verdict]}</strong>
       </p>
-      {report.dealBreakerHit && <p data-eliminatorio>Um dos seus critérios eliminatórios não foi atendido.</p>}
+      {report.dealBreakerHit && <p data-eliminatorio>{DEAL_BREAKER_TEXT}</p>}
     </header>
+  );
+}
+
+/** "Copiar resumo": texto puro na área de transferência, só no clique e sem permissão nova. Nada é lido dela. */
+function CopySummary({ report }: { report: AnalysisReport }) {
+  const [estado, setEstado] = useState<"livre" | "copiado" | "falhou">("livre");
+  const copiar = (): void => {
+    navigator.clipboard.writeText(describeReport(report)).then(
+      () => setEstado("copiado"),
+      () => setEstado("falhou"),
+    );
+  };
+  return (
+    <div className="copiar">
+      <button type="button" className="secundario" data-copiar="" onClick={copiar}>
+        {COPY_TEXTS.rotulo}
+      </button>
+      <span role="status" className="nota" data-copia={estado}>
+        {estado === "livre" ? null : COPY_TEXTS[estado]}
+      </span>
+    </div>
   );
 }
 
@@ -150,6 +175,7 @@ export function CompactReport({ report }: { report: AnalysisReport }) {
       <Score report={report} />
       <p data-resumo>{report.summary}</p>
       {report.warnings.length > 0 && <p className="nota" data-avisos-resumo={report.warnings.length}>{describeWarningCount(report.warnings.length)}</p>}
+      <CopySummary report={report} />
     </article>
   );
 }
@@ -161,6 +187,7 @@ export function Report({ report }: { report: AnalysisReport }) {
       <section data-secao="resumo">
         <h3>Resumo</h3>
         <p data-resumo>{report.summary}</p>
+        <CopySummary report={report} />
       </section>
       {report.warnings.length > 0 && (
         <section data-secao="avisos">

@@ -20,6 +20,7 @@ import {
   type SessaoView,
   type WorkerToPanel,
 } from "../messaging/protocol";
+import type { RadarPlatform } from "../radar/platforms";
 
 export type Conexao = "conectando" | "pronto" | "desconectado";
 
@@ -137,6 +138,8 @@ export interface PanelState {
   readonly analise: AnaliseView;
   /** A avaliação do relatório na tela (ADR-025 §6.7 D32). Estado local: só o clique aceito vira mensagem ao SW. */
   readonly avaliacao: AvaliacaoView;
+  /** O radar de vagas (ADR-039): os sites ligados e a nota já dada à vaga na tela. `null` até o Service Worker dizer. */
+  readonly radar: { readonly ligadas: readonly RadarPlatform[]; readonly nota: number | null } | null;
 }
 
 const AVALIACAO_LIVRE: AvaliacaoView = { estado: "livre" };
@@ -158,6 +161,7 @@ export const INITIAL_PANEL_STATE: PanelState = {
   enviandoDesde: null,
   analise: { estado: "nenhuma" },
   avaliacao: AVALIACAO_LIVRE,
+  radar: null,
 };
 
 export type PanelAction =
@@ -273,6 +277,12 @@ export function analysisControl(state: PanelState): ControleAnalise {
   return { mode: state.analise.estado === "concluida" ? "aprofundada" : "auto", bloqueio: analyzeBlock(state.api, state) };
 }
 
+/** A nota que esta vaga já tem nesta sessão do navegador, só enquanto a tela oferece analisá-la pela 1ª vez (ADR-039 D2). */
+export function knownScore(state: PanelState): number | null {
+  const oferta = analysisControl(state);
+  return oferta !== null && oferta !== "aviso" && oferta.mode === "auto" ? (state.radar?.nota ?? null) : null;
+}
+
 /**
  * A avaliação do relatório na tela (D32): nada sem conexão pronta ou sem relatório. A oferta dos botões exige a API, a
  * sessão autenticada, nenhum envio em curso e nenhuma resposta final. O consentimento de envio não é portão (D29).
@@ -336,7 +346,7 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
       if (state.religando && sameCapture(state.captura, message.captura)) return state;
       // Captura nova (ou o fim dela): a análise mostrada era de outra vaga e sai da tela, com o envio em curso e o pedido
       // guardado (nunca analisar uma vaga que não é a que o usuário viu, D37).
-      return { ...state, captura: message.captura, analise: NENHUMA, enviandoDesde: null, pendente: null };
+      return { ...state, captura: message.captura, analise: NENHUMA, enviandoDesde: null, pendente: null, radar: state.radar === null ? null : { ...state.radar, nota: null } };
     case "consentimento":
       if (message.dado) return { ...state, consentimento: true };
       // Retirado (ADR-025 §6.3 D17): o SW cancelou a análise em curso, e o andamento sai da tela. O relatório fica.
@@ -371,6 +381,8 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
       if (state.enviandoDesde !== null || state.captura.estado !== "pronto" || state.analise.estado === "andamento") return state;
       if (state.analise.estado === "concluida" && state.analise.report.analysisId === message.report.analysisId) return { ...state, herdada: false };
       return { ...state, analise: { estado: "concluida", report: message.report } };
+    case "radar":
+      return { ...state, radar: { ligadas: message.ligadas, nota: message.nota } };
     case "avaliacao":
       // Só vale para a avaliação em curso do relatório na tela; a resposta atrasada de outro relatório é ignorada.
       if (state.avaliacao.estado !== "enviando" || state.analise.estado !== "concluida" || state.analise.report.analysisId !== message.analysisId) return state;

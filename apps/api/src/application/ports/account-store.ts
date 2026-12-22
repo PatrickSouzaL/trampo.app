@@ -60,6 +60,18 @@ export interface AnalysisHistoryRow {
 /** Uma página do histórico, da mais nova para a mais velha. `found: false` é sempre `unavailable`. */
 export type AnalysesPageRead = { readonly found: true; readonly rows: readonly AnalysisHistoryRow[] } | { readonly found: false; readonly unavailable: true };
 
+/** Os filtros do histórico (ADR-040 D1), já conferidos pelo contrato; `null` é sem filtro. */
+export interface AnalysesFilter {
+  readonly verdict: AccountAnalysisItem["verdict"] | null;
+  readonly search: string | null;
+}
+
+/** O que o painel soma de cada análise (ADR-040 D2): só a nota e enums. */
+export type AnalysisScoreRow = Pick<ExportedAnalysis, "verdict" | "score" | "scoreDetail">;
+export type AnalysisScoresRead =
+  | { readonly found: true; readonly rows: readonly AnalysisScoreRow[]; readonly truncated: boolean }
+  | { readonly found: false; readonly unavailable: true };
+
 export interface AccountStore {
   /** Apaga a conta do dono do token. Nunca rejeita: qualquer falha é `unavailable`. */
   deleteOwn(subject: AccountSubject, signal?: AbortSignal): Promise<AccountDeletion>;
@@ -73,7 +85,9 @@ export interface AccountStore {
   setJobIdentity(subject: AccountSubject, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryChange>;
   /**
    * Até `limit` análises do dono depois do cursor (ou desde a mais nova), com as avaliações delas (ADR-031 §7.9 D9.3).
-   * Nunca rejeita: qualquer falha é `unavailable`, nunca uma página parcial.
+   * O filtro escolhe entre as linhas do dono. Nunca rejeita: qualquer falha é `unavailable`, nunca uma página parcial.
    */
-  analysesPage(subject: AccountSubject, cursor: AnalysesCursor | null, limit: number, signal?: AbortSignal): Promise<AnalysesPageRead>;
+  analysesPage(subject: AccountSubject, cursor: AnalysesCursor | null, limit: number, signal?: AbortSignal, filter?: AnalysesFilter): Promise<AnalysesPageRead>;
+  /** As notas e os enums das ACCOUNT_SUMMARY_MAX_ROWS análises mais novas do dono. Nunca rejeita. */
+  analysisScores(subject: AccountSubject, signal?: AbortSignal): Promise<AnalysisScoresRead>;
 }

@@ -10,6 +10,7 @@ import { parsePortalConfig, type PortalConfig } from "../../src/server/config";
 import { COOKIE_NAMES, type CookieWrite } from "../../src/server/cookies";
 import { DRAFT_POLICY, createCriteriaDal, type CriteriaDal } from "../../src/server/criteria";
 import { criteriaToForm, defaultFormValues, formPairs, type FormValues } from "../../src/server/criteria-form";
+import { applyCriteriaModel } from "../../src/server/criteria-models";
 import { createGotrueClient } from "../../src/server/gotrue";
 import { SEAL_PURPOSES, createSealer } from "../../src/server/seal";
 import { createPortalAuth, type PortalAuth, type Redirect } from "../../src/server/session";
@@ -317,6 +318,19 @@ describe("page: a página (ADR-028 D5 e D8)", () => {
       fields: [],
       draftLost: false,
     });
+  });
+
+  it("o modelo pronto é só um rascunho na tela: parte do que está salvo e não grava nada", async () => {
+    const session = await login();
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    const view = await dal.page({ sessionCookie: session, draftCookie: undefined, aviso: "criterios_salvos", modelo: "ti" });
+    expect(view).toEqual({ kind: "formulario", values: applyCriteriaModel(criteriaToForm(fullCriteria()), "ti"), origin: "modelo", model: "ti", notice: null, fields: [], draftLost: false });
+    expect(api.requests.map((request) => request.method)).toEqual(["GET"]);
+    expect(api.rows.get(GOTRUE_CANARIES.userId)).toEqual(fullCriteria());
+    expect(await dal.page({ sessionCookie: session, draftCookie: undefined, aviso: undefined, modelo: "outro" })).toMatchObject({ origin: "salvos" });
+    // Sem ler os critérios salvos, nenhum modelo: salvar por cima apagaria os reais.
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    expect(await dal.page({ sessionCookie: session, draftCookie: undefined, aviso: undefined, modelo: "ti" })).toEqual({ kind: "indisponivel", notice: null });
   });
 
   it("salvos: o formulário com o valor da API, e o aviso do catálogo", async () => {

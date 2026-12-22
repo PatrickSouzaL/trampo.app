@@ -51,6 +51,8 @@ export interface AnalysisServiceDeps {
   /** O último relatório da vaga capturada (ADR-025 §6.10). */
   readonly reports: SessionStore<typeof LastReportSchema>;
   readonly randomUUID: () => string;
+  /** A análise vigente terminou com nota para esta vaga: o radar lembra a nota (ADR-039 D2). */
+  readonly onScored: (job: CapturedJob, nota: number) => void;
   readonly log: (motivo: AnalysisLogReason) => void;
 }
 
@@ -125,6 +127,8 @@ const CANCELADO: Sent = { kind: "cancelado" };
 interface Run {
   readonly gen: number;
   readonly signal: AbortSignal;
+  /** A conta (pela contagem do sair e do entrar) que pediu. */
+  readonly account: number;
 }
 
 export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisService {
@@ -132,6 +136,8 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
   // A captura que muda soma a geração: nada da análise antiga chega mais ao painel.
   let generation = 0;
   let running = false;
+  // Sair e entrar somam 1: o resultado de uma análise pedida pela conta anterior nunca é guardado para a que entra.
+  let account = 0;
   // O controlador da análise aceita mais recente: um por análise, o mesmo no envio e no reenvio do 401.
   let inFlight: AbortController | undefined;
   // O relatório que cada porta recebeu por último (D29); a porta que some leva a entrada junto.
@@ -149,7 +155,6 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
   // cancelamento), e o terminal só sai depois de conferi-la.
   const emit = (event: AnalysisStreamEvent): void => {
     stage = event.type === "stage" ? event : undefined;
-    if (event.type === "result") save(() => deps.reports.set({ report: event.report }));
     const report = event.type === "result" ? event.report.analysisId : undefined;
     hub.broadcast({ kind: "stream", event }, report === undefined ? undefined : (port) => delivered.set(port, report));
   };
@@ -206,6 +211,11 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
     if (!(await deps.consent.isGranted())) return fail("analise_sem_consentimento", "ERRO_INTERNO", null);
     const job = await deps.job();
     if (job === undefined) return fail("analise_sem_vaga", "ERRO_INTERNO", null);
+    // A nota é desta vaga e desta conta: quem saiu ou entrou no meio não a deixa para trás.
+    const scored = (sent: Sent): Sent => {
+      if (sent.kind === "terminal" && sent.event.type === "result" && current.account === account) deps.onScored(job, sent.event.report.score);
+      return sent;
+    };
     const token = await deps.auth.accessToken();
     if (token === undefined) return withoutToken("analise_sem_token", "analise_sem_token", null);
     // SR-35: a empresa e o link só saem com o aceite conferido na API agora; na dúvida, a vaga vai sem eles. Sem nenhum
@@ -220,13 +230,13 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
       ...(identified ? { identificacao: { empresa: job.company, url: job.url } } : {}),
     };
     const sent = await transmit(current, api, body, token, true);
-    if (sent.kind !== "nao_autenticado") return sent;
+    if (sent.kind !== "nao_autenticado") return scored(sent);
     // D11.4: o token que levou o 401 é o capturado no envio, nunca um lido depois.
     const renewed = await deps.auth.onUnauthorized(1, token);
     if (renewed === undefined) return withoutToken("analise_recusada", "analise_indisponivel", body.requestId);
     // O reenvio leva o mesmo sinal: o cancelamento derruba o que estiver em voo (§6.3 D16).
     const again = await transmit(current, api, body, renewed, false);
-    if (again.kind !== "nao_autenticado") return again;
+    if (again.kind !== "nao_autenticado") return scored(again);
     await deps.auth.onUnauthorized(2, renewed);
     return fail("analise_recusada", "NAO_AUTENTICADO", body.requestId);
   };
@@ -247,7 +257,10 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
       if (saved === undefined || gen !== generation || running || !hub.has(port)) return;
       if (hub.send(port, { kind: "relatorio", report: saved.report })) delivered.set(port, saved.report.analysisId);
     },
-    forget,
+    forget() {
+      account += 1;
+      forget();
+    },
     async analyze(mode) {
       if (running) {
         deps.log("analise_em_curso");
@@ -257,9 +270,10 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
       forget();
       const gen = generation;
       inFlight = new AbortController();
+      const current: Run = { gen, signal: inFlight.signal, account };
       let sent: Sent;
       try {
-        sent = await run({ gen, signal: inFlight.signal }, mode);
+        sent = await run(current, mode);
       } catch {
         sent = fail("analise_falha_interna", "ERRO_INTERNO", null);
       }
@@ -269,6 +283,8 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
       running = false;
       if (sent.motivo !== null) deps.log(sent.motivo);
       emit(sent.event);
+      const { event } = sent;
+      if (event.type === "result" && current.account === account) save(() => deps.reports.set({ report: event.report }));
     },
     cancel() {
       generation += 1;

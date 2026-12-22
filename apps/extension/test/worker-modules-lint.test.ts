@@ -52,6 +52,11 @@ const EXECUTE_SCRIPT_FORMS: readonly Form[] = [
   ["scripting.executeScript", "export const f = () => browser.scripting.executeScript({ target: { tabId: 1 }, func: () => 1 });\n", PROP],
   ["desestruturação", "const { executeScript } = browser.scripting;\nexport const f = executeScript;\n", PROP],
 ];
+/** ADR-039 D1: o pedido e a retirada da permissão de site só nos botões do radar; a consulta e os eventos, no background. */
+const PERMISSIONS_FORMS: readonly Form[] = [
+  ["browser.permissions", 'export const f = () => browser.permissions.request({ origins: ["https://*.gupy.io/*"] });\n', PROP],
+  ["desestruturação", "const { permissions } = chrome;\nexport const f = () => permissions.getAll();\n", PROP],
+];
 const TABS_CREATE_FORMS: readonly Form[] = [
   ["browser.tabs.create", 'export const f = () => browser.tabs.create({ url: "https://x.test" });\n', SYNTAX],
   ["tabs.create solto", 'const { tabs } = browser;\nexport const f = () => tabs.create({ url: "https://x.test" });\n', SYNTAX],
@@ -123,6 +128,14 @@ describe("lint B2: cada capacidade num arquivo só (ADR-004 D10)", () => {
 
   test.each(outside(EVERYWHERE, [...ELSEWHERE, BACKGROUND, API_CLIENT, IDENTITY, CAPTURE]))("%s: %s é recusado", async (file, _f, code, rule) => {
     expect(await ruleHits(code, file)).toContain(rule);
+  });
+
+  test.each(PERMISSIONS_FORMS)("permissions por %s: só nos botões do radar e no background", async (_f, code, rule) => {
+    for (const file of [...ELSEWHERE, IDENTITY, API_CLIENT, CAPTURE, "src/radar/lint-fixture.ts", "src/entrypoints/popup/LintFixture.tsx"]) expect(await ruleHits(code, file), file).toContain(rule);
+    for (const file of [BACKGROUND, "src/entrypoints/sidepanel/Radar.tsx"]) expect(await ruleHits(code, file), file).not.toContain(rule);
+    // A exceção não abre mais nada no arquivo dos botões.
+    expect(await ruleHits("export const f = () => browser.storage.session.get('k');\n", "src/entrypoints/sidepanel/Radar.tsx")).toContain(PROP);
+    expect(await ruleHits('export const f = () => fetch("https://x.test");\n', "src/entrypoints/sidepanel/Radar.tsx")).toContain(GLOBAL);
   });
 
   test("runtime.connect (o canal do painel) segue liberado", async () => {

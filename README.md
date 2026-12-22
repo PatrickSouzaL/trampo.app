@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.972-brightgreen)
+![Testes](https://img.shields.io/badge/testes-10.170-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -55,9 +55,10 @@
 
 1. **Configure uma vez:** entre no portal com Google ou GitHub e preencha os seus critérios, com o peso de cada um.
 2. **Abra uma vaga:** no LinkedIn, na Gupy, na Sólides ou em qualquer página.
-3. **Clique no ícone da extensão:** só então ela lê a página (nenhuma permissão ampla; sem clique, nada é lido), descartando o texto escondido que poderia enganar a IA.
-4. **Receba o relatório em segundos:** o cartão do ícone mostra a nota, o veredito e o resumo; **Ver detalhes completos** abre o painel lateral com o porquê.
-5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, e você pode exportar ou apagar tudo.
+3. **Clique no ícone da extensão** (ou use Alt+Shift+V): só então ela lê a página (nenhuma permissão ampla; sem clique, nada é lido), descartando o texto escondido que poderia enganar a IA.
+4. **Receba o relatório em segundos:** o cartão do ícone mostra a nota, o veredito e o resumo; **Ver detalhes completos** abre o painel lateral com o porquê, e **Copiar resumo** leva o texto para onde você quiser.
+5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, com filtros, um resumo do que mais falta nas vagas e uma planilha para baixar. Você pode exportar ou apagar tudo.
+6. **Quer um aviso?** Ligue, por site (LinkedIn, Gupy ou Sólides), o ponto no ícone quando houver uma vaga aberta. Ele olha só o endereço da aba, sem ler a página e sem gastar cota.
 
 ```mermaid
 flowchart LR
@@ -92,7 +93,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 |---|---|---|
 | **O seu perfil e o seu salário nunca vão para a IA** | A IA recebe só o texto público da vaga, mascarado. A pretensão salarial é cifrada na API (AES-256-GCM, com o seu id como dado associado) antes de chegar ao banco. | [ADR-001](./docs/arquitetura/ADRs/ADR-001-hybrid-engine-and-monorepo.md), [threat model](./docs/arquitetura/threat-model.md) |
 | **Uma vaga não consegue "se dar nota 100"** | Texto oculto é descartado no navegador, a vaga vai num envelope com *nonce* de 128 bits, a injection forte nem chega à IA, a saída da IA passa por uma guarda estrita, e **a nota é calculada por código, não pela IA**. | [ADR-008](./docs/arquitetura/ADRs/ADR-008-llm-output-guard.md), [ADR-016](./docs/arquitetura/ADRs/ADR-016-deterministic-pre-filter.md), [ADR-023](./docs/arquitetura/ADRs/ADR-023-generic-dom-extractor.md) |
-| **A extensão só lê o que você mandar** | Só `activeTab` e `scripting` sob o seu clique, nenhum `host_permissions`. O painel lateral não tem rede nem acesso à sessão (CSP `connect-src 'none'`, regras de lint e varredura do artefato). | [ADR-004](./docs/arquitetura/ADRs/ADR-004-extension-auth.md), [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) |
+| **A extensão só lê o que você mandar** | Só `activeTab` e `scripting` sob o seu clique, e nenhum site na instalação. O aviso de vaga aberta é opcional, ligado por site, e olha só o endereço da aba ([ADR-039](./docs/arquitetura/ADRs/ADR-039-automatic-job-detection.md)). O painel lateral não tem rede nem acesso à sessão (CSP `connect-src 'none'`, regras de lint e varredura do artefato). | [ADR-004](./docs/arquitetura/ADRs/ADR-004-extension-auth.md), [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) |
 | **Exportar e apagar de verdade (LGPD)** | "Baixar meus dados" traz critérios, histórico, avaliações e a identidade da conta; "excluir a conta" apaga tudo por uma função do banco, sem chave de administrador. O histórico é opcional, desligado por padrão, e some em 90 dias. | [ADR-029](./docs/arquitetura/ADRs/ADR-029-account-export-and-delete.md), [ADR-031](./docs/arquitetura/ADRs/ADR-031-analysis-history-and-feedback.md) |
 | **Nada abre quando algo cai** | Banco, Redis ou chaves de login fora do ar viram 503, nunca "liberado". A IA fora do ar vira análise determinística, e você recebe um relatório mesmo assim. | [ADR-014](./docs/arquitetura/ADRs/ADR-014-rate-limit-and-quota.md), [ADR-009](./docs/arquitetura/ADRs/ADR-009-llm-provider-router.md) |
 | **Banco que se defende sozinho** | RLS habilitada **e forçada** em todas as tabelas; a API só fala com o banco com o token do próprio usuário. Um hook de token recusa sessões com mais de 24 h. | [ADR-018](./docs/arquitetura/ADRs/ADR-018-postgres-schema-rls-and-criteria.md), [ADR-026](./docs/arquitetura/ADRs/ADR-026-custom-access-token-hook.md) |
@@ -111,7 +112,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 - **Cadeia de suprimentos:** actions fixadas por SHA, versões exatas no catálogo do pnpm, `--frozen-lockfile`, pacote com menos de 3 dias recusado na instalação, binários (gitleaks, CLI do Supabase) conferidos por sha256 e uma política do próprio CI provada por teste (`@trampo/ci-policy`). O Renovate, quando instalado, segue o mesmo atraso, nunca faz *automerge*, não aceita preset de outro repositório e só propõe o *major* de `zod`, `jose`, `fastify`, `next` e `wxt` com aprovação humana; a política do `renovate.json` também é um teste.
 - **Deploy sem chave guardada (Fase 2, no código):** os segredos da API no Secret Manager por versão fixa, lidos só por uma conta de serviço da própria API; o GitHub implanta por Workload Identity Federation, sem nenhuma chave guardada, num job único do `master` que espera a aprovação humana, constrói e confere a imagem antes de pegar a credencial, só troca a imagem por digest e confere a revisão servida e o `/health`; a política do CI prova a exceção comando a comando ([ADR-033](./docs/arquitetura/ADRs/ADR-033-secret-manager-and-wif.md) §9). A ativação no Google Cloud é um passo humano.
 - **Repositório público:** gitleaks no histórico inteiro a cada PR, Secret Scanning e Push Protection ligados, e uma varredura própria de caminhos, hosts e identificadores antes de todo push.
-- O modelo de ameaças completo (T1 a T71 e requisitos SR-01 a SR-33, com a versão 3 da Fase 2 aceita: as fronteiras da cobrança, das lojas e dos outros navegadores) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
+- O modelo de ameaças completo (T1 a T74 e requisitos SR-01 a SR-36, com a versão 3 da Fase 2 aceita: as fronteiras da cobrança, das lojas e dos outros navegadores) está em [`docs/arquitetura/threat-model.md`](./docs/arquitetura/threat-model.md).
 
 </details>
 
@@ -122,7 +123,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 | Peça | Tecnologia | Papel |
 |---|---|---|
 | [`apps/extension`](./apps/extension) | WXT + React 19, Manifest V3 (Chrome e Edge) | o *dumb client*: captura sob clique, login PKCE no Service Worker, relatório no painel lateral e o pacote reprodutível para as lojas |
-| [`apps/web-portal`](./apps/web-portal) | Next.js 16 (App Router), React 19, Tailwind 4 | login, critérios, histórico com avaliação, exportar e excluir a conta, página pública de privacidade; formulários sem JavaScript próprio |
+| [`apps/web-portal`](./apps/web-portal) | Next.js 16 (App Router), React 19, Tailwind 4 | login, critérios com modelos prontos, histórico com filtros, resumo, planilha e avaliação, exportar e excluir a conta, página pública de privacidade; formulários sem JavaScript próprio |
 | [`apps/api`](./apps/api) | Fastify 5, Zod 4, jose, arquitetura limpa | o "Gateway de Decisão": borda, BFF de login da extensão, funil híbrido, nota, relatório por SSE e as rotas da conta |
 | [`apps/probe`](./apps/probe) | Node puro, zero dependências | a sonda que mediu o Cloud Run (cabeçalhos, caminho cru, *buffer* de SSE) antes do deploy |
 | [`packages/contracts`](./packages/contracts) | Zod (`z.strictObject`) | a língua comum: todos os schemas e limites, compartilhados pela extensão, pela API e pelo portal |
@@ -162,7 +163,7 @@ flowchart TB
 | `presentation` | Fastify: borda, rotas, SSE e log de lista fechada | `/v1/analyze`, `/v1/criteria`, `/v1/auth/*`, `/v1/account/*`, `/health` |
 | `composition` | monta tudo a partir do ambiente, falhando no boot | `compose-app.ts`, `production-app.ts` |
 
-O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
+O catálogo arquivo por arquivo (258 arquivos de código e migrations) está em [`docs/guia/03-mapa-completo-de-arquivos.md`](./docs/guia/03-mapa-completo-de-arquivos.md).
 
 </details>
 
@@ -172,10 +173,10 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.972** (API 4.922 · extensão 2.621 · contratos 905 · portal 820 · ci-policy 563 · evals 111 · sonda 30) |
+| Testes automatizados | **10.170** (API 4.962 · extensão 2.689 · contratos 930 · portal 885 · ci-policy 563 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
-| Banco de verdade | 270 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação, a troca condicional da recifragem e a identificação da vaga no histórico) |
-| Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; o E2E da CSP da extensão (o painel lateral sem rede e o Service Worker só com a API) roda também no CI, no Edge da imagem do runner |
+| Banco de verdade | 271 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação, a troca condicional da recifragem e a identificação da vaga no histórico) |
+| Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; os da extensão (a CSP, a ociosidade, a captura, o painel, o popup e o aviso de vaga) rodam também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
 | CI | **6 checks obrigatórios** no `master`: `secrets` (gitleaks no histórico), `quality` (lint, tipos, fronteiras), `test`, `db` (Supabase local), `image` (a imagem da API varrida) e `e2e-csp` (a CSP da extensão no Edge, com a versão mínima conferida, e desde a sessão 56 a prova de que o painel parado não cai); e o `deploy`, só no push ao `master`, depois dos 6 e atrás da aprovação humana. O CI do PR é o portão oficial do monorepo inteiro: a estação local roda só os pacotes mexidos |
@@ -194,9 +195,10 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel; a política completa (operadores, transferência internacional, Uso Limitado) no código desde 2026-12-08 |
 | Polimento visual e de usabilidade do MVP (portal e painel lateral) | ✅ no código (sessão 53): um design system com Tailwind 4 (tema claro, fonte do sistema, foco visível), a página inicial com os 3 passos e a privacidade, a navegação da conta, os critérios em blocos com dicas, o histórico com a nota e a faixa do veredito em cores, e zonas de perigo nas ações que apagam; o painel da extensão com as mesmas cores, a barra da nota e os avisos de instrução escondida em destaque. Zero JavaScript próprio no portal e nenhum estilo em linha (a CSP com nonce intacta); falta a validação visual no navegador real |
 | Painel lateral que não cai parado e os ajustes da 1ª validação visual | ✅ no código (sessão 55; [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.8 e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)): o navegador desligava o Service Worker depois de 30 s parado e o painel caía (provado no Edge com um teste que não mantém o Service Worker acordado); agora ele fica vivo enquanto o painel estiver aberto, sem rede e sem permissão nova, e o painel religa sozinho até 3 vezes seguidas. No portal, a importância dos critérios diz o efeito na nota, ligar um critério opcional já o faz contar, e o histórico recolhe os botões de uma vaga já avaliada num "Alterar avaliação". Na sessão 56, pela 2ª rodada da validação visual, a queda que ainda acontece não aparece mais na tela: o painel religa em silêncio, um "Analisar" clicado nesse meio-tempo espera a conexão nova, e o aviso só vem se a extensão ficar fora do ar de verdade ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.9) |
-| Cargo, empresa, link e detalhe da nota no histórico | 🟡 completo no código ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md)), só para quem dá um segundo aceite; vai ao ar depois de aplicar a migration no banco real |
+| Cargo, empresa, link e detalhe da nota no histórico | ✅ no ar ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md)), só para quem dá um segundo aceite |
 | Popup compacto no ícone, com o painel lateral a um clique | ✅ no código ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.10), sem permissão nova |
-| Aviso automático de vaga aberta, sem gastar cota | 📐 proposto ([ADR-039](./docs/arquitetura/ADRs/ADR-039-automatic-job-detection.md)), à espera da decisão do dono |
+| Aviso automático de vaga aberta, sem gastar cota | ✅ no código ([ADR-039](./docs/arquitetura/ADRs/ADR-039-automatic-job-detection.md)): opcional, por site, só pelo endereço da aba |
+| Histórico com filtros, resumo e planilha; critérios com modelos prontos | ✅ no código ([ADR-040](./docs/arquitetura/ADRs/ADR-040-history-search-summary-and-csv.md) e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)), sem migration nova |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; a 1ª análise real com critérios configurados feita em 2026-12-18 |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |

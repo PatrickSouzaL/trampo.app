@@ -163,3 +163,27 @@ meter.score-meter {
 fieldset[aria-invalid="true"] {
   @apply border-danger bg-danger-soft;
 }
+
+/*
+ * O histórico em telas estreitas (sessão 59): cada análise vira um cartão, e o nome da coluna vem do `data-coluna`. Assim
+ * nada pede rolagem horizontal a 360 px. A partir de 64rem, a tabela de sempre.
+ */
+@media (width < 64rem) {
+  .history-table,
+  .history-table :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .history-table thead {
+    @apply sr-only;
+  }
+
+  .history-table td {
+    @apply px-4 py-2;
+  }
+
+  .history-table td::before {
+    @apply block font-sans text-xs font-semibold text-muted;
+    content: attr(data-coluna);
+  }
+}

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetPortalConfigForTests } from "../../src/server/config";
 import { COOKIE_NAMES } from "../../src/server/cookies";
-import { SESSION_STATE_HEADER, handleProxy, isPageRequest, toResponse } from "../../src/server/edge";
+import { DOWNLOAD_CHUNK_BYTES, SESSION_STATE_HEADER, handleProxy, isPageRequest, toResponse } from "../../src/server/edge";
 import { getPortalAccount, getPortalAuth, getPortalCriteria, getPortalHistory, resetPortalAuthForTests, runInBackground } from "../../src/server/runtime";
 import type { PortalAuth, ResolvedSession } from "../../src/server/session";
 
@@ -155,8 +155,28 @@ describe("toResponse", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("o arquivo sai em pedaços de até 64 KiB, inteiro e sem cortar caractere (QA-05: a Vercel só aceita acima de 4,5 MB em streaming)", async () => {
+    const body = "é😀a".repeat(700_000);
+    const response = toResponse({ kind: "download", filename: "x.csv", contentType: "text/csv; charset=utf-8", body, cookies: [] });
+    expect(response.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(response.headers.get("content-length")).toBeNull();
+    const sizes: number[] = [];
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "";
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      sizes.push(read.value.byteLength);
+      text += decoder.decode(read.value, { stream: true });
+    }
+    expect(text + decoder.decode()).toBe(body);
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeGreaterThan(4_500_000);
+    expect(new Set(sizes.slice(0, -1))).toEqual(new Set([DOWNLOAD_CHUNK_BYTES]));
+    expect(sizes.at(-1)).toBeLessThanOrEqual(DOWNLOAD_CHUNK_BYTES);
+    expect(await toResponse({ kind: "download", filename: "x", contentType: "text/csv; charset=utf-8", body: "", cookies: [] }).text()).toBe("");
+  });
+
   it("arquivo da exportação (ADR-029 D9): 200 em JSON, como anexo de nome fixo, no-store e com os cookies", async () => {
-    const response = toResponse({ kind: "download", filename: "trampo-meus-dados.json", body: '{"a":1}\n', cookies: [{ name: COOKIE_NAMES.sessao, value: "s", maxAge: 9 }] });
+    const response = toResponse({ kind: "download", filename: "trampo-meus-dados.json", contentType: "application/json; charset=utf-8", body: '{"a":1}\n', cookies: [{ name: COOKIE_NAMES.sessao, value: "s", maxAge: 9 }] });
     expect(response.status).toBe(200);
     expect(await response.text()).toBe('{"a":1}\n');
     expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
@@ -166,7 +186,7 @@ describe("toResponse", () => {
     expect(response.headers.getSetCookie()).toEqual([`${COOKIE_NAMES.sessao}=s; Path=/; Max-Age=9; HttpOnly; Secure; SameSite=Lax`]);
     // O nosniff vem do next.config, uma vez só: aqui ele não se repete.
     expect(response.headers.get("x-content-type-options")).toBeNull();
-    expect(toResponse({ kind: "download", filename: "x.json", body: "{}", cookies: [] }).headers.getSetCookie()).toEqual([]);
+    expect(toResponse({ kind: "download", filename: "x.json", contentType: "application/json; charset=utf-8", body: "{}", cookies: [] }).headers.getSetCookie()).toEqual([]);
   });
 });
 

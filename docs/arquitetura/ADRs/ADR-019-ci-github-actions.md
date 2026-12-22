@@ -343,3 +343,16 @@ A exceção do `deploy` muda só no login do Docker: o `auth` com `id: auth`, `t
 - **A política (`@trampo/ci-policy`):** o `E2E_CSP_POLICY.testCommand` passa a ser o comando com os dois arquivos, exato; as condições E-1 a E-7 seguem como estão (nenhum download de navegador, a versão conferida antes do teste, o `xvfb-run` só neste job e neste comando, sem segredo nem `vars`, só leitura). Um mutante que tire o arquivo da ociosidade, troque a ordem dos arquivos ou acrescente outro tem de morrer no teste da política.
 - **`[APPSEC]` (sem veto):** nada novo cruza fronteira: o mesmo job, as mesmas permissões, o mesmo Edge, nenhuma rede além do `127.0.0.1` do E2E (o `idle` nem sobe servidor), nenhum segredo; o log continua sem conteúdo de página (a linha do tempo do `idle` só tem a conexão e a contagem de SWs). O `--no-sandbox` vale só para o processo do navegador do teste, na VM descartável, como nos E2E de antes. O tempo do job cresce cerca de 1 minuto (os 45 s de ociosidade e o SW que volta), dentro dos 20 minutos do `timeout-minutes`. Nenhuma linha nova na §9 do [threat-model](../threat-model.md).
 - **Prova:** TDD na política (o teste vermelho com o comando novo antes do `workflow-policy.ts`), a Mutação Direcionada da política (`mut_ci_idle.py`) e a prova real no PR (`gh pr checks --watch`, o `e2e-csp` com os 12 testes), registrada no *HITL-QUEUE §HITL-037*.
+
+## Emenda da sessão 59 (2026-12-22): o popup, a captura e o painel no job `e2e-csp`
+
+**O quê.** O passo do teste passa a rodar cinco arquivos, nesta ordem e nesta lista exata: `csp`, `idle`, `popup`, `capture` e `panel`. Antes, os três últimos só rodavam na estação: uma quebra do popup ou da captura chegava ao `master` sem que o CI a visse.
+
+- **Mesmo job, mesmo check:** nenhum contexto novo no ruleset, nenhuma permissão, nenhum segredo, nenhum download. O nome `e2e-csp` fica, porque é o contexto obrigatório do `CI Check`.
+- **Uma rodada só do Vitest:** o `global-setup` constrói os dois builds uma vez. Um arquivo por vez (`fileParallelism: false`), porque as portas são fixas.
+- **A política:** o `E2E_CSP_POLICY.testCommand` é o comando inteiro. Tirar um arquivo, trocar a ordem ou acrescentar outro cai no teste (E-3).
+- **`[APPSEC]` (sem veto):** a captura responde às páginas do LinkedIn, da Gupy e da Sólides com as fixtures anonimizadas do repositório, pelo `route.fulfill`; nada sai da VM. O residual não muda.
+- **Tempo, medido na estação:** 2 min 37 s para os cinco (88 testes). O teto combinado é 6 minutos **no runner**, e essa medida ainda não existe: o CI só roda em PR. O 1º PR depois desta emenda a fornece. Passando do teto, saem na ordem: `panel` primeiro; `popup` e `capture` ficam.
+- **O que pode divergir no runner:** o popup do ícone nunca abriu no Edge do Linux. Se cair, a causa medida entra aqui e o arquivo volta para a estação.
+
+**Complemento da sessão 59:** o `radar.e2e.test.ts` ([ADR-039-automatic-job-detection](ADR-039-automatic-job-detection.md)) entra como sexto e último arquivo da mesma lista. Cerca de 30 s a mais na estação.

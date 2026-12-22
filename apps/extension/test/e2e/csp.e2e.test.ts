@@ -228,3 +228,33 @@ describe("build de produção com as duas origens e a chave efêmera (só o Serv
     await expect.poll(() => l!.panel.locator("[data-connection]").getAttribute("data-connection"), { timeout: 5000 }).toBe("pronto");
   });
 });
+
+// ADR-039 §4, condição 3: a permissão de site daria ao Service Worker leitura entre origens naquele site. A CSP continua a
+// barrar, mesmo com os três sites concedidos: o servidor que responde por eles recebe zero pedidos do SW e do painel.
+describe("com os sites do radar concedidos", () => {
+  let l: Loaded | undefined;
+  beforeAll(async () => {
+    const sitesPort = (servers[0]?.address() as AddressInfo).port;
+    l = await loadExtension(cfg.extAuth, { sitesGranted: true, sitesPort });
+  });
+  afterAll(() => unload(l));
+
+  const SITES = ["https://www.linkedin.com/jobs/view/1/", "https://empresa.gupy.io/jobs/1", "https://vagas.solides.com.br/vaga/1"];
+
+  test("Service Worker e Side Panel: nenhum fetch sai para eles; a API continua liberada só ao SW", async () => {
+    await resetCounters();
+    const granted = await l!.worker.evaluate(() => (globalThis as unknown as { chrome: { permissions: { getAll(): Promise<{ origins?: string[] }> } } }).chrome.permissions.getAll());
+    expect(granted.origins).toHaveLength(3);
+    for (const url of SITES) {
+      expect(await l!.worker.evaluate(tryFetch, url), url).toEqual({ ok: false, error: "TypeError" });
+      expect(await l!.panel.evaluate(tryFetch, url), url).toEqual({ ok: false, error: "TypeError" });
+    }
+    expect(otherHttps.hits).toBe(0);
+    // Controle positivo: a navegação chega ao mesmo servidor, então o zero acima é da CSP, e não do endereço.
+    const page = await l!.ctx.newPage();
+    await page.goto(SITES[1] ?? "");
+    expect(otherHttps.hits).toBeGreaterThan(0);
+    await page.close();
+    expect((await l!.worker.evaluate(tryFetch, `${cfg.apiOrigin}/v1/health`)).ok).toBe(true);
+  });
+});

@@ -13,6 +13,7 @@ import type { ApiClient } from "./api-client";
 import type { PortalConfig } from "./config";
 import { COOKIE_NAMES, cookieWrite, type CookieWrite } from "./cookies";
 import { CRITERIA_FIELDS, checkFormPairs, criteriaToForm, formPairs, formToCriteria, readFormBody, type CriteriaField, type FormValues } from "./criteria-form";
+import { applyCriteriaModel, parseCriteriaModel, type CriteriaModel } from "./criteria-models";
 import { DRAFT_NOTICES, parseCriteriaNotice, type CriteriaNotice } from "./notices";
 import { SEAL_PURPOSES, createSealer } from "./seal";
 import type { ApiAccess, Forbidden, PortalAuth, Redirect } from "./session";
@@ -29,7 +30,9 @@ export type CriteriaPageView =
   | {
       readonly kind: "formulario";
       readonly values: FormValues;
-      readonly origin: "salvos" | "padroes" | "rascunho";
+      readonly origin: "salvos" | "padroes" | "rascunho" | "modelo";
+      /** O modelo pronto que está na tela, ainda não salvo (só com `origin: "modelo"`). */
+      readonly model?: CriteriaModel;
       readonly notice: CriteriaNotice | null;
       readonly fields: readonly CriteriaField[];
       /** O aviso é de uma gravação que falhou, mas o rascunho não veio (grande demais, vencido ou de outra sessão). */
@@ -41,6 +44,8 @@ export interface CriteriaPageInput {
   readonly draftCookie: string | undefined;
   /** O `?aviso=` da página: só escolhe um texto do catálogo. */
   readonly aviso: unknown;
+  /** O `?modelo=` da página: só escolhe um modelo da lista fechada. */
+  readonly modelo?: unknown;
 }
 
 export interface CriteriaSaveInput {
@@ -115,7 +120,7 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
   };
 
   return {
-    async page({ sessionCookie, draftCookie, aviso }) {
+    async page({ sessionCookie, draftCookie, aviso, modelo }) {
       const access = await auth.apiAccess(sessionCookie, "leitura");
       if (!access.ok) return { kind: "sem_sessao" };
       const notice = parseCriteriaNotice(aviso);
@@ -124,6 +129,9 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
       const read = await api.readCriteria(access.accessToken);
       // O 401 da leitura também é indisponível: a página não grava cookie, e a sessão morta é o proxy que pega (D4).
       if (!read.ok) return { kind: "indisponivel", notice };
+      // O modelo parte do que está salvo: sem conseguir ler os critérios, a página já saiu acima, e nada se perde ao salvar.
+      const model = parseCriteriaModel(modelo);
+      if (model !== null) return { kind: "formulario", values: applyCriteriaModel(criteriaToForm(read.criteria), model), origin: "modelo", model, notice: null, fields: [], draftLost: false };
       const draftLost = notice !== null && DRAFT_NOTICES.has(notice);
       return { kind: "formulario", values: criteriaToForm(read.criteria), origin: read.criteria === null ? "padroes" : "salvos", notice, fields: [], draftLost };
     },

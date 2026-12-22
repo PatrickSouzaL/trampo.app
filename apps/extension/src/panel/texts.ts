@@ -2,10 +2,11 @@
 // um valor novo no contrato quebra a compilação até ganhar texto. Os erros saem SÓ daqui, pelo `code`;
 // o `message` do servidor não é exibido (ADR-025 D5). A sessão (ADR-004 D12) também sai só daqui, pelo booleano e
 // pelo código da SessaoView, sem conta nem provedor.
-import type { AnalysisWarning, DecisionPath, DimensionOutcome, ScoreDimension, Verdict } from "@trampo/contracts/analysis-report";
+import type { AnalysisReport, AnalysisWarning, DecisionPath, DimensionOutcome, ReportItem, ScoreDimension, Verdict } from "@trampo/contracts/analysis-report";
 import type { ApiErrorCode } from "@trampo/contracts/api";
 
 import type { AnalysisMode, AuthProvider, CaptureView, FeedbackReason, FeedbackResult, SessaoErro, SessaoView } from "../messaging/protocol";
+import type { RadarPlatform } from "../radar/platforms";
 import { logoutUnconfirmed, type AcaoSessao, type AnaliseView, type BloqueioAnalise, type PanelState } from "./panel-state";
 
 export type Stage = Extract<AnaliseView, { estado: "andamento" }>["etapa"];
@@ -71,6 +72,8 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   baixo_alinhamento: "Baixo alinhamento",
   foge: "Foge dos seus critérios",
 };
+
+export const DEAL_BREAKER_TEXT = "Um dos seus critérios eliminatórios não foi atendido.";
 
 export const DIMENSION_LABELS: Record<ScoreDimension, string> = {
   stack: "Tecnologias",
@@ -195,6 +198,33 @@ export const ANALYZE_LABELS: Record<AnalysisMode, string> = { auto: "Analisar va
 /** O "enviando", antes do 1º estágio do stream (ADR-025 §6.4 D21). Estado local do painel. */
 export const SENDING_TEXT = "Enviando a vaga ao Trampo…";
 
+/** O botão "Copiar resumo" (popup e painel): o rótulo e a confirmação. */
+export const COPY_TEXTS = Object.freeze({
+  rotulo: "Copiar resumo",
+  copiado: "Resumo copiado.",
+  falhou: "Não deu para copiar. Tente de novo.",
+} as const);
+
+/** O resultado numa frase: o que o leitor de tela anuncia e a primeira linha do resumo copiado. */
+export function describeVerdict(report: Pick<AnalysisReport, "score" | "verdict">): string {
+  return `Nota ${report.score} de 100: ${VERDICT_LABELS[report.verdict]}`;
+}
+
+/**
+ * O resumo copiado: texto puro, só com o que está na tela. O contrato já barra HTML e endereço no resumo e nos itens
+ * (`safeText`); o cargo, a empresa e o endereço da vaga não entram, nem o código da análise.
+ */
+export function describeReport(report: AnalysisReport): string {
+  const itens = (titulo: string, lista: readonly ReportItem[]): string[] =>
+    lista.length === 0 ? [] : [[titulo, ...lista.map((item) => `- ${DIMENSION_LABELS[item.dimension]}: ${item.text}`)].join("\n")];
+  return [
+    report.dealBreakerHit ? `${describeVerdict(report)}\n${DEAL_BREAKER_TEXT}` : describeVerdict(report),
+    report.summary,
+    ...itens("Pontos fortes", report.strengths),
+    ...itens("Pontos de atenção", report.redFlags),
+  ].join("\n\n");
+}
+
 /** O popup (ADR-025 §6.10): a visão compacta e a passagem para o painel lateral. */
 export const POPUP_TEXTS = Object.freeze({
   lendo: "Lendo a vaga desta aba…",
@@ -212,6 +242,33 @@ export function describeWarningCount(total: number): string {
 export function describeExpand(state: Pick<PanelState, "analise" | "captura">): string {
   if (state.analise.estado === "concluida") return POPUP_TEXTS.detalhes;
   return state.captura.estado === "falhou" ? POPUP_TEXTS.colar : POPUP_TEXTS.painel;
+}
+
+/** A vaga que já tem nota nesta sessão do navegador (ADR-039 D2): o aviso vem antes de gastar outra análise. */
+export const ANALYZE_AGAIN_LABEL = "Analisar de novo";
+export function describeKnownScore(nota: number): string {
+  return `Você já analisou esta vaga nesta sessão do navegador: nota ${nota}. Analisar de novo usa mais uma análise da sua cota de hoje.`;
+}
+
+/** O radar de vagas (ADR-039 D1): o que faz, o que o navegador vai pedir e o que nunca acontece. */
+export const RADAR_NAMES: Record<RadarPlatform, string> = { linkedin: "LinkedIn", gupy: "Gupy", solides: "Sólides" };
+export const RADAR_TEXTS = Object.freeze({
+  oQue: "Com um site ligado, o ícone do Trampo mostra um ponto quando você abre uma vaga nele, e a nota se ela já foi analisada. Nada é enviado, e a sua cota não é gasta: a análise continua só no seu clique.",
+  permissao:
+    "O navegador vai pedir a permissão de ler e alterar os seus dados no site. O Trampo usa só o endereço da página, para reconhecer a vaga, e nunca altera nada. Você pode desligar quando quiser.",
+  ligado: "ligado",
+  desligado: "desligado",
+} as const);
+export function describeRadar(ligados: number): string {
+  return ligados === 0 ? "Avisar quando houver vaga aberta (desligado)" : `Avisar quando houver vaga aberta (${plural(ligados, "site ligado", "sites ligados")})`;
+}
+export function describeRadarToggle(platform: RadarPlatform, ligada: boolean): string {
+  return `${ligada ? "Desligar" : "Ligar"} ${platform === "linkedin" ? "o" : "a"} ${RADAR_NAMES[platform]}`;
+}
+/** O título do ícone acompanha o aviso, para quem não vê o ponto. */
+export const ICON_TITLES = Object.freeze({ padrao: "Analisar esta vaga com o Trampo", vaga: "Trampo: vaga pronta para analisar" } as const);
+export function describeIconScore(nota: number): string {
+  return `Trampo: esta vaga já tem nota ${nota}`;
 }
 
 /** A avaliação do relatório (F1-EXT-10; ADR-025 §6.7 D33). Nenhum link: o convite do 404 cita o portal em texto. */

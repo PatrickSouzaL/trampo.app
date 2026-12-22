@@ -21,12 +21,14 @@
 import { AccountDeleteResultSchema, AnalysisHistoryResultSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { DecisionPathSchema, VerdictSchema } from "@trampo/contracts/analysis-report";
 import { JobCompanySchema, JobIdentityTitleSchema, JobUrlSchema, ScoreDetailSchema } from "@trampo/contracts/job-identity";
-import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS, ACCOUNT_SUMMARY_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
 import type {
   AccountDeletion,
+  AnalysesFilter,
   AnalysesPageRead,
+  AnalysisScoresRead,
   AnalysisHistoryRow,
   AccountRecords,
   AccountSettingsLookup,
@@ -48,6 +50,8 @@ export const ANALYSES_SELECT = "id,created_at,decision_path,verdict,score,score_
 export const FEEDBACK_SELECT = "analysis_id,agreement,reason,updated_at";
 /** As colunas da avaliação no histórico: só o acordo e o motivo de cada id. */
 export const HISTORY_FEEDBACK_SELECT = "analysis_id,agreement,reason";
+/** As colunas do painel (ADR-040 D2): a nota e os enums, sem id, data, cargo, empresa nem link. */
+export const SCORES_SELECT = "verdict,score,score_detail";
 /** O tamanho da página: o `max_rows` do PostgREST do Supabase (ADR-031 D5). */
 export const ACCOUNT_EXPORT_PAGE_ROWS = 1_000;
 /** Páginas por lista até o teto do contrato. */
@@ -73,6 +77,8 @@ const AnalysisRowsSchema = z
     }),
   )
   .max(ACCOUNT_EXPORT_PAGE_ROWS);
+
+const ScoreRowsSchema = z.array(AnalysisRowsSchema.element.pick({ verdict: true, score: true, score_detail: true })).max(ACCOUNT_SUMMARY_MAX_ROWS);
 
 const FeedbackRowsSchema = z
   .array(
@@ -153,6 +159,18 @@ const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable:
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
 const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
+const SCORES_UNAVAILABLE: AnalysisScoresRead = { found: false, unavailable: true };
+const NO_FILTER: AnalysesFilter = Object.freeze({ verdict: null, search: null });
+
+/**
+ * O texto da pessoa como um "contém" do `ilike`, já entre aspas para a árvore lógica do PostgREST (ADR-040 D1). São duas
+ * camadas, nesta ordem: o LIKE (a barra invertida, `%` e `_` viram literais) e a citação do PostgREST (a barra e as aspas). O `*` é o único sem
+ * literal possível, porque o PostgREST o troca por `%` depois de ler as aspas: vira `_`, um caractere qualquer.
+ */
+export function containsPattern(search: string): string {
+  const like = search.replace(/[\\%_]/g, "\\$&").replaceAll("*", "_");
+  return `"%${like.replace(/[\\"]/g, "\\$&")}%"`;
+}
 
 function utc(timestamp: string): string {
   return new Date(timestamp).toISOString();
@@ -167,7 +185,7 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
   const { client } = deps;
 
   /** Uma página: `limit` linhas depois do cursor, ou `null` se a leitura falha ou sai da forma. */
-  const page = async <Row, Out>(spec: ListSpec<Row, Out>, subject: AccountSubject, cursor: Cursor | null, limit: number, signal: AbortSignal | undefined): Promise<Row[] | null> => {
+  const page = async <Row, Out>(spec: ListSpec<Row, Out>, subject: AccountSubject, cursor: Cursor | null, limit: number, signal: AbortSignal | undefined, filter: AnalysesFilter = NO_FILTER): Promise<Row[] | null> => {
     const query: Record<string, string> = {
       select: spec.select,
       user_id: `eq.${subject.userId}`,
@@ -175,7 +193,13 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
       limit: String(limit),
     };
     // A borda exata da chave composta, do mais novo para o mais velho. O valor da chave é citado (tem `.`, `:` e `+`).
-    if (cursor !== null) query["or"] = `(${spec.keyColumn}.lt."${cursor.key}",and(${spec.keyColumn}.eq."${cursor.key}",${spec.idColumn}.lt.${cursor.id}))`;
+    const edge = cursor === null ? null : `(${spec.keyColumn}.lt."${cursor.key}",and(${spec.keyColumn}.eq."${cursor.key}",${spec.idColumn}.lt.${cursor.id}))`;
+    const pattern = filter.search === null ? null : containsPattern(filter.search);
+    const match = pattern === null ? null : `(job_title.ilike.${pattern},job_company.ilike.${pattern})`;
+    if (filter.verdict !== null) query["verdict"] = `eq.${filter.verdict}`;
+    // As duas alternativas juntas vão num `and` explícito: a posição na lista e a busca valem ao mesmo tempo.
+    if (edge !== null && match !== null) query["and"] = `(or${edge},or${match})`;
+    else if (edge !== null || match !== null) query["or"] = (edge ?? match) as string;
     const read = await client.select(spec.table, query, subject.accessToken, signal);
     if (!read.ok) return null;
     const parsed = spec.rows.safeParse(read.value);
@@ -230,10 +254,10 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
     setAnalysisHistory: (subject, enabled, signal) => switchOption(ANALYSIS_HISTORY_FUNCTIONS, subject, enabled, signal),
     setJobIdentity: (subject, enabled, signal) => switchOption(JOB_IDENTITY_FUNCTIONS, subject, enabled, signal),
 
-    async analysesPage(subject, cursor, limit, signal) {
+    async analysesPage(subject, cursor, limit, signal, filter) {
       // Só a página do histórico e a linha a mais: nada de ler a lista inteira por este caminho.
       if (!Number.isInteger(limit) || limit < 1 || limit > ACCOUNT_ANALYSES_PAGE_ROWS + 1) return PAGE_UNAVAILABLE;
-      const current = await page(ANALYSES_LIST, subject, cursor, limit, signal);
+      const current = await page(ANALYSES_LIST, subject, cursor, limit, signal, filter);
       if (current === null) return PAGE_UNAVAILABLE;
       const feedback = new Map<string, AnalysisHistoryRow["feedback"]>();
       if (current.length > 0) {
@@ -248,6 +272,16 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
         found: true,
         rows: current.map((row) => ({ analysis: ANALYSES_LIST.toOut(row), feedback: feedback.get(row.id) ?? null, cursor: ANALYSES_LIST.cursorOf(row) })),
       };
+    },
+
+    async analysisScores(subject, signal) {
+      const query = { select: SCORES_SELECT, user_id: `eq.${subject.userId}`, order: "created_at.desc,id.desc", limit: String(ACCOUNT_SUMMARY_MAX_ROWS) };
+      const read = await client.select("analyses", query, subject.accessToken, signal);
+      if (!read.ok) return SCORES_UNAVAILABLE;
+      const parsed = ScoreRowsSchema.safeParse(read.value);
+      if (!parsed.success) return SCORES_UNAVAILABLE;
+      // Com o teto cheio, pode haver mais: o painel diz "as mais recentes", sem uma segunda leitura.
+      return { found: true, rows: parsed.data.map((row) => ({ verdict: row.verdict, score: row.score, scoreDetail: row.score_detail })), truncated: parsed.data.length === ACCOUNT_SUMMARY_MAX_ROWS };
     },
 
     async records(subject, signal) {
