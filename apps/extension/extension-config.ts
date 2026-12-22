@@ -31,7 +31,8 @@ export function extensionConfig(env: BuildEnv): UserConfig {
       permissions: ["activeTab", "identity", "scripting", "sidePanel", "storage"],
       // ID fixo só com a chave: Redirect URL exata no Supabase e origem exata no CORS (ADR-004 D13 e D15).
       ...(env.extensionKey === undefined ? {} : { key: env.extensionKey.key }),
-      // Sem default_popup: o clique no ícone precisa disparar action.onClicked para conceder activeTab.
+      // O clique abre o popup (o `default_popup` sai do src/entrypoints/popup), que concede o activeTab como o clique sem
+      // popup concedia (ADR-001 §5.0.1, emenda da sessão 58). Nenhuma permissão nova.
       action: { default_title: "Analisar esta vaga com o Trampo" },
       // Declarado de forma explícita e vazio: nenhuma extensão e nenhuma página conecta.
       // Omitir a chave liberaria TODAS as extensões (D-H7).

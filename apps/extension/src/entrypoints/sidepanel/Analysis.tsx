@@ -22,6 +22,7 @@ import {
   VERDICT_LABELS,
   WARNING_LABELS,
   describeStage,
+  describeWarningCount,
   formatPoints,
   formatRetry,
   type Stage,
@@ -36,7 +37,8 @@ export function Consent({ onAccept }: { onAccept: () => void }) {
         <li>vai para o servidor do Trampo;</li>
         <li>e, de lá, para um provedor de inteligência artificial, que lê a vaga para extrair os fatos usados na nota.</li>
       </ul>
-      <p>O endereço da página não é enviado. O seu perfil e os seus critérios não vão para a IA.</p>
+      <p>O nome da empresa e o endereço da vaga só vão ao servidor do Trampo se você aceitou guardá-los, no portal; à IA, nunca.</p>
+      <p>O seu perfil e os seus critérios não vão para a IA.</p>
       <p>Nada é enviado sem você pedir a análise. Você pode retirar este consentimento quando quiser.</p>
       <button type="button" onClick={onAccept}>
         Concordo, pode enviar quando eu pedir
@@ -125,19 +127,37 @@ function Items({ titulo, itens, lista }: { titulo: string; itens: readonly Repor
   );
 }
 
+/** O placar: a nota grande, a barra e o veredito. O mesmo no painel e no popup. */
+function Score({ report }: { report: AnalysisReport }) {
+  return (
+    <header className="placar">
+      <h2 id="relatorio-titulo">
+        <span className="rotulo">Nota</span> <span data-nota>{report.score}</span> <span className="de100">de 100</span>
+      </h2>
+      <meter className="barra-nota" min={0} max={100} low={40} high={70} optimum={100} value={report.score} aria-hidden="true" />
+      <p data-veredito={report.verdict}>
+        <strong>{VERDICT_LABELS[report.verdict]}</strong>
+      </p>
+      {report.dealBreakerHit && <p data-eliminatorio>Um dos seus critérios eliminatórios não foi atendido.</p>}
+    </header>
+  );
+}
+
+/** O resultado no popup (ADR-025 §6.10): o placar, o resumo e quantos avisos há; o resto fica no painel lateral. */
+export function CompactReport({ report }: { report: AnalysisReport }) {
+  return (
+    <article data-analise="concluida" aria-labelledby="relatorio-titulo">
+      <Score report={report} />
+      <p data-resumo>{report.summary}</p>
+      {report.warnings.length > 0 && <p className="nota" data-avisos-resumo={report.warnings.length}>{describeWarningCount(report.warnings.length)}</p>}
+    </article>
+  );
+}
+
 export function Report({ report }: { report: AnalysisReport }) {
   return (
     <article data-analise="concluida" aria-labelledby="relatorio-titulo">
-      <header className="placar">
-        <h2 id="relatorio-titulo">
-          <span className="rotulo">Nota</span> <span data-nota>{report.score}</span> <span className="de100">de 100</span>
-        </h2>
-        <meter className="barra-nota" min={0} max={100} low={40} high={70} optimum={100} value={report.score} aria-hidden="true" />
-        <p data-veredito={report.verdict}>
-          <strong>{VERDICT_LABELS[report.verdict]}</strong>
-        </p>
-        {report.dealBreakerHit && <p data-eliminatorio>Um dos seus critérios eliminatórios não foi atendido.</p>}
-      </header>
+      <Score report={report} />
       <section data-secao="resumo">
         <h3>Resumo</h3>
         <p data-resumo>{report.summary}</p>

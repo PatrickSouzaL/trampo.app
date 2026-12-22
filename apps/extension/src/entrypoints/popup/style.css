@@ -1,0 +1,23 @@
+/* O popup (ADR-025 §6.10): o tema é o do painel (../sidepanel/style.css); aqui só a largura fixa e o cabeçalho enxuto. */
+body {
+  width: 390px;
+}
+
+main {
+  padding: 12px 14px 14px;
+}
+
+.cabecalho {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cabecalho [data-connection] {
+  align-self: center;
+}
+
+[data-expandir] {
+  width: 100%;
+}

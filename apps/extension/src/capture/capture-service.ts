@@ -56,7 +56,11 @@ export interface CaptureServiceDeps {
 }
 
 export interface CaptureService {
-  /** Clique no ícone (gesto do usuário, activeTab concedido): lê a aba com o extrator da plataforma. A `url` é a canônica. */
+  /**
+   * Clique no ícone (gesto do usuário, activeTab concedido): lê a aba com o extrator da plataforma. A `url` é a canônica.
+   * O popup fecha a cada clique fora dele: reaberto na mesma vaga (a mesma aba e o mesmo texto), nada muda, e a análise em
+   * curso e o relatório continuam (ADR-025 §6.10).
+   */
   captureTab(tabId: number, platform: ExtractorPlatform, url?: string | null): Promise<void>;
   /** Texto colado no painel. */
   paste(texto: string): Promise<void>;
@@ -101,9 +105,14 @@ export function createCaptureService(deps: CaptureServiceDeps): CaptureService {
     async captureTab(tabId, platform, url = null) {
       generation += 1;
       const mine = generation;
-      await publish({ estado: "lendo", tabId });
+      const before = await deps.store.get();
+      if (mine !== generation) return;
+      const held = before?.estado === "pronto" && before.vaga.tabId === tabId ? before.vaga : undefined;
+      // Com uma vaga desta aba já lida, a tela só muda se a leitura nova for outra.
+      if (held === undefined) await publish({ estado: "lendo", tabId });
       const outcome = await captureFromTab(tabId, platform, deps.runExtractor, deps.now(), url);
       if (mine !== generation) return;
+      if (outcome.ok && held !== undefined && outcome.job.platform === held.platform && outcome.job.text === held.text) return;
       await settle(outcome, tabId);
     },
     async paste(texto) {

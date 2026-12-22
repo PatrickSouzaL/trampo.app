@@ -151,6 +151,12 @@ async function fakePanelWith(l: Loaded, before: (page: Page) => Promise<void>, .
   return page;
 }
 
+/**
+ * O relógio falso do Playwright vale para o contexto inteiro, e não só para a página: pausado, ele congela os timers de toda
+ * página aberta depois (a religação dos 3 s nunca vinha; sessão 58). Cada caso que o pausa o solta antes de fechar.
+ */
+const releaseClock = (page: Page) => page.clock.resume();
+
 const emit = (page: Page, message: unknown, i?: number) => page.evaluate(([m, n]) => globalThis.__trampoFake!.emit(m, n ?? undefined), [message, i ?? null] as const);
 const fall = (page: Page, i?: number) => page.evaluate((n) => globalThis.__trampoFake!.fall(n ?? undefined), i ?? null);
 const ports = (page: Page) => page.evaluate(() => globalThis.__trampoFake!.ports);
@@ -415,6 +421,7 @@ describe("sessão no painel de produção, com a porta falsa (ADR-004 D12; CA-14
     await expect.poll(intervals).toBe(0);
     // O relógio não manda nada: só os dois cliques saíram.
     expect(await sent(page)).toEqual([HELLO, { kind: "entrar", provedor: "github" }, { kind: "entrar", provedor: "google" }]);
+    await releaseClock(page);
     await page.close();
   });
 
@@ -507,6 +514,7 @@ describe("sessão no painel de produção, com a porta falsa (ADR-004 D12; CA-14
     expect(await sent(page)).toEqual([HELLO]);
     // Nenhuma porta antiga foi derrubada pelo painel: todas caíram do lado do SW.
     expect((await ports(page)).map((port) => port.dropped)).toEqual([0, 0, 0, 0, 0, 0]);
+    await releaseClock(page);
     await page.close();
   });
 
@@ -521,6 +529,7 @@ describe("sessão no painel de produção, com a porta falsa (ADR-004 D12; CA-14
     expect(await ports(page)).toHaveLength(1);
     expect(await buttons(page)).toEqual([]);
     expect(await mainText(page)).toMatch(/paramos por segurança/);
+    await releaseClock(page);
     await page.close();
   });
 
@@ -651,6 +660,7 @@ describe("envio no painel de produção, com a porta falsa (ADR-025 §6.4)", () 
     await emit(page, result(REPORT));
     await expect.poll(() => page.locator('[data-analise="concluida"]').count()).toBe(1);
     expect(await aviso.count()).toBe(0);
+    await releaseClock(page);
     await page.close();
   });
 
@@ -1037,6 +1047,7 @@ describe("a avaliação no painel, com a porta falsa (F1-EXT-10; ADR-025 §6.7 D
     expect(await rate(page, "concordo").count()).toBe(1);
     await expect.poll(intervals).toBe(0);
     expect(await sent(page)).toEqual([HELLO, avaliar("concordo", null)]);
+    await releaseClock(page);
     await page.close();
   });
 });

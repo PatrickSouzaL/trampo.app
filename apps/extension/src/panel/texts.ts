@@ -195,6 +195,25 @@ export const ANALYZE_LABELS: Record<AnalysisMode, string> = { auto: "Analisar va
 /** O "enviando", antes do 1º estágio do stream (ADR-025 §6.4 D21). Estado local do painel. */
 export const SENDING_TEXT = "Enviando a vaga ao Trampo…";
 
+/** O popup (ADR-025 §6.10): a visão compacta e a passagem para o painel lateral. */
+export const POPUP_TEXTS = Object.freeze({
+  lendo: "Lendo a vaga desta aba…",
+  detalhes: "Ver detalhes completos",
+  colar: "Colar o texto no painel lateral",
+  painel: "Abrir o painel lateral",
+} as const);
+
+/** Quantos avisos o relatório tem; os textos deles estão no painel lateral. */
+export function describeWarningCount(total: number): string {
+  return total === 1 ? "Há 1 aviso sobre esta análise nos detalhes." : `Há ${total} avisos sobre esta análise nos detalhes.`;
+}
+
+/** O rótulo do botão que abre o painel lateral: o que o usuário vai achar lá agora. */
+export function describeExpand(state: Pick<PanelState, "analise" | "captura">): string {
+  if (state.analise.estado === "concluida") return POPUP_TEXTS.detalhes;
+  return state.captura.estado === "falhou" ? POPUP_TEXTS.colar : POPUP_TEXTS.painel;
+}
+
 /** A avaliação do relatório (F1-EXT-10; ADR-025 §6.7 D33). Nenhum link: o convite do 404 cita o portal em texto. */
 export const FEEDBACK_TEXTS = Object.freeze({
   pergunta: "Você concorda com esta nota?",

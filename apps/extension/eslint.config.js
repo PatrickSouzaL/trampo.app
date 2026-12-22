@@ -132,7 +132,7 @@ const workerSelectors = (allowTabsCreate) => [
 // Lint do painel (ADR-004 D10 B1). O painel é página da extensão e CONSEGUE ler storage.session: o navegador não
 // impõe o "só o Service Worker". A barreira é de código (este bloco e o depcruise B3), de build (o grep B5) e de rede
 // (a meta CSP B4). O painel só fala pela porta (runtime.connect) e só vê a SessaoView, nunca token nem storage.
-const PANEL_FILES = ["src/entrypoints/sidepanel/**/*.{ts,tsx}", "src/panel/**/*.{ts,tsx}"];
+const PANEL_FILES = ["src/entrypoints/sidepanel/**/*.{ts,tsx}", "src/entrypoints/popup/**/*.{ts,tsx}", "src/panel/**/*.{ts,tsx}"];
 const PANEL_NO_STORAGE = "O painel nunca lê armazenamento: sessão e consentimento chegam só pela porta (ADR-004 D10 B1 e B6).";
 const PANEL_NO_NAVIGATION = "O painel não navega, não abre janela nem aba e não tem canal fora da porta (ADR-004 D10 B1).";
 const PANEL_NO_WORKER_MODULES = "O painel nunca importa src/auth, src/api nem o session-store: só a SessaoView, pela porta (ADR-004 D10 B1 e B3).";

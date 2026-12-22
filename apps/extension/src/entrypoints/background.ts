@@ -2,7 +2,7 @@
 // Proibido registrar handler do evento `fetch` (brecha de CSP, crbug 1463420; ADR-001 §5.0.1).
 // Canal único com o painel: a porta PANEL_PORT_NAME. Nenhum onMessage, onMessageExternal nem
 // onConnectExternal é registrado (SR-10).
-import { createAnalysisService } from "../api/analysis-service";
+import { LastReportSchema, REPORT_STORAGE_KEY, createAnalysisService } from "../api/analysis-service";
 import { createFeedbackService } from "../api/feedback-service";
 import { createWorkerAuth } from "../auth/worker-auth";
 import { extractorRunner, platformForUrl } from "../capture/capture";
@@ -11,11 +11,13 @@ import { CAPTURE_STORAGE_KEY, CaptureStateSchema, createCaptureService, readyJob
 import { CONSENT_STORAGE_KEY, ConsentRecordSchema, createConsentService } from "../consent/consent-service";
 import { sessionStore } from "../messaging/session-store";
 import { createKeepAlive } from "../messaging/keepalive";
+import type { PanelPage } from "../messaging/protocol";
 import { handlePanelConnection } from "../messaging/worker-port";
 
 export default defineBackground(() => {
   // setPanelBehavior é upsert: um valor antigo persistiria entre versões, então é forçado sempre.
-  // Com openPanelOnActionClick: true, o clique no ícone não dispara onClicked nem concede activeTab.
+  // O clique no ícone abre o popup, que concede o activeTab (ADR-001 §5.0.1, emenda da sessão 58); o painel lateral abre
+  // só pelo botão do popup.
   const forcePanelBehavior = (): void => {
     void browser.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
   };
@@ -48,6 +50,7 @@ export default defineBackground(() => {
     auth,
     consent,
     job: readyJob(captureStore),
+    reports: sessionStore(REPORT_STORAGE_KEY, LastReportSchema),
     randomUUID: () => crypto.randomUUID(),
     log: (motivo) => console.warn("[trampo] análise:", motivo),
   });
@@ -74,15 +77,14 @@ export default defineBackground(() => {
   });
   const internalFailure = (): void => console.warn("[trampo] falha interna na captura");
 
-  browser.action.onClicked.addListener((tab) => {
-    if (tab.id === undefined) return;
-    // Primeira instrução do handler: sidePanel.open exige gesto do usuário e não pode vir depois de
-    // um await. A leitura vem depois, com o activeTab já concedido pelo clique (ADR-024 D2).
-    void browser.sidePanel.open({ tabId: tab.id });
+  // A abertura do popup é o clique no ícone, com o activeTab já concedido para a aba da frente (ADR-024 D2).
+  const readActiveTab = async (): Promise<void> => {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id === undefined) return;
     // O activeTab entrega a URL da aba no clique: o host vira a plataforma (ADR-023 D11), e a forma canônica da vaga
     // fica só na memória de sessão até o aceite ser conferido (ADR-037 D4 e D5).
-    capture.captureTab(tab.id, platformForUrl(tab.url), canonicalJobUrl(tab.url)).catch(internalFailure);
-  });
+    await capture.captureTab(tab.id, platformForUrl(tab.url), canonicalJobUrl(tab.url));
+  };
   // Sem a permissão "tabs": onRemoved só entrega o id, o bastante para apagar a captura da aba.
   browser.tabs.onRemoved.addListener((tabId) => {
     capture.tabClosed(tabId).catch(internalFailure);
@@ -98,12 +100,13 @@ export default defineBackground(() => {
     // ociosidade do MV3. Sem rede, sem dado, sem permissão e sem log.
     keepAlive: createKeepAlive(() => browser.runtime.getPlatformInfo()),
     // Em sequência, para o painel receber sempre [ready, captura, consentimento, sessao] nesta ordem (ADR-004 D12).
-    onReady: (port: Parameters<typeof capture.attach>[0]) => {
-      capture
-        .attach(port)
+    // O popup espera a leitura da aba antes do estado: a tela nunca mostra a vaga anterior com o botão ligado (§6.10).
+    onReady: (port: Parameters<typeof capture.attach>[0], page: PanelPage) => {
+      (page === "popup" ? readActiveTab().catch(internalFailure) : Promise.resolve())
+        .then(() => capture.attach(port))
         .then(() => consent.attach(port))
         .then(() => auth.attach(port))
-        // Depois do handshake: a porta só recebe os eventos das análises seguintes (o handshake não muda).
+        // Depois do handshake: o relatório desta vaga ou o estágio em curso, e os eventos das análises seguintes.
         .then(() => analysis.attach(port))
         .catch(internalFailure);
     },
@@ -118,9 +121,12 @@ export default defineBackground(() => {
     },
     // Os dois nunca rejeitam e sempre terminam com uma SessaoView no canal; o catch é só a segunda trava.
     onLogin: (provedor: Parameters<typeof auth.login>[0]) => {
+      // O resultado que chegou depois do sair, ou o da sessão que o servidor recusou, não passa para a conta que entra.
+      analysis.forget();
       auth.login(provedor).catch(sessionFailure);
     },
     onLogout: () => {
+      analysis.forget();
       auth.logout().catch(sessionFailure);
     },
     // Nunca rejeita e sempre termina com um terminal no painel (ou é ignorado com outra em curso); o catch é a 2ª trava.

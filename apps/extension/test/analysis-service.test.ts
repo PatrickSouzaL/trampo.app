@@ -7,9 +7,10 @@ import { type AnalysisStreamEvent, AnalysisStreamEventSchema, type AnalyzeJobReq
 import { describe, expect, test, vi } from "vitest";
 
 import type { AnalyzeCall, AnalyzeResult, StreamControl } from "../src/api/api-client";
-import { ANALYSIS_LOG_REASONS, LOCAL_ERROR_MESSAGES, type AnalysisServiceDeps, createAnalysisService } from "../src/api/analysis-service";
+import { ANALYSIS_LOG_REASONS, LOCAL_ERROR_MESSAGES, LastReportSchema, type AnalysisServiceDeps, createAnalysisService } from "../src/api/analysis-service";
 import type { CapturedJob } from "../src/capture/capture";
 import type { WorkerToPanel } from "../src/messaging/protocol";
+import type { SessionStore } from "../src/messaging/session-store";
 import type { PanelPort } from "../src/messaging/worker-port";
 import { REPORT } from "./fixtures/stream";
 
@@ -47,6 +48,23 @@ function fakePort() {
   return { port, received, events: () => received.map((m) => (m.kind === "stream" ? m.event : m)), drop: () => onDisconnect.forEach((l) => l()) };
 }
 
+/** A memória do relatório, com o schema de verdade na gravação. */
+function fakeReports() {
+  const memory: { value: ReturnType<typeof LastReportSchema.parse> | undefined; writes: string[] } = { value: undefined, writes: [] };
+  const store = {
+    get: vi.fn(async () => memory.value),
+    set: vi.fn(async (value) => {
+      memory.writes.push("set");
+      memory.value = LastReportSchema.parse(value);
+    }),
+    remove: vi.fn(async () => {
+      memory.writes.push("remove");
+      memory.value = undefined;
+    }),
+  } satisfies SessionStore<typeof LastReportSchema>;
+  return { memory, store };
+}
+
 function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], over: Partial<AnalysisServiceDeps> = {}, allowed = false) {
   const calls: AnalyzeCall[] = [];
   const controls: StreamControl[][] = [];
@@ -68,7 +86,9 @@ function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], ove
   });
   const identityAllowed = vi.fn(async (_token: string, _signal?: AbortSignal) => allowed);
   const logs: string[] = [];
+  const reports = fakeReports();
   const deps: AnalysisServiceDeps = {
+    reports: reports.store,
     api: { analyze, identityAllowed },
     auth: {
       accessToken: vi.fn(async () => TOKEN),
@@ -83,8 +103,8 @@ function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], ove
   };
   const service = createAnalysisService(deps);
   const panel = fakePort();
-  service.attach(panel.port);
-  return { service, deps, identityAllowed, calls, controls, signals, analyze, logs, panel, events: panel.events };
+  void service.attach(panel.port);
+  return { service, deps, reports, identityAllowed, calls, controls, signals, analyze, logs, panel, events: panel.events };
 }
 
 const expectedBody = (mode: "auto" | "aprofundada", job: CapturedJob = JOB): AnalyzeJobRequestInput => ({
@@ -814,20 +834,154 @@ describe("o relatório entregue a cada porta (F1-EXT-10; ADR-025 §6.7 D29)", ()
     expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
   });
 
-  test("a porta que entrou depois do resultado não tem relatório; a que estava, sim", async () => {
-    const { service, panel } = setup();
+  // ADR-025 §6.10: o popup reaberto e o painel aberto pelo "Ver detalhes completos" mostram o mesmo resultado.
+  test("a porta que entrou depois do resultado o recebe, sem outra análise, e a avaliação dela vale", async () => {
+    const { service, panel, analyze, reports } = setup();
     await service.analyze("auto");
     const depois = fakePort();
-    service.attach(depois.port);
-    expect(service.deliveredReport(depois.port)).toBeUndefined();
+    await service.attach(depois.port);
+    expect(depois.received).toEqual([{ kind: "relatorio", report: REPORT }]);
+    expect(service.deliveredReport(depois.port)).toBe(REPORT.analysisId);
     expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
+    expect(analyze).toHaveBeenCalledOnce();
+    expect(reports.memory.value).toEqual({ report: REPORT });
+  });
+
+  test("o Service Worker que voltou acha o relatório na memória de sessão", async () => {
+    const reports = fakeReports();
+    reports.memory.value = { report: REPORT };
+    const { panel } = setup(undefined, { reports: reports.store });
+    await vi.waitFor(() => expect(panel.received).toEqual([{ kind: "relatorio", report: REPORT }]));
+  });
+
+  test("a porta que entra no meio da análise recebe o estágio em curso, nunca o relatório de antes", async () => {
+    const gate = deferred<AnalyzeResult>();
+    const { service, analyze, panel } = setup([{ sse: [frame(RESULT)] }]);
+    await service.analyze("auto");
+    analyze.mockImplementation(async (_call, onText) => {
+      onText(frame(STAGE));
+      onText(frame(STAGE2));
+      return gate.promise;
+    });
+    const running = service.analyze("aprofundada");
+    await vi.waitFor(() => expect(panel.events().at(-1)).toEqual(STAGE2));
+    const meio = fakePort();
+    await service.attach(meio.port);
+    expect(meio.received).toEqual([{ kind: "stream", event: STAGE2 }]);
+    gate.resolve({ ok: true, stream: true, fim: "queda" });
+    await running;
+    // A análise que falhou já tinha apagado o relatório anterior.
+    const fim = fakePort();
+    await service.attach(fim.port);
+    expect(fim.received).toEqual([]);
+  });
+
+  test("a porta que entra antes do 1º estágio não recebe nada, e segue recebendo os eventos", async () => {
+    const gate = deferred<CapturedJob>();
+    const { service } = setup(undefined, { job: vi.fn(() => gate.promise) });
+    const running = service.analyze("auto");
+    const cedo = fakePort();
+    await service.attach(cedo.port);
+    expect(cedo.received).toEqual([]);
+    gate.resolve(JOB);
+    await running;
+    expect(cedo.events()).toEqual([STAGE, RESULT]);
+  });
+
+  test("a vaga que muda, a retirada do aceite (cancel) e o sair (forget) apagam o relatório guardado", async () => {
+    for (const drop of ["cancel", "forget"] as const) {
+      const { service, reports, panel } = setup();
+      await service.analyze("auto");
+      service[drop]();
+      const depois = fakePort();
+      await service.attach(depois.port);
+      expect([drop, depois.received, reports.memory.value]).toEqual([drop, [], undefined]);
+      // O que já está na tela fica, com a avaliação.
+      expect(service.deliveredReport(panel.port)).toBe(REPORT.analysisId);
+    }
+  });
+
+  test("sem conta aberta, o relatório guardado não sai (a sessão que o servidor recusou não passa pelo sair)", async () => {
+    const reports = fakeReports();
+    reports.memory.value = { report: REPORT };
+    const hasSession = vi.fn(async () => false);
+    const { service } = setup(undefined, { reports: reports.store, auth: { accessToken: vi.fn(async () => undefined), onUnauthorized: vi.fn(async () => undefined), hasSession } });
+    const porta = fakePort();
+    await service.attach(porta.port);
+    expect(porta.received).toEqual([]);
+    expect(service.deliveredReport(porta.port)).toBeUndefined();
+    hasSession.mockResolvedValue(true);
+    await service.attach(porta.port);
+    expect(porta.received).toEqual([{ kind: "relatorio", report: REPORT }]);
+  });
+
+  test("a análise nova não mostra o estágio da cancelada à porta que entra antes do 1º estágio dela", async () => {
+    const { service, analyze, panel } = setup();
+    analyze.mockImplementation(async (_call, onText) => {
+      onText(frame(STAGE2));
+      return new Promise<never>(() => undefined);
+    });
+    void service.analyze("auto");
+    await vi.waitFor(() => expect(panel.events()).toEqual([STAGE2]));
+    service.cancel();
+    analyze.mockImplementation(() => new Promise<never>(() => undefined));
+    void service.analyze("auto");
+    const nova = fakePort();
+    await service.attach(nova.port);
+    expect(nova.received).toEqual([]);
+  });
+
+  test("o forget não cancela a análise em curso", async () => {
+    const gate = deferred<CapturedJob>();
+    const { service, events } = setup(undefined, { job: vi.fn(() => gate.promise) });
+    const running = service.analyze("auto");
+    service.forget();
+    gate.resolve(JOB);
+    await running;
+    expect(events()).toEqual([STAGE, RESULT]);
+  });
+
+  test("a leitura da memória que perde a corrida: vaga nova, análise nova ou porta caída não recebem o relatório velho", async () => {
+    for (const race of ["cancel", "analyze", "drop"] as const) {
+      const reading = deferred<{ report: typeof REPORT } | undefined>();
+      const reports = fakeReports();
+      const { service } = setup(undefined, { reports: reports.store, job: vi.fn(() => new Promise<never>(() => undefined)) });
+      await vi.waitFor(() => expect(reports.store.get).toHaveBeenCalledOnce());
+      reports.store.get.mockImplementation(() => reading.promise);
+      const porta = fakePort();
+      const attached = service.attach(porta.port);
+      await vi.waitFor(() => expect(reports.store.get).toHaveBeenCalledTimes(2));
+      if (race === "cancel") service.cancel();
+      if (race === "analyze") void service.analyze("auto");
+      if (race === "drop") porta.drop();
+      reading.resolve({ report: REPORT });
+      await attached;
+      expect([race, porta.received]).toEqual([race, []]);
+    }
+  });
+
+  test("a porta que lança na entrega do relatório guardado não fica com ele; a memória que falha não derruba a análise", async () => {
+    const { service, reports, events } = setup([{ sse: [frame(RESULT)] }, { sse: [frame(RESULT)] }]);
+    await service.analyze("auto");
+    const quebrada = fakePort();
+    quebrada.port.postMessage.mockImplementation(() => {
+      throw new Error("porta fechada");
+    });
+    await service.attach(quebrada.port);
+    expect(service.deliveredReport(quebrada.port)).toBeUndefined();
+    reports.store.set.mockRejectedValueOnce(new Error("cheia"));
+    await service.analyze("auto");
+    expect(events()).toEqual([RESULT, RESULT]);
+    // As gravações seguem na ordem depois da falha.
+    service.forget();
+    await vi.waitFor(() => expect(reports.memory.writes).toEqual(["remove", "set", "remove", "remove"]));
   });
 
   test("um resultado novo troca o registro de todas as portas que o receberam", async () => {
     const novo = { ...REPORT, analysisId: OUTRO_ID };
     const { service, panel } = setup([{ sse: [frame(RESULT)] }, { sse: [frame({ type: "result", report: novo })] }]);
     const outra = fakePort();
-    service.attach(outra.port);
+    void service.attach(outra.port);
     await service.analyze("auto");
     await service.analyze("aprofundada");
     expect(service.deliveredReport(panel.port)).toBe(OUTRO_ID);
@@ -848,7 +1002,7 @@ describe("o relatório entregue a cada porta (F1-EXT-10; ADR-025 §6.7 D29)", ()
     quebrada.port.postMessage.mockImplementation(() => {
       throw new Error("porta fechada");
     });
-    service.attach(quebrada.port);
+    void service.attach(quebrada.port);
     await service.analyze("auto");
     expect(service.deliveredReport(quebrada.port)).toBeUndefined();
   });
