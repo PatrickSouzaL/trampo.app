@@ -111,6 +111,13 @@ flowchart TD
 
 ### 5.0.1 Endurecimento da extensão (decisões fechadas)
 
+> [!important] Emenda da sessão 58 (2026-12-22): o popup compacto (autorização explícita do humano, Nível Vermelho)
+> Substitui, no gatilho 1 da §5.0, a frase "o manifesto não declara `default_popup`" e a abertura do painel no `action.onClicked`.
+> - **O clique no ícone abre o popup** (`default_popup: popup.html`, 390 px). Abrir o popup concede o `activeTab` como o clique concedia, medido no Edge com o clique real; o `action.onClicked` deixa de existir no Service Worker.
+> - **O painel lateral abre só pelo botão do popup**, com `sidePanel.open({ windowId })` como primeira chamada do clique, que é o gesto do usuário. O `openPanelOnActionClick: false` continua forçado.
+> - **Nenhuma permissão nova.** A CSP, a meta `connect-src 'none'`, o lint B1 a B6, o `storage.local` proibido e os tokens só no Service Worker valem igual para as duas páginas.
+> - O desenho da troca de mensagens está na §6.10 do [ADR-025-side-panel-ui](ADR-025-side-panel-ui.md).
+
 | Item | Decisão |
 |---|---|
 | Permissões | `activeTab`, `scripting`, `sidePanel`, `storage`, `identity` e `contextMenus` (se o gatilho por menu for mantido no S-3). **Sem `host_permissions` e sem `<all_urls>`.** A chamada à API é CORS comum: a API responde CORS só para as origens exatas `chrome-extension://<id>` de cada build (loja Chrome, loja Edge, dev). O ID de dev fica fixo pela chave `key` do manifesto. |
@@ -569,3 +576,10 @@ A hospedagem gratuita da API (com *cold start* que afeta o p95) será decidida n
 - **Portão (Portão Híbrido):** `build`, `typecheck` e `lint` da API; os testes da API (**4.864**, 100% nas 4 métricas; na 1ª suíte inteira, o caso `chunked acima do limite` do `edge-socket.test.ts`, arquivo não tocado, caiu uma vez, a intermitência conhecida do RST do Windows sob carga (QA-03); 3 de 3 isolado e a 2ª suíte inteira verde); o `lint:deps`. Nenhuma Mutação Direcionada: o código não mudou. O `AGENTS.md` §0 ainda diz "Fastify 5.12.7": a troca é do humano (o próprio `AGENTS.md`, Nível Vermelho), sugerida no *HITL-QUEUE §HITL-037*.
 
 **Emenda da sessão 57 (2026-12-21), §10.2: nenhuma subida.** A data da sessão ainda é 2026-12-21: o `jose` 6.3.1 (de 2026-12-08) só sai da quarentena em 2026-12-22 e o `next` 16.5.2 (de 2026-12-15) em 2026-12-29; nenhum dos dois tem aviso alcançável que justifique a versão da correção dentro da quarentena (a triagem da sessão 56). O `semver` por `overrides` fica junto com o `jose`. Os de dev elegíveis hoje (o `vitest` 5.1.2, o `turbo` 2.11.14, o `wxt` 0.21.5, o `playwright-core` 1.65.2 e o `tailwindcss` 4.3.5, todos com mais de 2 semanas e sem aviso) ficam para uma sessão própria: o *lockfile* tocaria os 8 pacotes e os dois E2E, e a estação estava com 0,8 GB livres (o Portão Híbrido).
+
+**Emenda da sessão 58 (2026-12-22), §10.2: o `jose` e o `semver` do F1-OPS-02.** As datas pelo `npm view <pacote> time`; o `CHANGELOG` do `jose` e as notas do `node-semver` lidos por um agente de busca (T40; só a conclusão voltou); a proveniência, os *scripts* e as dependências pelo `npm view`:
+- **`jose` 6.2.12 → 6.3.1 (2026-12-08; fora da quarentena de 2 semanas hoje).** Zero dependências, sem *script* de instalação, com proveniência antes e depois; nenhum aviso e nenhuma quebra declarada. A 6.3.0 só acrescenta importações (chave crua) e o SHA-3 no *thumbprint*, que o código não usa; a 6.3.1 isola as entradas da função que resolve a chave (o `structuredClone` está no `jws_verify.js` instalado). Os dois verificadores (a API e o portal) só leem o `kid` do *header* e repassam o par ao `createRemoteJWKSet`: a cópia não muda nada, e as suítes inteiras passaram sem mudar código.
+- **`semver` 7.8.5 → 7.8.6 e 6.3.1 → 6.3.2, por `overrides` exatos (2026-11-02).** Corrige o GHSA-rfgr-cjwv-66j6 (o ReDoS na leitura de intervalos; o aviso vem do `pnpm audit`, as notas de versão só dizem "desempenho"). Sem alcance em execução: nenhum código chama o `semver` com entrada de usuário. As duas versões têm proveniência, então **a exceção `semver@6.3.1` saiu do `trustPolicyExclude`** (a 6.3.1 não tinha). O pnpm confere o *lockfile* antigo antes de resolver: a exceção ficou só durante essa resolução, e o `pnpm install --frozen-lockfile` passou depois com a política cheia (665 entradas), sem refazer o *lockfile*.
+- **`next` fica na 16.4.5:** a 16.5.2 sai da quarentena em 2026-12-29.
+- **`pnpm audit --prod`:** de 4 para **2** moderados (sobra o `minimatch` ×2 da cadeia do `typescript-eslint`, já aceito na §9 do [threat-model](../threat-model.md)).
+- **Portão (Portão Híbrido):** a API (4.864 testes, 100%) e o portal (804, 100%), com `build`, `typecheck` e `lint` dos dois, e o `lint:deps`. Nenhuma Mutação Direcionada: o código não mudou.

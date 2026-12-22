@@ -103,3 +103,13 @@ Zero: nenhum serviço novo; o armazenamento a mais é de centenas de bytes por l
 - **O contrato em dois passos:** na fatia 1, os campos novos do item do histórico e da exportação nascem **opcionais** (`.optional()` sobre o `nullable`), porque a API só os grava e lê na fatia 3; a `identificacao` do pedido nasce opcional (a extensão só a manda na fatia 4) e a API a aceita sem usar até a fatia 3. A fatia 3 os torna obrigatórios na saída (o `null` explícito).
 - **Duas redundâncias tiradas pela mutação (cuidado 61):** no contrato, o `max(9)` do resumo (a unicidade com o enum fechado já limita a 9; a propriedade prova); no banco, a conferência do tipo da **dimensão** (a contagem das dimensões distintas já recusa o JSON `null`). As do resultado e da importância ficam: sem elas, o `->>` de um `null` vira NULL do SQL e o valor passaria.
 - **A prova do banco na sessão 57:** a estação estava com 0,8 GB de RAM livre, então o `test:db` não rodou localmente (o Portão Híbrido); o `job-identity.db.test.ts` e o pino da `user_settings` no `consent-sql.ts` se provam no job `db` do PR do 34º ciclo, e os mutantes dos `check` (que dependem da pilha) ficam dispensados até a pilha subir, como o D-01 do `mut_auth01.py`.
+
+## 9. O que a implementação fixou (sessão 58, 2026-12-22, fatias 3 a 6)
+
+- **Sólides sem subdomínio:** a forma canônica aceita também `https://vagas.solides.com.br/vaga/<id>`, no contrato e no banco. A migration `20261221150000` ainda não foi aplicada no projeto real, então o próprio arquivo foi corrigido.
+- **As versões dos extratores:** `li1` → `li4` (público), `li2` → `li3` (logado), `gu1` → `gu2`, `so1` → `so2`, `ge1` → `ge2`. O D2 previa `li3` só para um deles.
+- **De onde vem a empresa:** seletor visível no LinkedIn e na Sólides; dado estruturado na Gupy e no genérico. Com dois nomes diferentes no dado estruturado, `null`. Em 28 páginas brutas, a empresa saiu em 27.
+- **O portão no navegador:** a extensão lê o `GET /v1/account/settings` e só manda a identificação com os dois aceites ligados. Falha ou demora de 1,5 s vale "não".
+- **O segundo aceite é separado:** ligar o histórico não liga a identificação. Os dois formulários ficam em `/conta/dados`, sem JavaScript no navegador.
+- **Os tetos do portal:** a página do histórico lê até 64 KiB da API, e a exportação, até 24 MiB.
+- **Provas:** API 4.922 testes, contratos 905, portal 820, extensão 2.621, todos com 100%; mutação dirigida sem lacuna aberta em cada fatia.

@@ -501,3 +501,5 @@ Verificação:
 - A exportação lê os critérios pelo **mesmo `CriteriaGuard`** das rotas daqui (o `load`). "Não configurou" vira `criteria: null` no arquivo; "indisponível" derruba a exportação inteira (503).
 - O `postgrest-user-client` continua com o prazo de 900 ms e o teto de 32 KiB para os critérios. A conta usa **outra instância**, com 1.800 ms e 128 KiB (`ACCOUNT_POSTGREST_CLIENT`), e o parâmetro novo `maxResponseBytes`.
 - O D8.2 (classe `criterios`) não muda. A classe nova `conta` é do [ADR-014-rate-limit-and-quota](ADR-014-rate-limit-and-quota.md).
+
+**Emenda da sessão 58 (2026-12-22), D8.3:** a origem da extensão passa a alcançar também o `GET /v1/account/settings` (dois booleanos, sem dado da vaga nem do perfil), para ela nunca mandar a empresa nem o link sem o aceite ([ADR-037-history-score-detail-and-job-identity](ADR-037-history-score-detail-and-job-identity.md) §9). O `PUT` da mesma família continua só do portal.
