@@ -188,6 +188,13 @@ export const ACCOUNT_EXPORT_MAX_ROWS = 10_000;
  */
 export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
 
+/** A busca do histórico (ADR-040 D1): o tamanho em *code points*, depois da normalização. */
+export const ACCOUNT_ANALYSES_SEARCH_MIN_CHARS = 2;
+export const ACCOUNT_ANALYSES_SEARCH_MAX_CHARS = 60;
+
+/** O painel (ADR-040 D2) resume só as análises mais novas, numa leitura só: o `max_rows` do PostgREST. */
+export const ACCOUNT_SUMMARY_MAX_ROWS = 1_000;
+
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 
@@ -1085,10 +1092,16 @@ export * from './job-identity.js';
 
 ```ts
 import { z } from 'zod';
-import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
+import { DecisionPathSchema, ScoreDimensionSchema, VerdictSchema } from './analysis-report.js';
 import { JobCompanySchema, JobIdentityTitleSchema, JobUrlSchema, ScoreDetailSchema } from './job-identity.js';
-import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
-import { uniqueArray } from './primitives.js';
+import {
+  ACCOUNT_ANALYSES_PAGE_ROWS,
+  ACCOUNT_ANALYSES_SEARCH_MAX_CHARS,
+  ACCOUNT_ANALYSES_SEARCH_MIN_CHARS,
+  ACCOUNT_EXPORT_MAX_ROWS,
+  ACCOUNT_SUMMARY_MAX_ROWS,
+} from './limits.js';
+import { INVISIBLE_OR_CONTROL, uniqueArray } from './primitives.js';
 import { UserCriteriaSchema } from './user-criteria.js';
 
 /**
@@ -1110,6 +1123,10 @@ export const ACCOUNT_ROUTES = Object.freeze({
   jobIdentity: '/v1/account/job-identity',
   /** GET: uma página do histórico das análises, da mais nova para a mais velha (ADR-031 §7.9). */
   analyses: '/v1/account/analyses',
+  /** GET: o resumo das análises mais novas, só com contagens (ADR-040 D2). */
+  analysesSummary: '/v1/account/analyses/summary',
+  /** GET: duas análises pelos códigos, para comparar (ADR-040 D6). */
+  analysesPair: '/v1/account/analyses/pair',
 } as const);
 
 /**
@@ -1231,8 +1248,27 @@ export type AccountExport = z.infer<typeof AccountExportSchema>;
  */
 export const AccountAnalysesCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 
-/** A query do `GET /v1/account/analyses`: só o cursor, e opcional. Outra chave dá 400. */
-export const AccountAnalysesQuerySchema = z.strictObject({ cursor: AccountAnalysesCursorSchema.optional() });
+/** A busca como o banco guarda o cargo e a empresa: NFKC, um espaço só entre as palavras e nenhum nas pontas. */
+export function normalizeAnalysesSearch(text: string): string {
+  return text.normalize('NFKC').replace(/\s+/gu, ' ').trim();
+}
+
+/**
+ * A busca no cargo e na empresa (ADR-040 D1), já normalizada: só valida. Aspas, parênteses, vírgulas e curingas são
+ * texto comum aqui; quem os neutraliza é o filtro do PostgREST, na API.
+ */
+export const AccountAnalysesSearchSchema = z
+  .string()
+  .refine((s) => normalizeAnalysesSearch(s) === s, { error: 'fora_da_forma_normalizada' })
+  .refine((s) => [...s].length >= ACCOUNT_ANALYSES_SEARCH_MIN_CHARS && [...s].length <= ACCOUNT_ANALYSES_SEARCH_MAX_CHARS, { error: 'tamanho_da_busca' })
+  .refine((s) => !INVISIBLE_OR_CONTROL.test(s), { error: 'caractere_proibido' });
+
+/** A query do `GET /v1/account/analyses`: o cursor, o veredito e a busca, todos opcionais. Outra chave dá 400. */
+export const AccountAnalysesQuerySchema = z.strictObject({
+  cursor: AccountAnalysesCursorSchema.optional(),
+  verdict: VerdictSchema.optional(),
+  q: AccountAnalysesSearchSchema.optional(),
+});
 export type AccountAnalysesQuery = z.infer<typeof AccountAnalysesQuerySchema>;
 
 /**
@@ -1270,6 +1306,56 @@ export const AccountAnalysesPageSchema = z
   .refine((page) => page.analysisHistory || (page.analyses.length === 0 && page.nextCursor === null))
   .refine((page) => page.nextCursor === null || page.analyses.length === ACCOUNT_ANALYSES_PAGE_ROWS);
 export type AccountAnalysesPage = z.infer<typeof AccountAnalysesPageSchema>;
+
+/** A query do `GET /v1/account/analyses/pair` (ADR-040 D6): dois códigos, diferentes entre si. Outra chave dá 400. */
+export const AccountAnalysesPairQuerySchema = z
+  .strictObject({ a: z.uuid(), b: z.uuid() })
+  .refine((query) => query.a.toLowerCase() !== query.b.toLowerCase(), { error: 'mesma_analise' });
+export type AccountAnalysesPairQuery = z.infer<typeof AccountAnalysesPairQuerySchema>;
+
+/**
+ * `GET /v1/account/analyses/pair`, validado na saída (ADR-040 D6): as duas análises na ordem do pedido, ou `null`. O
+ * `null` não diz qual faltou nem por quê: o código de outra conta, o apagado e o inventado dão a mesma resposta.
+ */
+export const AccountAnalysesPairSchema = z
+  .strictObject({
+    schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+    analysisHistory: z.boolean(),
+    pair: z.tuple([AccountAnalysisItemSchema, AccountAnalysisItemSchema]).nullable(),
+  })
+  .refine((result) => result.analysisHistory || result.pair === null)
+  .refine((result) => result.pair === null || result.pair[0].id !== result.pair[1].id);
+export type AccountAnalysesPair = z.infer<typeof AccountAnalysesPairSchema>;
+
+const SummaryCountSchema = z.int().min(0).max(ACCOUNT_SUMMARY_MAX_ROWS);
+
+/** Quantas vezes um critério não foi atendido, e quantas a vaga não o informou. */
+export const AccountSummaryDimensionSchema = z.strictObject({
+  dimension: ScoreDimensionSchema,
+  missed: SummaryCountSchema,
+  notInformed: SummaryCountSchema,
+});
+export type AccountSummaryDimension = z.infer<typeof AccountSummaryDimensionSchema>;
+
+/**
+ * `GET /v1/account/analyses/summary`, validado na saída (ADR-040 D2): só contagens, a média e enums. Nenhum texto, id,
+ * data nem link. `truncated` diz que há mais análises do que as resumidas. Os vereditos somam o total, e a média só
+ * existe com alguma análise.
+ */
+export const AccountAnalysesSummarySchema = z
+  .strictObject({
+    schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+    analysisHistory: z.boolean(),
+    total: SummaryCountSchema,
+    truncated: z.boolean(),
+    averageScore: z.int().min(0).max(100).nullable(),
+    verdicts: z.record(VerdictSchema, SummaryCountSchema),
+    dimensions: z.array(AccountSummaryDimensionSchema).refine((rows) => new Set(rows.map((row) => row.dimension)).size === rows.length),
+  })
+  .refine((summary) => summary.analysisHistory || summary.total === 0)
+  .refine((summary) => (summary.averageScore === null) === (summary.total === 0))
+  .refine((summary) => Object.values(summary.verdicts).reduce((sum, count) => sum + count, 0) === summary.total);
+export type AccountAnalysesSummary = z.infer<typeof AccountAnalysesSummarySchema>;
 ```
 
 ### 4.11 `job-identity.ts`

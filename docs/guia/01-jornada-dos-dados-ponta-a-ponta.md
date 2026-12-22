@@ -394,6 +394,8 @@ A jornada acima grava pouco: os critérios (com a pretensão cifrada) e, **só s
 - **Guardar o meu histórico (ou não):** a página mostra a opção (desligada até você ligar) e um botão. Ligar grava o seu consentimento (a data é do banco); desligar avisa **antes do clique** que apaga tudo, e o aviso "histórico apagado" só aparece quando a API confirma. Se a API não confirmar, a página diz "não confirmado" e pede para recarregar.
 
 - **Ver o meu histórico:** a página **Seu histórico de análises** lista as análises guardadas, 20 por página, da mais nova para a mais velha, com a data no horário de Brasília, a nota, o veredito e a sua avaliação. Cada linha tem "Concordo" e "Discordo" (com um motivo opcional): o servidor do portal manda a avaliação à mesma rota que o Side Panel usa, com o token da sua sessão, e volta à mesma página. Com a opção desligada, a página só convida a ligá-la. Dá para filtrar por veredito, buscar por cargo ou empresa e baixar uma planilha `.csv`, que abre no Excel sem risco de fórmula escondida ([ADR-040-history-search-summary-and-csv](../arquitetura/ADRs/ADR-040-history-search-summary-and-csv.md)).
+- **Comparar duas vagas:** marcando duas linhas do histórico, a página mostra a nota, o veredito e cada critério lado a lado. A API lê as duas com o login da própria pessoa; um código de outra conta dá a mesma resposta de um que não existe.
+- **Levar os critérios:** "Baixar critérios (.json)" entrega o que está salvo, com a pretensão. "Carregar de um arquivo" só enche o formulário; nada muda até "Salvar critérios".
 
 - **Ver o resumo:** o topo da sua conta mostra a média das notas, quantas vagas caíram em cada veredito e os critérios que mais faltaram. É uma conta sobre as suas próprias análises (até as 1.000 mais novas), sem IA.
 

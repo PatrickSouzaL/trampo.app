@@ -20,7 +20,7 @@ relacionados: ["[ADR-029-account-export-and-delete](ADR-029-account-export-and-d
 - **O `*` não tem literal possível:** o PostgREST o troca por `%` depois de ler as aspas. Ele vira `_`, um caractere qualquer. A busca por `C*` também acha `C#`: sobra resultado, nunca escapa do dono.
 - **Com o cursor:** um `and` explícito com as duas alternativas. Dois `or` soltos não caberiam na mesma consulta.
 - **O dono:** o filtro `user_id=eq.` e a RLS continuam. O filtro só escolhe entre as linhas dele.
-- **Limites aceitos:** a busca diferencia acentos (tirar isso pede uma extensão do banco, uma migration) e só acha o que foi guardado com o aceite do cargo e da empresa.
+- **Limites aceitos:** a busca diferenciava acentos (resolvido na D5, sem migration) e só acha o que foi guardado com o aceite do cargo e da empresa.
 
 ## D2. O painel
 
@@ -39,3 +39,26 @@ A documentação da Vercel (conferida em 2026-12-22, vercel.com/docs/functions/l
 - **Privacidade:** a busca viaja no endereço. O registro da API não a guarda, e o de pedidos do Cloud Run está excluído (ADR-030, condição 19), mas os da Vercel e do Supabase podem guardar pelo prazo de cada um. A `/privacidade` diz isso.
 - **Ordem do deploy:** entre o merge e a aprovação do deploy da API, o portal novo fala com a API de antes. O painel diz "indisponível" e o filtro diz "endereço não vale"; o histórico sem filtro funciona.
 - **Provas:** testes da API, do contrato e do portal; Mutação Direcionada com 33 de 33 mortos; o escape contra o PostgREST real só no job `db` do próximo PR.
+
+## D5. A busca que ignora acentos (sessão 60)
+
+Emenda da D1, sem migration. O `ilike` deu lugar ao `imatch` do PostgREST (o `~*` do Postgres), com o padrão montado só pelo servidor.
+
+- **A classe por letra:** as famílias `aáàâã`, `eéê`, `ií`, `oóôõ`, `uúü` e `cç`, numa lista fechada no código. "analise" acha "Análise", e "análise" acha "Analise".
+- **O escape tem duas camadas:** a barra em todo metacaractere de regex (`\ ^ $ . | ? * + ( ) [ ] { }`) e a citação do PostgREST (a barra e as aspas). O valor continua sempre entre aspas.
+- **O `*` ganhou literal:** o PostgREST só o troca no `like` e no `ilike`. A busca por `C*` deixou de achar `C#` (o limite aceito na D1 caiu).
+- **O custo:** nenhum quantificador, grupo nem alternativa sai do texto, que tem no máximo 60 caracteres. Medido num Postgres em WASM (PGlite, versão 19, fora do repositório): o pior padrão contra 5.000 linhas de 300 caracteres levou cerca de 0,2 s, contra 0,05 s do `ilike`. Uma pessoa tem no máximo 90 dias de análises, e o filtro pelo dono vem antes.
+- **O tamanho do pedido:** a letra acentuada custa 6 bytes na URL, em duas colunas. A busca de 60 vogais dá cerca de 3,8 KB; um teste trava o pedido inteiro abaixo de 6 KiB.
+- **Provas:** todo ASCII imprimível acha só a si mesmo; todo trio de caracteres especiais volta literal; Mutação Dirigida com 18 de 18 mortos. O `test:db` ganhou os casos com e sem acento e os metacaracteres, **a provar no job `db` do próximo PR** (a versão 17 do Supabase não foi medida na estação).
+
+## D6. Comparar duas análises (sessão 60)
+
+Sem migration, sem JS de cliente e sem cota.
+
+- **A rota:** `GET /v1/account/analyses/pair?a=<uuid>&b=<uuid>`, classe `historico`, `no-store`. Os dois códigos são UUID e diferentes. A leitura usa o JWT da pessoa, a RLS e o filtro pelo dono, com `id=in.(a,b)`.
+- **Uma resposta só:** o código de outra conta, o apagado e o inventado dão `pair: null`, sem dizer qual dos dois faltou. A falha do banco é 503, nunca "não encontrada". Com o histórico desligado, nada é lido.
+- **A escolha:** caixas de seleção na tabela, ligadas pelo atributo `form` a um formulário `GET` fora dela. Só o parâmetro `analise` é lido. Zero, uma ou mais de duas vagas viram orientação na tela, sem chamar a API. O código fora da forma dá a mesma tela do inexistente.
+- **A tela:** nota, veredito e cada critério lado a lado. A diferença aparece em texto ("Diferente"), não só na cor. Um critério difere pelo resultado ou pelo peso. Se só uma das vagas o guardou, a outra diz "Não guardado", sem destaque.
+- **`[APPSEC]`:** sem veto. O endereço leva só códigos aleatórios de análise, que não abrem nada sem a sessão do dono.
+- **Limite aceito:** a escolha vale dentro de uma página da lista; os filtros juntam vagas de páginas diferentes.
+- **Provas:** Mutação Dirigida com 20 de 20 mortos (11 na API, 9 no portal). O isolamento entre contas contra o PostgREST real só roda no job `db` do próximo PR.
