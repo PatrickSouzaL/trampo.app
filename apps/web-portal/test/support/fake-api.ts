@@ -29,7 +29,7 @@ import type { AddressInfo } from "node:net";
 /** O e-mail da identidade na exportação simulada (F1-PORTAL-05), montado em tempo de execução. */
 export const FAKE_API_EMAIL = ["dono", "exemplo.invalid"].join("@");
 
-import { AccountAnalysesQuerySchema, AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, JobIdentityConsentRequestSchema, type AccountAnalysesQuery, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
+import { AccountAnalysesPairQuerySchema, AccountAnalysesQuerySchema, AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, JobIdentityConsentRequestSchema, type AccountAnalysesQuery, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { AnalysisFeedbackParamsSchema, AnalysisFeedbackRequestSchema } from "@trampo/contracts/api";
 import {
   ACCOUNT_ANALYSES_PAGE_ROWS,
@@ -87,6 +87,8 @@ export interface FakeApi {
   readonly history: Map<string, boolean>;
   /** O aceite do cargo, da empresa e do link (ADR-037), por dono (sem valor = desligado). */
   readonly identity: Map<string, boolean>;
+  /** Análises que existem, mas de outra conta: a API as trata como inexistentes. */
+  readonly foreign: Set<string>;
   /** A chave crua do Postgres de cada análise, pelo id (com microssegundos); sem ela, vale o `createdAt`. */
   readonly rawKeys: Map<string, string>;
   close(): Promise<void>;
@@ -156,6 +158,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const history = new Map<string, boolean>();
   const identity = new Map<string, boolean>();
   const rawKeys = new Map<string, string>();
+  const foreign = new Set<string>();
   const state ={ mode: { kind: "normal" } as FakeApiMode, deleteResult: "excluida" as "excluida" | "login_antigo" };
 
   const error = (status: number, code: string, extra: Readonly<Record<string, string>> = {}): Reply => ({ status, body: apiErrorBody(code), headers: extra });
@@ -193,8 +196,9 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     const identifying = method === "PUT" && path === "/v1/account/job-identity";
     const listing = method === "GET" && path === "/v1/account/analyses";
     const summing = method === "GET" && path === "/v1/account/analyses/summary";
+    const pairing = method === "GET" && path === "/v1/account/analyses/pair";
     const rated = method === "POST" ? /^\/v1\/analyses\/([^/]+)\/feedback$/.exec(path)?.[1] : undefined;
-    const known = exporting || deleting || reading || switching || identifying || listing || summing || rated !== undefined;
+    const known = exporting || deleting || reading || switching || identifying || listing || summing || pairing || rated !== undefined;
     if (!known && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
     const token = BEARER.exec(headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : options.owner(token);
@@ -207,6 +211,18 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
       const after = text === null ? null : readHistoryCursor(text);
       if (text !== null && after === null) return error(400, "PAYLOAD_INVALIDO");
       return historyPage(owner, after, filter.data);
+    }
+    if (pairing) {
+      const asked = AccountAnalysesPairQuerySchema.safeParse(Object.fromEntries(search));
+      if (!asked.success || new Set(search.keys()).size !== search.size) return error(400, "PAYLOAD_INVALIDO");
+      const on = history.get(owner) === true;
+      const found = [asked.data.a, asked.data.b].map((id) => (foreign.has(id) ? undefined : analyses.find((row) => row.id === id)));
+      const withFeedback = (row: ExportedAnalysis) => {
+        const given = feedback.find((entry) => entry.analysisId === row.id);
+        return { ...row, feedback: given === undefined ? null : { agreement: given.agreement, reason: given.reason } };
+      };
+      const pair = on && found.every((row) => row !== undefined) ? found.map(withFeedback) : null;
+      return { status: 200, body: JSON.stringify({ schemaVersion: 1, analysisHistory: on, pair }) };
     }
     if (summing) {
       const on = history.get(owner) === true;
@@ -393,6 +409,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     history,
     identity,
     rawKeys,
+    foreign,
     get deleteResult() {
       return state.deleteResult;
     },

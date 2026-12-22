@@ -15,7 +15,7 @@ import { COOKIE_NAMES, type CookieWrite } from "../../src/server/cookies";
 import { createGotrueClient } from "../../src/server/gotrue";
 import { HISTORY_POLICY, createHistoryDal, historyPath, safeJobHref, type HistoryDal, type HistoryPageView } from "../../src/server/history";
 import { formatBrasilia } from "../../src/server/history-labels";
-import { HISTORY_NOTICES, parseHistoryNotice } from "../../src/server/notices";
+import { HISTORY_NOTICES, compareSummary, parseHistoryNotice } from "../../src/server/notices";
 import { createPortalAuth, type PortalAuth, type Redirect } from "../../src/server/session";
 import { createAccessTokenVerifier } from "../../src/server/verifier";
 import { historyCursor, startFakeApi, type FakeApi, type FakeApiMode } from "../support/fake-api";
@@ -69,6 +69,7 @@ beforeEach(() => {
   api.history.clear();
   api.identity.clear();
   api.rawKeys.clear();
+  api.foreign.clear();
   api.requests.length = 0;
   fake.requests.length = 0;
   auth = createPortalAuth({
@@ -725,5 +726,94 @@ describe("o painel (ADR-040 D2)", () => {
     }
     expect(await createApiClient({ apiOrigin: "http://127.0.0.1:1", timeoutMs: 1_000 }).readSummary(TOKEN)).toEqual(lost[0]);
     expect(await client.readSummary("xxx.yyy.zzz")).toEqual({ ok: false, reason: "recusado" });
+  });
+});
+
+describe("comparar duas análises (ADR-040 D6)", () => {
+  const COMPARE = "/v1/account/analyses/pair";
+  const DETAIL_A = [
+    { dimension: "stack", outcome: "atende", importance: "ponderado" },
+    { dimension: "salario", outcome: "nao_atende", importance: "ponderado" },
+    { dimension: "contrato", outcome: "atende", importance: "ponderado" },
+  ] as const;
+  const DETAIL_B = [
+    { dimension: "stack", outcome: "atende", importance: "obrigatorio" },
+    { dimension: "salario", outcome: "atende", importance: "ponderado" },
+    { dimension: "contrato", outcome: "atende", importance: "ponderado" },
+    { dimension: "idiomas", outcome: "nao_informado", importance: "ignorar" },
+  ] as const;
+  const plantPair = () =>
+    api.analyses.push(
+      { ...analysis(ID_A, "2026-11-15T14:00:00.000Z", { score: 61, verdict: "neutro" }), jobTitle: "Dev", scoreDetail: [...DETAIL_A] },
+      { ...analysis(ID_B, "2026-11-16T14:00:00.000Z", { score: 84 }), scoreDetail: [...DETAIL_B] },
+    );
+  const compare = (cookie: string | undefined, analise?: string | string[]) => dal.compare({ sessionCookie: cookie, query: { analise } });
+
+  it("as duas na ordem escolhida, a diferença da nota e cada critério na ordem do catálogo; uma chamada", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    plantPair();
+    const view = await compare(cookie, [ID_A, ID_B]);
+    if (view.kind !== "comparacao") throw new Error(view.kind);
+    expect([view.vagas.map((row) => row.id), view.vagas[0].cargo, view.diferenca]).toEqual([[ID_A, ID_B], "Dev", -23]);
+    expect(view.criterios.map((line) => [line.dimensao, line.lados.map((value) => value?.resultado ?? null), line.difere])).toEqual([
+      ["Tecnologias", ["Atende", "Atende"], true],
+      ["Contrato", ["Atende", "Atende"], false],
+      ["Salário", ["Não atende", "Atende"], true],
+      ["Idiomas", [null, "Não informado"], false],
+    ]);
+    expect(view.criterios[0]?.lados.map((value) => value?.peso)).toEqual(["conta na nota", "obrigatório"]);
+    expect(api.requests.map((request) => request.url)).toEqual([`${COMPARE}?a=${ID_A}&b=${ID_B}`]);
+    const swapped = await compare(cookie, [ID_B, ID_A]);
+    expect(swapped).toMatchObject({ kind: "comparacao", diferenca: 23 });
+  });
+
+  it("0, 1 ou 3 vagas: a orientação, sem chamar a API; a repetida conta uma vez", async () => {
+    const cookie = await login();
+    const cases: ReadonlyArray<readonly [string | string[] | undefined, number]> = [
+      [undefined, 0], ["", 0], [ID_A, 1], [[ID_A, ID_A.toUpperCase()], 1], [[ID_A, ""], 1], [[ID_A, ID_B, "11111111-2222-4333-8444-555555555555"], 3],
+    ];
+    for (const [analise, quantas] of cases) expect(await compare(cookie, analise), JSON.stringify(analise)).toEqual({ kind: "escolha", quantas });
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("o de outra conta, o apagado, o inventado e o fora da forma: a mesma vista, sem dizer qual", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    plantPair();
+    api.foreign.add(ID_B);
+    const missing = "11111111-2222-4333-8444-555555555555";
+    for (const pair of [[ID_A, ID_B], [ID_B, ID_A], [ID_A, missing], [missing, ID_B], [ID_A, "x"], [ID_A, `${ID_B})`]]) expect(await compare(cookie, pair), pair.join()).toEqual({ kind: "nao_encontrada" });
+    expect(api.requests).toHaveLength(4);
+  });
+
+  it("sem sessão, desligado e a API fora: cada um o seu; a falha nunca vira \"não encontrada\"", async () => {
+    expect(await compare(undefined, [ID_A, ID_B])).toEqual({ kind: "sem_sessao" });
+    const cookie = await login();
+    expect(await compare(cookie, [ID_A, ID_B])).toEqual({ kind: "desligada" });
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    expect(await compare(cookie, [ID_A, ID_B])).toEqual({ kind: "indisponivel" });
+  });
+
+  it("readPair: só dois UUID diferentes saem do portal, e o mapa das falhas", async () => {
+    for (const ids of [[ID_A, ID_A], [ID_A, "x"], ["", ID_B]] as const) expect(await client.readPair(TOKEN, ids)).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(await client.readPair("nao-e-jwt", [ID_A, ID_B])).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(api.requests).toHaveLength(0);
+    const cases: ReadonlyArray<readonly [FakeApiMode, string]> = [
+      [{ kind: "responde", status: 401, code: "NAO_AUTENTICADO" }, "recusado"],
+      [{ kind: "responde", status: 401, code: "PROIBIDO" }, "nao_recebido"],
+      [{ kind: "responde", status: 404, code: "PROIBIDO" }, "nao_recebido"],
+      [{ kind: "responde", status: 200, body: JSON.stringify({ schemaVersion: 1, analysisHistory: true, pair: [null, null] }) }, "nao_recebido"],
+      [{ kind: "corta" }, "nao_recebido"],
+      [{ kind: "redireciona", location: "http://127.0.0.1:1/x" }, "nao_recebido"],
+    ];
+    for (const [mode, reason] of cases) {
+      api.mode = mode;
+      expect(await client.readPair(TOKEN, [ID_A, ID_B]), JSON.stringify(mode)).toEqual({ ok: false, reason });
+    }
+  });
+
+  it("a frase da diferença", () => {
+    expect([0, 1, -1, 23].map(compareSummary)).toEqual(["As duas têm a mesma nota.", "A Vaga 1 tem 1 ponto a mais.", "A Vaga 2 tem 1 ponto a mais.", "A Vaga 1 tem 23 pontos a mais."]);
   });
 });

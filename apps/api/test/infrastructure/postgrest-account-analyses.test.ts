@@ -282,3 +282,32 @@ describe("as notas do painel (ADR-040 D2)", () => {
     }
   });
 });
+
+describe("as duas análises da comparação (ADR-040 D6)", () => {
+  const at = "2026-11-15T09:00:00.000001+00:00";
+
+  test("uma leitura pelos dois códigos e pelo dono, e outra só das avaliações do que veio", async () => {
+    postgrest.analyses.push(analysisRow(1, at), analysisRow(2, at), analysisRow(3, at));
+    postgrest.feedback.push(feedbackRow(2), feedbackRow(1));
+    const read = await store.analysesByIds(SUBJECT, [uuid(3), uuid(2)]);
+    expect(Object.fromEntries(query(0))).toEqual({ select: ANALYSES_SELECT, user_id: `eq.${USER}`, id: `in.(${uuid(3)},${uuid(2)})`, limit: "2" });
+    expect(Object.fromEntries(query(1))).toMatchObject({ user_id: `eq.${USER}` });
+    expect(postgrest.requests.map((request) => request.authorization)).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+    expect(read.found && read.rows.map((row) => [row.analysis.id, row.feedback?.agreement ?? null]).sort()).toEqual([[uuid(2), "discordo"], [uuid(3), null]]);
+  });
+
+  test("a de outra conta e a inexistente só não vêm, do mesmo jeito", async () => {
+    postgrest.analyses.push(analysisRow(1, at), analysisRow(2, at, OTHER));
+    const [foreign, missing] = [await store.analysesByIds(SUBJECT, [uuid(1), uuid(2)]), await store.analysesByIds(SUBJECT, [uuid(1), uuid(9)])];
+    expect(foreign).toEqual(missing);
+    expect(foreign.found && foreign.rows.map((row) => row.analysis.id)).toEqual([uuid(1)]);
+  });
+
+  test("o código fora do UUID não vira filtro; a falha e a linha fora da forma derrubam a leitura", async () => {
+    expect(await store.analysesByIds(SUBJECT, [uuid(1), `${uuid(2)}),id.gt.(0`])).toEqual({ found: false, unavailable: true });
+    expect(postgrest.requests).toHaveLength(0);
+    postgrest.analyses.push({ ...analysisRow(1, at), score: 101 });
+    expect(await store.analysesByIds(SUBJECT, [uuid(1), uuid(2)])).toEqual({ found: false, unavailable: true });
+    expect(await store.analysesByIds({ userId: USER, accessToken: [TOKEN, "x"].join("") }, [uuid(1), uuid(2)])).toEqual({ found: false, unavailable: true });
+  });
+});

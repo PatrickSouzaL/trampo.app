@@ -5,6 +5,8 @@ import {
   ACCOUNT_ROUTES,
   AccountAnalysesCursorSchema,
   AccountAnalysesPageSchema,
+  AccountAnalysesPairQuerySchema,
+  AccountAnalysesPairSchema,
   AccountAnalysesQuerySchema,
   AccountAnalysesSummarySchema,
   AccountAnalysisItemSchema,
@@ -157,5 +159,23 @@ describe('o resumo do painel (ADR-040 D2)', () => {
     ['acima do teto', { total: ACCOUNT_SUMMARY_MAX_ROWS + 1, verdicts: { ...none, foge: ACCOUNT_SUMMARY_MAX_ROWS + 1 } }],
   ])('%s: recusado', (_caso, over) => {
     expect(AccountAnalysesSummarySchema.safeParse(summary(over)).success).toBe(false);
+  });
+});
+
+describe('o par da comparação (ADR-040 D6)', () => {
+  const [a, b] = ['3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b', '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e'];
+  const item = (id: string) => ({ id, createdAt: '2026-11-15T12:00:00.000Z', decisionPath: 'extracao_llm', verdict: 'neutro', score: 50, feedback: null });
+  const result = (over: Record<string, unknown> = {}) => ({ schemaVersion: 1, analysisHistory: true, pair: [item(a), item(b)], ...over });
+
+  test('os dois códigos, e só eles', () => {
+    expect(AccountAnalysesPairQuerySchema.safeParse({ a, b }).success).toBe(true);
+    for (const bad of [{}, { a }, { b }, { a, b: a }, { a, b: a.toUpperCase() }, { a, b: 'x' }, { a: `${a})`, b }, { a, b, c: a }, { a: [a, b], b }]) expect(AccountAnalysesPairQuerySchema.safeParse(bad).success).toBe(false);
+  });
+
+  test('o par ou o `null`; nunca um lado só, o mesmo dos dois lados nem o par com o histórico desligado', () => {
+    for (const ok of [result(), result({ pair: null }), result({ analysisHistory: false, pair: null })]) expect(AccountAnalysesPairSchema.safeParse(ok).success).toBe(true);
+    for (const bad of [{ pair: [item(a)] }, { pair: [item(a), null] }, { pair: [item(a), item(a)] }, { pair: [item(a), item(b), item(b)] }, { analysisHistory: false }, { motivo: 'outra_conta' }]) {
+      expect(AccountAnalysesPairSchema.safeParse(result(bad)).success).toBe(false);
+    }
   });
 });

@@ -98,6 +98,7 @@ beforeEach(() => {
   api.deletions.length = 0;
   api.history.clear();
   api.identity.clear();
+  api.foreign.clear();
   api.requests.length = 0;
 });
 
@@ -1322,6 +1323,48 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     const text = await down.text();
     expect(text).toContain('data-painel="indisponivel"');
     expect(text).toContain("Você está conectado.");
+  });
+
+  it("(ADR-040 D6) comparar: as caixas e o formulário GET, as duas lado a lado com o destaque, a orientação e a mesma resposta para o que não é da pessoa", async () => {
+    const session = await login();
+    const page = (query: string) => get(`${PAGINA}/comparar${query}`, withSession(session));
+    api.history.set(OWNER, true);
+    const [a] = plant(1) as [string];
+    // Com uma análise só, não há o que comparar.
+    expect(await (await get(PAGINA, withSession(session))).text()).not.toContain("data-comparar");
+    api.analyses.length = 0;
+    const [, b, foreign] = plant(3) as [string, string, string];
+    Object.assign(api.analyses[0] as object, { score: 40, verdict: "foge", jobTitle: 'Dev & "Cia"', jobUrl: "https://acme.gupy.io/jobs/1", scoreDetail: [{ dimension: "salario", outcome: "nao_atende", importance: "ponderado" }] });
+    Object.assign(api.analyses[1] as object, { scoreDetail: [{ dimension: "salario", outcome: "atende", importance: "ponderado" }, { dimension: "stack", outcome: "atende", importance: "ponderado" }] });
+    const history = await (await get(PAGINA, withSession(session))).text();
+    const compareForm = /<form\b[^>]*data-comparar[^>]*>/.exec(history)?.[0] ?? "";
+    for (const attribute of ['id="comparar"', 'method="get"', 'action="/conta/analises/comparar"']) expect(compareForm).toContain(attribute);
+    expect([...history.matchAll(/<input type="checkbox"[^>]*form="comparar"[^>]*>/g)]).toHaveLength(3);
+
+    const response = await page(`?analise=${a}&analise=${b}`);
+    expect(response.status).toBe(200);
+    expectSecurityHeaders(response, "comparar");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const html = await response.text();
+    expect(html).toContain('data-comparacao="comparacao"');
+    expect(html).toContain("A Vaga 2 tem 30 pontos a mais.");
+    expect(html).toContain("Dev &amp; &quot;Cia&quot;</a>");
+    const differs = [...html.matchAll(/<tr data-linha="(\w+)" data-difere="(\w+)"><th scope="row">([^<]+?) ?</g)].map((match) => [match[1], match[2], match[3]]);
+    expect(differs).toEqual([["vaga", "nao", "Vaga"], ["data", "nao", "Data"], ["nota", "sim", "Nota"], ["veredito", "sim", "Veredito"], ["criterio", "nao", "Tecnologias"], ["criterio", "sim", "Salário"]]);
+    expect(html).toContain("Não guardado");
+
+    for (const [query, text] of [["", "Nenhuma vaga marcada."], [`?analise=${a}`, "Só uma vaga marcada."], [`?analise=${a}&analise=${b}&analise=${foreign}`, "Mais de duas vagas marcadas."]] as const) {
+      const guided = await page(query);
+      expect(guided.status, query).toBe(200);
+      expect(await guided.text(), query).toContain(text);
+    }
+    api.foreign.add(foreign);
+    // Uma tela só para os três casos: fora o nonce e os códigos do endereço, nada muda.
+    const main = async (id: string) => /<main[\s\S]*<\/main>/.exec(await (await page(`?analise=${a}&analise=${id}`)).text())?.[0];
+    const [ofOther, invented, malformed] = [await main(foreign), await main("11111111-2222-4333-8444-555555555555"), await main("x")];
+    expect(ofOther).toContain("Não encontramos as duas análises");
+    expect([invented, malformed]).toEqual([ofOther, ofOther]);
+    expect((await get(`${PAGINA}/comparar?analise=${a}&analise=${b}`)).status).toBe(307);
   });
 
   it("(PH11) nenhum parâmetro ou cabeçalho muda o destino da avaliação (sem open redirect)", async () => {

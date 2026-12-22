@@ -16,6 +16,7 @@
 // Nunca rejeita, e nada do `sub`, do token ou dos dados vai a log.
 import {
   type AccountAnalysesPage,
+  type AccountAnalysesPair,
   type AccountAnalysesSummary,
   type AccountExport,
   type AccountSettings,
@@ -70,6 +71,8 @@ export const ACCOUNT_SERVICE_POLICY = {
   analysesTimeoutMs: 5_000,
   /** O painel (ADR-040 D2): uma leitura só. Com a leitura da opção, cabe nos 5 s que o portal espera. */
   summaryTimeoutMs: 2_500,
+  /** A comparação (ADR-040 D6): duas leituras curtas. Com a da opção, cabe nos 5 s que o portal espera. */
+  pairTimeoutMs: 2_500,
   accessTokenMaxChars: ACCESS_TOKEN_MAX_CHARS,
 } as const;
 
@@ -83,6 +86,9 @@ export type AnalysisHistoryOutcome = AnalysisHistoryResult | "indisponivel";
 export type AccountAnalysesOutcome =
   | { readonly ok: true; readonly page: AccountAnalysesPage }
   | { readonly ok: false; readonly reason: "cursor_invalido" | "indisponivel" };
+
+/** As duas análises da comparação, ou `pair: null`; a falha é sempre `ok: false` (503), nunca "não encontrada". */
+export type AccountPairOutcome = { readonly ok: true; readonly result: AccountAnalysesPair } | { readonly ok: false };
 
 /** O resumo do histórico; a falha é sempre `ok: false` (503). */
 export type AccountSummaryOutcome = { readonly ok: true; readonly summary: AccountAnalysesSummary } | { readonly ok: false };
@@ -143,6 +149,7 @@ const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
 const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
 const SCORES_UNAVAILABLE: AnalysisScoresRead = { found: false, unavailable: true };
 const SUMMARY_UNAVAILABLE: AccountSummaryOutcome = { ok: false };
+const PAIR_UNAVAILABLE: AccountPairOutcome = { ok: false };
 const ANALYSES_UNAVAILABLE: AccountAnalysesOutcome = { ok: false, reason: "indisponivel" };
 const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
@@ -286,6 +293,30 @@ export class AccountService {
     const { store, clock } = this.#deps;
     const read = await withDeadline(clock, ACCOUNT_SERVICE_POLICY.summaryTimeoutMs, (signal) => store.analysisScores(input.data, signal).then(revalidateScores), SCORES_UNAVAILABLE);
     return read.found ? { ok: true, summary: summarizeAnalyses(true, read.rows, read.truncated) } : SUMMARY_UNAVAILABLE;
+  }
+
+  /**
+   * As duas análises, na ordem pedida (ADR-040 D6). Faltou uma, por qualquer motivo, o par é `null`: a resposta não separa a
+   * de outra conta da que não existe.
+   */
+  async pair(subject: AccountSubject, a: string, b: string): Promise<AccountPairOutcome> {
+    const input = SubjectSchema.safeParse(subject);
+    if (!input.success) return PAIR_UNAVAILABLE;
+    const settings = await this.settings(input.data);
+    if (!settings.ok) return PAIR_UNAVAILABLE;
+    const result = (analysisHistory: boolean, pair: AccountAnalysesPair["pair"]): AccountPairOutcome => ({ ok: true, result: { schemaVersion: ACCOUNT_SCHEMA_VERSION, analysisHistory, pair } });
+    if (!settings.settings.analysisHistory) return result(false, null);
+    const { store, clock } = this.#deps;
+    // O Postgres devolve o UUID em minúsculas.
+    const ids = [a.toLowerCase(), b.toLowerCase()] as const;
+    const read = await withDeadline(clock, ACCOUNT_SERVICE_POLICY.pairTimeoutMs, (signal) => store.analysesByIds(input.data, ids, signal).then(revalidatePage), PAGE_UNAVAILABLE);
+    if (!read.found) return PAIR_UNAVAILABLE;
+    const [first, second] = ids.map((id) => read.rows.find((row) => row.analysis.id === id));
+    if (first === undefined || second === undefined) return result(true, null);
+    return result(true, [
+      { ...first.analysis, feedback: first.feedback },
+      { ...second.analysis, feedback: second.feedback },
+    ]);
   }
 
   /** Uma página do histórico (ADR-031 §7.9 D9.3). O cursor vem do pedido, opaco; nada é lido antes de conferi-lo. */

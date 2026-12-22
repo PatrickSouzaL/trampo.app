@@ -163,6 +163,40 @@ export const HISTORY_PAGE_TEXTS = Object.freeze({
   dicaPlanilha: "Todas as análises guardadas, sem os filtros. Usa o mesmo limite de “Baixar os seus dados”.",
 } as const);
 
+/** Os textos da comparação (ADR-040 D6). */
+export const COMPARE_TEXTS = Object.freeze({
+  titulo: "Comparar duas vagas",
+  explicacao: "A nota, o veredito e cada critério lado a lado. O que mudou de uma vaga para a outra aparece com a marca Diferente.",
+  marcar: "Comparar",
+  botao: "Comparar as 2 marcadas",
+  dica: "Marque duas vagas desta página. Para achar vagas de outras páginas, use os filtros.",
+  nenhuma: "Nenhuma vaga marcada. Volte ao histórico, marque duas vagas e clique em Comparar as 2 marcadas.",
+  uma: "Só uma vaga marcada. Volte ao histórico e marque mais uma.",
+  demais: "Mais de duas vagas marcadas. Volte ao histórico e deixe só duas.",
+  naoEncontrada: "Não encontramos as duas análises no seu histórico. Elas podem ter passado dos 90 dias ou sido apagadas. Volte ao histórico e escolha de novo.",
+  indisponivel: "Não deu para carregar a comparação agora. Tente de novo em instantes.",
+  voltar: "Voltar ao histórico",
+  legenda: "As duas vagas lado a lado",
+  criterio: "Critério",
+  primeira: "Vaga 1",
+  segunda: "Vaga 2",
+  data: "Data",
+  vaga: "Vaga",
+  nota: "Nota",
+  veredito: "Veredito",
+  difere: "Diferente",
+  naoGuardado: "Não guardado",
+  empate: "As duas têm a mesma nota.",
+  semDetalhe: "Nenhuma das duas guardou o que pesou na nota. As análises novas guardam.",
+} as const);
+
+/** Quem está na frente, em uma frase. */
+export function compareSummary(difference: number): string {
+  if (difference === 0) return COMPARE_TEXTS.empate;
+  const points = Math.abs(difference);
+  return `A ${difference > 0 ? COMPARE_TEXTS.primeira : COMPARE_TEXTS.segunda} tem ${points} ${points === 1 ? "ponto" : "pontos"} a mais.`;
+}
+
 /** Avisos da página de critérios (ADR-028 D5 e D6), num catálogo próprio: o `?aviso=` da `/conta/criterios` só escolhe daqui. */
 export const CRITERIA_NOTICES = Object.freeze({
   criterios_salvos: "Critérios salvos.",

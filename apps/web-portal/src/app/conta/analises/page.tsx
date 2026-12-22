@@ -13,10 +13,12 @@ import { SESSION_STATE_HEADER } from "../../../server/edge";
 import { HISTORY_POLICY, historyPath, type HistoryFilter, type HistoryRow } from "../../../server/history";
 import { FEEDBACK_REASON_LABELS, VERDICT_LABELS } from "../../../server/history-labels";
 import { ACCOUNT_ANALYSES_SEARCH_MAX_CHARS, ACCOUNT_ANALYSES_SEARCH_MIN_CHARS } from "@trampo/contracts/limits";
-import { HISTORY_NOTICES, HISTORY_PAGE_TEXTS, type HistoryNotice } from "../../../server/notices";
+import { COMPARE_POLICY } from "../../../server/history-compare";
+import { COMPARE_TEXTS, HISTORY_NOTICES, HISTORY_PAGE_TEXTS, type HistoryNotice } from "../../../server/notices";
 import { homeFor } from "../../../server/page-state";
 import { getPortalHistory } from "../../../server/runtime";
 import { AccountNav } from "../nav";
+import { Job } from "./job";
 
 const ACTION = `${HISTORY_POLICY.path}/avaliar`;
 const { analysis, agreement, reason, cursor: cursorField, verdict: verdictField, search: searchField } = HISTORY_POLICY.fields;
@@ -26,30 +28,6 @@ function Notice({ notice }: { readonly notice: HistoryNotice | null }) {
     <p role="status" data-aviso={notice}>
       {HISTORY_NOTICES[notice]}
     </p>
-  );
-}
-
-/** O cargo e a empresa como texto; o link só com a URL conferida pela DAL (ADR-037 §4, condição 7), na mesma aba. */
-function Job({ row }: { readonly row: HistoryRow }) {
-  if (row.cargo === null && row.empresa === null && row.link === null) return <span className="text-xs text-muted">{HISTORY_PAGE_TEXTS.vagaSemDados}</span>;
-  const label = row.cargo ?? HISTORY_PAGE_TEXTS.abrirVaga;
-  return (
-    <>
-      {row.link !== null ? (
-        <a href={row.link} rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" className="link font-medium break-words" data-vaga="link">
-          {label}
-        </a>
-      ) : row.cargo !== null ? (
-        <span className="font-medium break-words" data-vaga="cargo">
-          {row.cargo}
-        </span>
-      ) : null}
-      {row.empresa === null ? null : (
-        <span className="block break-words text-muted" data-vaga="empresa">
-          {row.empresa}
-        </span>
-      )}
-    </>
   );
 }
 
@@ -171,6 +149,7 @@ export default async function Analises({ searchParams }: PageProps<"/conta/anali
   if (view.kind === "sem_sessao") redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
   const filtered = view.kind === "lista" && (view.filter.verdict !== null || view.filter.search !== null);
+  const comparable = view.kind === "lista" && view.rows.length > 1;
 
   return (
     <main className="page max-w-6xl" data-historico={view.kind}>
@@ -226,6 +205,12 @@ export default async function Analises({ searchParams }: PageProps<"/conta/anali
                   <td data-coluna={HISTORY_PAGE_TEXTS.colunaData} className="px-4 py-4 text-muted lg:whitespace-nowrap">{row.quando}</td>
                   <td data-coluna={HISTORY_PAGE_TEXTS.colunaVaga} className="px-4 py-4 lg:max-w-64 lg:min-w-40">
                     <Job row={row} />
+                    {comparable ? (
+                      <label className="mt-2 flex items-center gap-2 text-xs font-medium text-muted">
+                        <input type="checkbox" name={COMPARE_POLICY.field} value={row.id} form={COMPARE_POLICY.formId} aria-label={`${COMPARE_TEXTS.marcar}: ${row.cargo ?? row.quando}`} />
+                        {COMPARE_TEXTS.marcar}
+                      </label>
+                    ) : null}
                   </td>
                   <td data-coluna={HISTORY_PAGE_TEXTS.colunaNota} className="px-4 py-4">
                     <span className="text-2xl font-bold text-ink">{row.nota}</span>
@@ -261,6 +246,15 @@ export default async function Analises({ searchParams }: PageProps<"/conta/anali
             </tbody>
           </table>
         </div>
+      ) : null}
+      {/* As caixas ficam na tabela e apontam para cá pelo `form`: um formulário não pode morar dentro de outro. */}
+      {comparable ? (
+        <form id={COMPARE_POLICY.formId} method="get" action={COMPARE_POLICY.path} data-comparar="" className="flex flex-wrap items-center gap-3">
+          <button type="submit" className="btn-secondary">
+            {COMPARE_TEXTS.botao}
+          </button>
+          <p className="hint">{COMPARE_TEXTS.dica}</p>
+        </form>
       ) : null}
       {view.kind === "lista" && view.rows.length > 0 ? (
         <form method="post" action={`${HISTORY_POLICY.path}/planilha`} data-planilha="" className="flex flex-wrap items-center gap-3">

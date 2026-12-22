@@ -326,6 +326,29 @@ describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
     expect(scores.found && scores.rows[0]).toEqual({ verdict: "recomendado", score: 50, scoreDetail: DETAIL });
   });
 
+  test("(ADR-040 D6) comparar: as duas do dono vêm; a de outra conta e a inexistente dão a mesma leitura", async () => {
+    const [user, stranger] = [await signUp(stack), await signUp(stack)];
+    const store = createSupabaseAccountStore({ client: client() });
+    const log = createSupabaseAnalysisLog({ client: client() });
+    const own: string[] = [];
+    for (const who of [user, stranger]) await expect(store.setAnalysisHistory(subjectOf(who), true)).resolves.toMatchObject({ done: true });
+    for (const who of [user, user, stranger]) await expect(log.append(subjectOf(who), entry())).resolves.toBe("gravada");
+    const idsOf = async (who: typeof user) => {
+      const page = await store.analysesPage(subjectOf(who), null, 5);
+      return page.found ? page.rows.map((row) => row.analysis.id) : [];
+    };
+    own.push(...(await idsOf(user)));
+    const [foreign] = await idsOf(stranger);
+    expect([own.length, typeof foreign]).toEqual([2, "string"]);
+    const read = async (a: string, b: string) => {
+      const found = await store.analysesByIds(subjectOf(user), [a, b]);
+      return found.found ? found.rows.map((row) => row.analysis.id).sort() : null;
+    };
+    await expect(read(own[0] as string, own[1] as string)).resolves.toEqual([...own].sort());
+    await expect(read(own[0] as string, foreign as string)).resolves.toEqual([own[0]]);
+    await expect(read(own[0] as string, "11111111-2222-4333-8444-555555555555")).resolves.toEqual([own[0]]);
+  });
+
   test("sem o aceite só o resumo fica; com ele, os quatro campos voltam no histórico e na exportação; desligar apaga os três", async () => {
     const user = await signUp(stack);
     const store = createSupabaseAccountStore({ client: client() });
