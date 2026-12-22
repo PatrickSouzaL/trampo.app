@@ -13,7 +13,9 @@ type Step = Record<string, unknown>;
 
 const VERSION = 'node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"';
 // Desde a sessão 56 (ADR-019, emenda da sessão 56), o mesmo passo roda também a prova da ociosidade do painel.
-const TEST = "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts";
+// Desde a sessão 59, também o popup, a captura e o painel.
+const TEST =
+  "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts";
 
 function baseSteps(): Step[] {
   return [
@@ -78,7 +80,12 @@ describe("auditWorkflow: a regra navegador (E-1 a E-3)", () => {
       "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts",
       "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/idle.e2e.test.ts",
       "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/idle.e2e.test.ts test/e2e/csp.e2e.test.ts",
-      `${TEST} test/e2e/panel.e2e.test.ts`,
+      // Sessão 59: o comando de antes (sem os três novos), sem um deles, e com um arquivo a mais.
+      "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts",
+      TEST.replace(" test/e2e/popup.e2e.test.ts", ""),
+      TEST.replace(" test/e2e/capture.e2e.test.ts", ""),
+      TEST.replace(" test/e2e/panel.e2e.test.ts", ""),
+      `${TEST} test/e2e/auth.e2e.test.ts`,
       `${TEST} && curl -o x https://example.invalid/x`,
       `echo ok\n${TEST}`,
       "xvfb-run bash",
