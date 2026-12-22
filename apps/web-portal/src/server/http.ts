@@ -55,6 +55,20 @@ export function decodeUtf8(bytes: Uint8Array): string | null {
   }
 }
 
+/** JSON sem chave de protótipo; `undefined` em qualquer desvio, inclusive o aninhamento que estoura a pilha. */
+export function parseJson(text: string): unknown {
+  try {
+    let hostile = false;
+    const value: unknown = JSON.parse(text, (key, inner: unknown) => {
+      if (PROTOTYPE_KEYS.has(key)) hostile = true;
+      return inner;
+    });
+    return hostile ? undefined : value;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * JSON da resposta com teto, `application/json`, UTF-8 estrito e sem chaves de protótipo; `undefined` em qualquer
  * desvio. Lança se o socket cair no meio do corpo (quem chama classifica).
@@ -68,15 +82,5 @@ export async function readJson(response: Response, limit: number): Promise<unkno
   const bytes = await readCapped(response.body, limit);
   if (bytes === null) return undefined;
   const text = decodeUtf8(bytes);
-  if (text === null) return undefined;
-  try {
-    let hostile = false;
-    const value: unknown = JSON.parse(text, (key, inner: unknown) => {
-      if (PROTOTYPE_KEYS.has(key)) hostile = true;
-      return inner;
-    });
-    return hostile ? undefined : value;
-  } catch {
-    return undefined;
-  }
+  return text === null ? undefined : parseJson(text);
 }

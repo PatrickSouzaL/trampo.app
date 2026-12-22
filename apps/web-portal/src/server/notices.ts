@@ -205,12 +205,18 @@ export const CRITERIA_NOTICES = Object.freeze({
   criterios_indisponiveis: "Não deu para salvar agora: o serviço está indisponível. Tente de novo em instantes.",
   criterios_nao_confirmados: "Não conseguimos confirmar se salvou. Confira os valores e salve de novo.",
   formulario_recusado: "O formulário chegou incompleto ou alterado. Recarregue a página e tente de novo.",
+  arquivo_lido: "Arquivo lido. Nada foi salvo ainda.",
+  arquivo_recusado: "Não reconhecemos esse arquivo. Escolha o .json que o botão Baixar critérios gera, com até 64 KB. Nada mudou.",
+  arquivo_grande: "O arquivo é válido, mas tem texto demais para abrir aqui. Encurte as listas ou as observações dele e carregue de novo. Nada mudou.",
+  arquivo_nao_aberto: "Não deu para abrir o arquivo agora: o serviço está indisponível. Tente de novo em instantes. Nada mudou.",
+  arquivo_indisponivel: "Não deu para baixar os critérios agora. Tente de novo em instantes.",
+  arquivo_sem_criterios: "Você ainda não salvou critérios, então não há o que baixar.",
 } as const);
 
 export type CriteriaNotice = keyof typeof CRITERIA_NOTICES;
 
-/** Os avisos de uma gravação que falhou: só eles vêm com rascunho (ADR-028 D8). */
-export const DRAFT_NOTICES: ReadonlySet<CriteriaNotice> = new Set(["criterios_invalidos", "criterios_recusados", "criterios_indisponiveis", "criterios_nao_confirmados"]);
+/** Os avisos que vêm com rascunho: a gravação que falhou (ADR-028 D8) e o arquivo carregado (§4.8). */
+export const DRAFT_NOTICES: ReadonlySet<CriteriaNotice> = new Set(["criterios_invalidos", "criterios_recusados", "criterios_indisponiveis", "criterios_nao_confirmados", "arquivo_lido"]);
 
 export function parseCriteriaNotice(value: unknown): CriteriaNotice | null {
   return typeof value === "string" && Object.hasOwn(CRITERIA_NOTICES, value) ? (value as CriteriaNotice) : null;
@@ -225,6 +231,13 @@ export const CRITERIA_PAGE_TEXTS = Object.freeze({
   nenhumAtivo: "Nenhum critério conta na nota. Assim, toda vaga recebe a mesma nota neutra. Escolha a importância de pelo menos um critério, ou comece por um modelo.",
   modelos: "Comece por um modelo pronto e ajuste o que quiser. Nada é salvo até você clicar em Salvar critérios.",
   modeloCarregado: "Ele ainda não está salvo. O que o modelo não define, como a pretensão, a localização e as observações, ficou como você já tinha. Confira e clique em Salvar critérios.",
+  arquivoTitulo: "Levar seus critérios para outro lugar",
+  arquivoBaixar: "Baixar critérios (.json)",
+  arquivoConteudo: "O arquivo traz os critérios salvos, com a sua pretensão e as observações. Guarde em um lugar só seu.",
+  arquivoCampo: "Arquivo de critérios (.json)",
+  arquivoCarregar: "Carregar de um arquivo",
+  arquivoEfeito: "O arquivo enche o formulário no lugar do que está na tela. Nada é salvo até você clicar em Salvar critérios.",
+  arquivoCarregado: "Estes são os critérios do arquivo. Eles ainda não estão salvos. Confira e clique em Salvar critérios.",
 } as const);
 
 /**

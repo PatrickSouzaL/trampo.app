@@ -184,6 +184,12 @@ describe("avisos e textos da conta (ADR-029 D9)", () => {
 describe("avisos dos critérios (ADR-028 D5 e D7)", () => {
   it("catálogo fechado próprio; valor fora dele é ignorado", () => {
     expect(Object.keys(CRITERIA_NOTICES).sort()).toEqual([
+      "arquivo_grande",
+      "arquivo_indisponivel",
+      "arquivo_lido",
+      "arquivo_nao_aberto",
+      "arquivo_recusado",
+      "arquivo_sem_criterios",
       "criterios_indisponiveis",
       "criterios_invalidos",
       "criterios_nao_confirmados",
@@ -191,7 +197,8 @@ describe("avisos dos critérios (ADR-028 D5 e D7)", () => {
       "criterios_salvos",
       "formulario_recusado",
     ]);
-    expect([...DRAFT_NOTICES].sort()).toEqual(["criterios_indisponiveis", "criterios_invalidos", "criterios_nao_confirmados", "criterios_recusados"]);
+    expect([...DRAFT_NOTICES].sort()).toEqual(["arquivo_lido", "criterios_indisponiveis", "criterios_invalidos", "criterios_nao_confirmados", "criterios_recusados"]);
+    for (const key of ["arquivo_recusado", "arquivo_grande", "arquivo_nao_aberto"] as const) expect(CRITERIA_NOTICES[key]).toContain("Nada mudou.");
     expect(parseCriteriaNotice("criterios_salvos")).toBe("criterios_salvos");
     for (const value of ["saiu", "toString", "<script>", undefined, ["criterios_salvos"]]) expect(parseCriteriaNotice(value)).toBeNull();
   });

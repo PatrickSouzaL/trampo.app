@@ -9,10 +9,12 @@
 //   URL, aviso ou log.
 import { z } from "zod";
 
+import type { Download } from "./account";
 import type { ApiClient } from "./api-client";
 import type { PortalConfig } from "./config";
 import { COOKIE_NAMES, cookieWrite, type CookieWrite } from "./cookies";
-import { CRITERIA_FIELDS, checkFormPairs, criteriaToForm, formPairs, formToCriteria, readFormBody, type CriteriaField, type FormValues } from "./criteria-form";
+import { CRITERIA_FILE_POLICY, criteriaFileText, readCriteriaFile } from "./criteria-file";
+import { CRITERIA_FIELDS, FIELD_ORDER, checkFormPairs, criteriaToForm, formPairs, formToCriteria, readFormBody, type CriteriaField, type FormValues } from "./criteria-form";
 import { applyCriteriaModel, parseCriteriaModel, type CriteriaModel } from "./criteria-models";
 import { DRAFT_NOTICES, parseCriteriaNotice, type CriteriaNotice } from "./notices";
 import { SEAL_PURPOSES, createSealer } from "./seal";
@@ -30,7 +32,8 @@ export type CriteriaPageView =
   | {
       readonly kind: "formulario";
       readonly values: FormValues;
-      readonly origin: "salvos" | "padroes" | "rascunho" | "modelo";
+      /** `arquivo`: o rascunho que veio de "Carregar de um arquivo" (ADR-028 §4.8). */
+      readonly origin: "salvos" | "padroes" | "rascunho" | "modelo" | "arquivo";
       /** O modelo pronto que está na tela, ainda não salvo (só com `origin: "modelo"`). */
       readonly model?: CriteriaModel;
       readonly notice: CriteriaNotice | null;
@@ -56,9 +59,16 @@ export interface CriteriaSaveInput {
   readonly sessionCookie: string | undefined;
 }
 
+/** O pedido do "Baixar critérios": sem corpo que se leia. */
+export type CriteriaDownloadInput = Pick<CriteriaSaveInput, "origin" | "secFetchSite" | "sessionCookie">;
+
 export interface CriteriaDal {
   page(input: CriteriaPageInput): Promise<CriteriaPageView>;
   save(input: CriteriaSaveInput): Promise<Redirect | Forbidden>;
+  /** Os critérios salvos como arquivo, com as barreiras da exportação (ADR-029 D9). */
+  download(input: CriteriaDownloadInput): Promise<Download | Redirect | Forbidden>;
+  /** O arquivo vira rascunho na tela. Nada se grava aqui, e a API nem é chamada. */
+  upload(input: CriteriaSaveInput): Promise<Redirect | Forbidden>;
 }
 
 export interface CriteriaDalDeps {
@@ -69,7 +79,7 @@ export interface CriteriaDalDeps {
   readonly now: () => number;
 }
 
-const DraftNoticeSchema = z.enum(["criterios_invalidos", "criterios_recusados", "criterios_indisponiveis", "criterios_nao_confirmados"]);
+const DraftNoticeSchema = z.enum(["criterios_invalidos", "criterios_recusados", "criterios_indisponiveis", "criterios_nao_confirmados", "arquivo_lido"]);
 type DraftNotice = z.infer<typeof DraftNoticeSchema>;
 
 const DraftSchema = z.strictObject({
@@ -78,7 +88,8 @@ const DraftSchema = z.strictObject({
   iat: z.int(),
   a: DraftNoticeSchema,
   c: z.array(z.enum(CRITERIA_FIELDS)).max(CRITERIA_FIELDS.length),
-  p: z.array(z.tuple([z.string(), z.string()])),
+  /** Cada nome vai como a posição dele no `FIELD_ORDER`: o cookie tem teto, e os nomes tomariam metade dele. */
+  p: z.array(z.tuple([z.int().min(0).max(FIELD_ORDER.length - 1), z.string()])),
 });
 
 export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
@@ -98,11 +109,11 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
   /** O rascunho selado; `undefined` sem `sid` ou acima do teto do selo (o aviso segue sem ele). */
   const sealDraft = (sessionId: string | undefined, notice: DraftNotice, fields: readonly CriteriaField[], values: FormValues): CookieWrite | undefined => {
     if (sessionId === undefined) return undefined;
-    const sealed = draftSealer.seal(JSON.stringify({ sid: sessionId, iat: nowSeconds(), a: notice, c: fields, p: formPairs(values) }));
+    const sealed = draftSealer.seal(JSON.stringify({ sid: sessionId, iat: nowSeconds(), a: notice, c: fields, p: formPairs(values).map(([name, value]) => [FIELD_ORDER.indexOf(name), value]) }));
     return sealed === null ? undefined : cookieWrite(COOKIE_NAMES.rascunho, sealed, DRAFT_POLICY.maxAgeSeconds);
   };
 
-  const openDraft = (cookie: string | undefined, sessionId: string): { readonly values: FormValues; readonly fields: readonly CriteriaField[] } | null => {
+  const openDraft = (cookie: string | undefined, sessionId: string): { readonly values: FormValues; readonly fields: readonly CriteriaField[]; readonly notice: DraftNotice } | null => {
     const text = cookie === undefined ? null : draftSealer.open(cookie);
     if (text === null) return null;
     let parsed: z.infer<typeof DraftSchema>;
@@ -115,9 +126,16 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
     }
     const age = nowSeconds() - parsed.iat;
     if (parsed.sid !== sessionId || age < 0 || age > DRAFT_POLICY.maxAgeSeconds) return null;
-    const values = checkFormPairs(parsed.p);
-    return values === null ? null : { values, fields: parsed.c };
+    const values = checkFormPairs(parsed.p.map(([index, value]) => [FIELD_ORDER[index] as string, value]));
+    return values === null ? null : { values, fields: parsed.c, notice: parsed.a };
   };
+
+  /** 401 da API: a renovação forçada decide, a partir do cookie mais novo (T30). `home` só com a sessão morta. */
+  const afterRefusal = async (access: ApiAccess & { readonly ok: true }, sessionCookie: string | undefined): Promise<{ readonly home: Redirect } | { readonly session: CookieWrite | undefined }> => {
+    const forced = await auth.apiAccess(access.cookie?.value ?? sessionCookie, "forcada");
+    return !forced.ok && forced.state !== "indisponivel" ? { home: home(forced) } : { session: forced.cookie ?? access.cookie };
+  };
+  const sameOrigin = (input: CriteriaDownloadInput): boolean => input.origin === config.portalOrigin && input.secFetchSite === "same-origin";
 
   return {
     async page({ sessionCookie, draftCookie, aviso, modelo }) {
@@ -125,7 +143,7 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
       if (!access.ok) return { kind: "sem_sessao" };
       const notice = parseCriteriaNotice(aviso);
       const draft = openDraft(draftCookie, access.sessionId);
-      if (draft !== null) return { kind: "formulario", values: draft.values, origin: "rascunho", notice, fields: draft.fields, draftLost: false };
+      if (draft !== null) return { kind: "formulario", values: draft.values, origin: draft.notice === "arquivo_lido" ? "arquivo" : "rascunho", notice, fields: draft.fields, draftLost: false };
       const read = await api.readCriteria(access.accessToken);
       // O 401 da leitura também é indisponível: a página não grava cookie, e a sessão morta é o proxy que pega (D4).
       if (!read.ok) return { kind: "indisponivel", notice };
@@ -136,8 +154,34 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
       return { kind: "formulario", values: criteriaToForm(read.criteria), origin: read.criteria === null ? "padroes" : "salvos", notice, fields: [], draftLost };
     },
 
+    async download(input) {
+      if (!sameOrigin(input)) return { kind: "forbidden" };
+      const access = await auth.apiAccess(input.sessionCookie, "gravacao");
+      if (!access.ok) return access.state === "indisponivel" ? redirect(criteriaPage("arquivo_indisponivel"), [access.cookie]) : home(access);
+      const read = await api.readCriteria(access.accessToken);
+      if (read.ok) {
+        if (read.criteria === null) return redirect(criteriaPage("arquivo_sem_criterios"), [access.cookie]);
+        const cookies = access.cookie === undefined ? [] : [access.cookie];
+        return { kind: "download", filename: CRITERIA_FILE_POLICY.filename, contentType: "application/json; charset=utf-8", body: criteriaFileText(read.criteria), cookies };
+      }
+      if (read.reason !== "recusado") return redirect(criteriaPage("arquivo_indisponivel"), [access.cookie]);
+      const refused = await afterRefusal(access, input.sessionCookie);
+      return "home" in refused ? refused.home : redirect(criteriaPage("arquivo_indisponivel"), [refused.session]);
+    },
+
+    async upload(input) {
+      if (!sameOrigin(input)) return { kind: "forbidden" };
+      // A sessão antes do corpo: sem login, nenhum byte do arquivo é lido.
+      const access = await auth.apiAccess(input.sessionCookie, "gravacao");
+      if (!access.ok) return access.state === "indisponivel" ? redirect(criteriaPage("arquivo_nao_aberto"), [access.cookie]) : home(access);
+      const criteria = await readCriteriaFile(input.contentType, input.body);
+      if (criteria === null) return redirect(criteriaPage("arquivo_recusado"), [access.cookie]);
+      const draft = sealDraft(access.sessionId, "arquivo_lido", [], criteriaToForm(criteria));
+      return redirect(criteriaPage(draft === undefined ? "arquivo_grande" : "arquivo_lido"), [access.cookie, draft]);
+    },
+
     async save({ origin, secFetchSite, contentType, body, sessionCookie }) {
-      if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };
+      if (!sameOrigin({ origin, secFetchSite, sessionCookie })) return { kind: "forbidden" };
       const pairs = await readFormBody(contentType, body);
       const values = pairs === null ? null : checkFormPairs(pairs);
       if (values === null) return redirect(criteriaPage("formulario_recusado"), []);
@@ -159,10 +203,9 @@ export function createCriteriaDal(deps: CriteriaDalDeps): CriteriaDal {
       if (written.reason === "nao_recebido") return failed("criterios_indisponiveis", [], access.cookie);
       if (written.reason === "pode_ter_gravado") return failed("criterios_nao_confirmados", [], access.cookie);
 
-      // 401 da API: a renovação forçada decide, a partir do cookie mais novo. Nada foi gravado, e o PUT não se repete.
-      const forced = await auth.apiAccess(access.cookie?.value ?? sessionCookie, "forcada");
-      if (!forced.ok && forced.state !== "indisponivel") return home(forced);
-      return failed("criterios_indisponiveis", [], forced.cookie ?? access.cookie);
+      // 401 da API: nada foi gravado, e o PUT não se repete.
+      const refused = await afterRefusal(access, sessionCookie);
+      return "home" in refused ? refused.home : failed("criterios_indisponiveis", [], refused.session);
     },
   };
 }

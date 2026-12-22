@@ -330,9 +330,8 @@ describe("critérios (ADR-028, SR-27)", () => {
     for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
     // O formulário é POST para a rota fixa (sem JS próprio): a pretensão nunca vai a URL.
     const forms = [...html.matchAll(/<form\b[^>]*>/g)].map((match) => match[0]);
-    expect(forms).toHaveLength(1);
-    expect(forms[0]).toContain('method="post"');
-    expect(forms[0]).toContain('action="/conta/criterios/salvar"');
+    expect(forms.map((form) => /action="([^"]+)"/.exec(form)?.[1])).toEqual(["/conta/criterios/salvar", "/conta/criterios/carregar"]);
+    for (const form of forms) expect(form).toContain('method="post"');
     const cases: Array<readonly [string, Promise<Response>, number]> = [
       ["POST sem Origin", get(SAVE, { method: "POST", headers: { cookie: `${COOKIE_NAMES.sessao}=${session}` } }), 403],
       ["GET da rota", get(SAVE), 405],
@@ -438,6 +437,44 @@ describe("critérios (ADR-028, SR-27)", () => {
       expect(location.startsWith(`${portal}/conta/criterios?aviso=`), path).toBe(true);
       expect(location, path).not.toContain("evil");
     }
+  });
+
+  it("(ADR-028 §4.8) o arquivo: baixar como anexo, carregar como rascunho sem gravar, o hostil recusado e as barreiras", async () => {
+    const session = await login();
+    const cookie = `${COOKIE_NAMES.sessao}=${session}`;
+    const post = (path: string, body: BodyInit | null, over: Record<string, string> = {}) =>
+      fetch(`${portal}/conta/criterios/${path}`, { method: "POST", redirect: "manual", headers: { cookie, origin: portal, "sec-fetch-site": "same-origin", ...over }, body });
+    const form = (content: string, name = "arquivo") => {
+      const data = new FormData();
+      data.append(name, new File([content], "c.json", { type: "application/json" }));
+      return data;
+    };
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    const saved = await post("baixar", null);
+    expect([saved.status, saved.headers.get("content-disposition"), saved.headers.get("content-type"), saved.headers.get("cache-control")]).toEqual([200, 'attachment; filename="trampo-criterios.json"', "application/json; charset=utf-8", "no-store"]);
+    expectSecurityHeaders(saved, "baixar");
+    const text = await saved.text();
+    expect(JSON.parse(text)).toEqual(fullCriteria());
+    api.rows.clear();
+    api.requests.length = 0;
+    const loaded = await post("carregar", form(text));
+    expect([loaded.status, loaded.headers.get("location")]).toEqual([303, `${portal}/conta/criterios?aviso=arquivo_lido`]);
+    const draft = (loaded.headers.getSetCookie()[0] as string).split(";")[0] as string;
+    expect(draft).not.toContain(SALARY_CANARY_TEXT);
+    const html = await (await get("/conta/criterios?aviso=arquivo_lido", { headers: { cookie: `${cookie}; ${draft}` } })).text();
+    expect(html).toContain('data-origem="arquivo"');
+    expect(html).toContain(SALARY_CANARY_TEXT);
+    expect(api.requests).toHaveLength(0);
+    for (const body of [form("{}"), form(text, "outro"), form("x".repeat(3_000_000))]) {
+      const refused = await post("carregar", body);
+      expect([refused.status, refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([303, `${portal}/conta/criterios?aviso=arquivo_recusado`, []]);
+    }
+    for (const path of ["baixar", "carregar"]) {
+      expect((await get(`/conta/criterios/${path}`)).status, path).toBe(405);
+      expect((await post(path, form(text), { origin: "https://evil.invalid" })).status, path).toBe(403);
+      expect((await post(path, form(text), { cookie: "" })).headers.get("location"), path).toBe(`${portal}/`);
+    }
+    expect(api.requests).toHaveLength(0);
   });
 
   it("a API fora na leitura: a página diz indisponível e não mostra o formulário de padrões", async () => {

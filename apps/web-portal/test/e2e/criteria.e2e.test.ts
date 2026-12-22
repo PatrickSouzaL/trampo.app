@@ -2,6 +2,8 @@
 // real, sem JS próprio, contra o GoTrue e a API simulados, com o build de produção no `next start`. Cada "0" tem
 // controle positivo. Rodar com o portal construído:
 // pnpm --filter @trampo/web-portal build && pnpm --filter @trampo/web-portal test:e2e
+import { readFile } from "node:fs/promises";
+
 import type { UserCriteria } from "@trampo/contracts/user-criteria";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -144,6 +146,36 @@ describe("critérios no Edge (ADR-028 §4.3)", () => {
     expect(savedRow()?.stack.niceToHave).toEqual(["Git"]);
     expect(await tab.page.locator("section[data-origem]").getAttribute("data-origem")).toBe("salvos");
     expect(await tab.page.locator("[data-ativos]").getAttribute("data-ativos")).toBe("4");
+  });
+
+  it("(ADR-028 §4.8) baixar, mudar tudo e carregar de volta: o formulário enche, nada grava até o Salvar; o arquivo grande é recusado", async () => {
+    await openCriteria();
+    expect(await tab.page.getByRole("button", { name: CRITERIA_PAGE_TEXTS.arquivoBaixar }).count()).toBe(0);
+    await fill();
+    await save();
+    const waiting = tab.page.waitForEvent("download");
+    await tab.page.getByRole("button", { name: CRITERIA_PAGE_TEXTS.arquivoBaixar }).click();
+    const file = await waiting;
+    expect(file.suggestedFilename()).toBe("trampo-criterios.json");
+    const buffer = await readFile(await file.path());
+    expect(JSON.parse(buffer.toString("utf8"))).toEqual(savedRow());
+    stack.api.rows.clear();
+    const load = async (content: Buffer) => {
+      await tab.page.goto(`${stack.portal}/conta/criterios`);
+      await tab.page.getByLabel(CRITERIA_PAGE_TEXTS.arquivoCampo).setInputFiles({ name: "meus.json", mimeType: "application/json", buffer: content });
+      await tab.page.getByRole("button", { name: CRITERIA_PAGE_TEXTS.arquivoCarregar }).click();
+      await tab.page.waitForURL((url) => url.search.includes("aviso=arquivo_"), { timeout: 10_000 });
+    };
+    await load(Buffer.alloc(200_000, 32));
+    expect(await tab.page.getByRole("status").innerText()).toBe(CRITERIA_NOTICES.arquivo_recusado);
+    await load(buffer);
+    expect(await tab.page.locator("section[data-origem]").getAttribute("data-origem")).toBe("arquivo");
+    expect(await field("salary.minimum").inputValue()).toBe("73519.87");
+    expect(await field("stack.mustHave").inputValue()).toBe("TypeScript\nNode.js");
+    expect(puts()).toHaveLength(1);
+    await save();
+    expect(puts()).toHaveLength(2);
+    expect(savedRow()).toEqual(JSON.parse(buffer.toString("utf8")));
   });
 
   it("o 503 do PUT mantém a sessão e devolve o rascunho, de uso único", async () => {

@@ -9,7 +9,8 @@ import { createApiClient } from "../../src/server/api-client";
 import { parsePortalConfig, type PortalConfig } from "../../src/server/config";
 import { COOKIE_NAMES, type CookieWrite } from "../../src/server/cookies";
 import { DRAFT_POLICY, createCriteriaDal, type CriteriaDal } from "../../src/server/criteria";
-import { criteriaToForm, defaultFormValues, formPairs, type FormValues } from "../../src/server/criteria-form";
+import { CRITERIA_FILE_POLICY, criteriaFileText, readCriteriaFile } from "../../src/server/criteria-file";
+import { FIELD_ORDER, criteriaToForm, defaultFormValues, formPairs, type FormValues } from "../../src/server/criteria-form";
 import { applyCriteriaModel } from "../../src/server/criteria-models";
 import { createGotrueClient } from "../../src/server/gotrue";
 import { SEAL_PURPOSES, createSealer } from "../../src/server/seal";
@@ -107,7 +108,8 @@ async function saveRedirect(sessionCookie: string | undefined, values: FormValue
 /** O rascunho aberto, para conferir o que foi selado. */
 function openDraft(result: Redirect): { sid: string; iat: number; a: string; c: string[]; p: Array<[string, string]> } {
   const draft = cookieOf(result, COOKIE_NAMES.rascunho) as CookieWrite;
-  return JSON.parse(rascunhoSealer().open(draft.value) as string) as { sid: string; iat: number; a: string; c: string[]; p: Array<[string, string]> };
+  const sealed = JSON.parse(rascunhoSealer().open(draft.value) as string) as { sid: string; iat: number; a: string; c: string[]; p: Array<[number, string]> };
+  return { ...sealed, p: sealed.p.map(([index, value]) => [FIELD_ORDER[index] as string, value]) };
 }
 
 describe("save: a gravação (ADR-028 D6)", () => {
@@ -402,14 +404,17 @@ describe("page: a página (ADR-028 D5 e D8)", () => {
   it("rascunho de outra sessão, vencido, adulterado ou de outra finalidade: ignorado, e o aviso diz que se perdeu", async () => {
     const session = await login();
     api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
-    const pairs = formPairs(criteriaToForm(fullCriteria()));
+    const pairs = formPairs(criteriaToForm(fullCriteria())).map(([name, value]) => [FIELD_ORDER.indexOf(name), value] as const);
     const seal = (payload: unknown) => rascunhoSealer().seal(JSON.stringify(payload)) as string;
     const good = { sid: sidOf(session), iat: nowS(), a: "criterios_indisponiveis", c: [], p: pairs };
     const drafts = [
       seal({ ...good, sid: randomUUID() }),
       seal({ ...good, iat: nowS() - DRAFT_POLICY.maxAgeSeconds - 1 }),
       seal({ ...good, iat: nowS() + 60 }),
-      seal({ ...good, p: [...pairs, ["userId", "x"]] }),
+      seal({ ...good, p: [...pairs, [FIELD_ORDER.length, "x"]] }),
+      seal({ ...good, p: [...pairs, [-1, "x"]] }),
+      seal({ ...good, p: [...pairs, pairs.find(([index]) => FIELD_ORDER[index] === "notes")] }),
+      seal({ ...good, p: formPairs(criteriaToForm(fullCriteria())) }),
       seal({ ...good, c: ["inexistente"] }),
       seal({ ...good, a: "saiu" }),
       seal({ ...good, extra: 1 }),
@@ -433,7 +438,7 @@ describe("page: a página (ADR-028 D5 e D8)", () => {
 
   it("rascunho no limite exato de 120 s: aceito", async () => {
     const session = await login();
-    const good = { sid: sidOf(session), iat: nowS() - DRAFT_POLICY.maxAgeSeconds, a: "criterios_invalidos", c: ["notes"], p: formPairs(criteriaToForm(fullCriteria())) };
+    const good = { sid: sidOf(session), iat: nowS() - DRAFT_POLICY.maxAgeSeconds, a: "criterios_invalidos", c: ["notes"], p: formPairs(criteriaToForm(fullCriteria())).map(([name, value]) => [FIELD_ORDER.indexOf(name), value]) };
     const view = await dal.page({ sessionCookie: session, draftCookie: rascunhoSealer().seal(JSON.stringify(good)) as string, aviso: "criterios_invalidos" });
     expect(view).toMatchObject({ origin: "rascunho", fields: ["notes"] });
   });
@@ -442,5 +447,159 @@ describe("page: a página (ADR-028 D5 e D8)", () => {
     const session = await login();
     api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
     expect(await dal.page({ sessionCookie: session, draftCookie: undefined, aviso: "criterios_indisponiveis" })).toEqual({ kind: "indisponivel", notice: "criterios_indisponiveis" });
+  });
+});
+
+describe("o arquivo dos critérios (ADR-028 §4.8)", () => {
+  const multipart = async (parts: ReadonlyArray<readonly [string, string | Uint8Array<ArrayBuffer>, string?]>) => {
+    const form = new FormData();
+    for (const [name, content, filename] of parts) {
+      if (filename === undefined) form.append(name, content as string);
+      else form.append(name, new File([content], filename, { type: "application/json" }));
+    }
+    const response = new Response(form);
+    return { contentType: response.headers.get("content-type") as string, bytes: new Uint8Array(await response.arrayBuffer()) };
+  };
+  const streamOf = (bytes: Uint8Array) => new Response(Buffer.from(bytes)).body as ReadableStream<Uint8Array>;
+  const file = (text: string | Uint8Array<ArrayBuffer>) => multipart([["arquivo", text, "c.json"]]);
+  const read = async (sent: { contentType: string; bytes: Uint8Array }) => readCriteriaFile(sent.contentType, streamOf(sent.bytes));
+  const good = JSON.stringify(fullCriteria());
+  const upload = async (session: string | undefined, text: string, over: Partial<typeof allowed> = {}) => {
+    const sent = await file(text);
+    return dal.upload({ ...allowed, contentType: sent.contentType, ...over, body: streamOf(sent.bytes), sessionCookie: session });
+  };
+  const download = (session: string | undefined, over: Partial<typeof allowed> = {}) => dal.download({ ...allowed, ...over, sessionCookie: session });
+
+  it("o que se baixa é o que se carrega, com ou sem BOM e com qualquer nome de arquivo", async () => {
+    expect(await read(await file(criteriaFileText(fullCriteria())))).toEqual(fullCriteria());
+    expect(await read(await file(`\uFEFF${good}`))).toEqual(fullCriteria());
+    expect(await read(await multipart([["arquivo", good, "../../etc/x.exe"]]))).toEqual(fullCriteria());
+  });
+
+  it("conteúdo hostil: null em todos, sem lançar", async () => {
+    const without = Object.fromEntries(Object.entries(fullCriteria()).filter(([key]) => key !== "notes"));
+    const contents: Array<string | Uint8Array<ArrayBuffer>> = [
+      "", "null", "[]", "{", "não é json", `${good}${good}`,
+      JSON.stringify({ ...fullCriteria(), userId: randomUUID() }),
+      JSON.stringify({ ...fullCriteria(), schemaVersion: 2 }),
+      JSON.stringify(without),
+      good.replace("{", '{"__proto__":{"x":1},'),
+      good.replace('"redFlagTolerance":{', '"redFlagTolerance":{"constructor":"alertar",'),
+      JSON.stringify({ ...fullCriteria(), notes: "<script>" }),
+      "[".repeat(60_000), "[".repeat(30_000) + "]".repeat(30_000),
+      new Uint8Array([0xff, 0xfe, 0x7b, 0x7d]),
+    ];
+    for (const content of contents) expect(await read(await file(content)), String(content).slice(0, 40)).toBeNull();
+  });
+
+  it("o envelope: outro campo, dois campos, texto no lugar do arquivo, o tipo errado e o malformado", async () => {
+    const parts = [[], [["outro", good, "c.json"]], [["arquivo", good]], [["arquivo", good, "a"], ["arquivo", good, "b"]], [["arquivo", good, "a"], ["userId", "x"]]] as const;
+    for (const list of parts) expect(await read(await multipart(list as never)), JSON.stringify(list).slice(0, 60)).toBeNull();
+    const sent = await file(good);
+    for (const contentType of [null, "", URLENCODED, "application/json", "multipart/form-data", "multipart/form-data; boundary=outro", "text/plain, multipart/form-data; boundary=x"]) {
+      expect(await readCriteriaFile(contentType, streamOf(sent.bytes)), String(contentType)).toBeNull();
+    }
+    // O tipo errado para antes de ler o primeiro byte.
+    let pulled = 0;
+    const untouched = new ReadableStream<Uint8Array>({ pull: () => void pulled++ }, { highWaterMark: 0 });
+    expect([await readCriteriaFile(URLENCODED, untouched), pulled]).toEqual([null, 0]);
+    expect(await readCriteriaFile(sent.contentType, null)).toBeNull();
+    expect(await read({ ...sent, bytes: sent.bytes.subarray(0, sent.bytes.length - 40) })).toBeNull();
+    // Um formulário comum com o nome certo não é um arquivo.
+    expect(await readCriteriaFile(URLENCODED, bodyOf([["arquivo", good]]))).toBeNull();
+  });
+
+  it("o teto: exatamente 64 KiB passa; um byte a mais para a leitura, sem ler o resto do stream", async () => {
+    const empty = (await file(good)).bytes.length;
+    const padded = await file(good + " ".repeat(CRITERIA_FILE_POLICY.maxBytes - empty));
+    expect(padded.bytes.length).toBe(65_536);
+    expect(await read(padded)).toEqual(fullCriteria());
+    expect(await read(await file(good + " ".repeat(CRITERIA_FILE_POLICY.maxBytes - empty + 1)))).toBeNull();
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({ pull: (controller) => (pulled++, controller.enqueue(new Uint8Array(16_384))), cancel: () => void (cancelled = true) }, { highWaterMark: 0 });
+    expect(await readCriteriaFile(padded.contentType, endless)).toBeNull();
+    expect([pulled, cancelled]).toEqual([5, true]);
+    const broken = new ReadableStream<Uint8Array>({ pull: (controller) => controller.error(new Error("caiu")) });
+    expect(await readCriteriaFile(padded.contentType, broken)).toBeNull();
+  });
+
+  it("carregar: o rascunho selado na tela, sem chamar a API e sem a pretensão no destino; só o Salvar grava", async () => {
+    const session = await login();
+    const result = (await upload(session, good)) as Redirect;
+    expect(result.location).toBe(`${CRITERIOS}?aviso=arquivo_lido`);
+    expect(result.cookies.map((cookie) => [cookie.name, cookie.maxAge])).toEqual([[COOKIE_NAMES.rascunho, DRAFT_POLICY.maxAgeSeconds]]);
+    expect(JSON.stringify(result)).not.toContain(SALARY_CANARY_TEXT);
+    const draftCookie = cookieOf(result, COOKIE_NAMES.rascunho)?.value;
+    expect(await dal.page({ sessionCookie: session, draftCookie, aviso: "arquivo_lido" })).toEqual({
+      kind: "formulario", values: criteriaToForm(fullCriteria()), origin: "arquivo", notice: "arquivo_lido", fields: [], draftLost: false,
+    });
+    expect(api.requests).toHaveLength(0);
+    // Sem o cookie (a página recarregada), o que está salvo, com o aviso de que o rascunho se foi.
+    expect(await dal.page({ sessionCookie: session, draftCookie: undefined, aviso: "arquivo_lido" })).toMatchObject({ origin: "padroes", draftLost: true });
+  });
+
+  it("carregar: o arquivo recusado e o que não cabe no rascunho, cada um com o seu aviso, sem cookie e sem a API", async () => {
+    const session = await login();
+    expect(await upload(session, "{}")).toEqual({ kind: "redirect", location: `${CRITERIOS}?aviso=arquivo_recusado`, cookies: [] });
+    const tags = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index} ${"x".repeat(30)}`);
+    const full = fullCriteria();
+    const heavy = { ...full, stack: { ...full.stack, mustHave: tags("a", 15), niceToHave: tags("b", 30), dealBreakers: tags("c", 15) }, notes: "n".repeat(500) };
+    expect(await upload(session, JSON.stringify(heavy))).toEqual({ kind: "redirect", location: `${CRITERIOS}?aviso=arquivo_grande`, cookies: [] });
+    // Um caso real cheio (25 tecnologias e 300 caracteres de observação) cabe.
+    const common = { ...full, stack: { ...full.stack, mustHave: tags("a", 0).concat(Array.from({ length: 8 }, (_, i) => `Framework ${i}`)), niceToHave: Array.from({ length: 12 }, (_, i) => `Biblioteca ${i}`), dealBreakers: Array.from({ length: 5 }, (_, i) => `Legado ${i}`) }, notes: "n".repeat(300) };
+    expect(((await upload(session, JSON.stringify(common))) as Redirect).location).toBe(`${CRITERIOS}?aviso=arquivo_lido`);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("baixar: o JSON do que está salvo; sem critérios e com a API fora, o aviso", async () => {
+    const session = await login();
+    expect(await download(session)).toEqual({ kind: "redirect", location: `${CRITERIOS}?aviso=arquivo_sem_criterios`, cookies: [] });
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    const saved = await download(session);
+    expect(saved).toEqual({ kind: "download", filename: "trampo-criterios.json", contentType: "application/json; charset=utf-8", body: criteriaFileText(fullCriteria()), cookies: [] });
+    expect(api.requests.map((request) => request.method)).toEqual(["GET", "GET"]);
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    expect(await download(session)).toEqual({ kind: "redirect", location: `${CRITERIOS}?aviso=arquivo_indisponivel`, cookies: [] });
+  });
+
+  it("baixar com o 401 da API: a renovação decide entre o aviso com a sessão nova e o 'entre de novo'", async () => {
+    const session = await login();
+    api.mode = { kind: "responde", status: 401, code: "NAO_AUTENTICADO" };
+    const renewed = (await download(session)) as Redirect;
+    expect([renewed.location, renewed.cookies.map((cookie) => cookie.name)]).toEqual([`${CRITERIOS}?aviso=arquivo_indisponivel`, [COOKIE_NAMES.sessao]]);
+    fake.hookRefuses = true;
+    expect(((await download(cookieOf(renewed, COOKIE_NAMES.sessao)?.value)) as Redirect).location).toBe(`${PORTAL}/?aviso=sessao_expirada`);
+  });
+
+  it("access perto do fim: as duas rotas gravam a sessão renovada; com o GoTrue fora, cada uma o seu aviso", async () => {
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    const first = await login();
+    clock.ms += 850_000;
+    expect(((await upload(first, good)) as Redirect).cookies.map((cookie) => cookie.name)).toEqual([COOKIE_NAMES.sessao, COOKIE_NAMES.rascunho]);
+    clock = { ms: Date.now() };
+    const second = await login();
+    clock.ms += 850_000;
+    const saved = await download(second);
+    expect(saved.kind === "download" && saved.cookies.map((cookie) => cookie.name)).toEqual([COOKIE_NAMES.sessao]);
+    clock = { ms: Date.now() };
+    const third = await login();
+    clock.ms += 901_000;
+    fake.mode = { kind: "trava" };
+    expect(((await upload(third, good)) as Redirect).location).toBe(`${CRITERIOS}?aviso=arquivo_nao_aberto`);
+    expect(((await download(third)) as Redirect).location).toBe(`${CRITERIOS}?aviso=arquivo_indisponivel`);
+  });
+
+  it("as barreiras das duas rotas: outra origem é 403; sem sessão, a página inicial, sem ler um byte do arquivo", async () => {
+    const session = await login();
+    for (const over of [{ origin: null }, { origin: "https://evil.invalid" }, { origin: "null" }, { secFetchSite: "cross-site" }, { secFetchSite: "same-site" }, { secFetchSite: null }]) {
+      expect(await upload(session, good, over), JSON.stringify(over)).toEqual({ kind: "forbidden" });
+      expect(await download(session, over), JSON.stringify(over)).toEqual({ kind: "forbidden" });
+    }
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({ pull: () => void pulled++ }, { highWaterMark: 0 });
+    expect(await dal.upload({ ...allowed, contentType: "multipart/form-data; boundary=x", body, sessionCookie: undefined })).toEqual({ kind: "redirect", location: `${PORTAL}/`, cookies: [] });
+    expect(await download(undefined)).toEqual({ kind: "redirect", location: `${PORTAL}/`, cookies: [] });
+    expect([pulled, api.requests.length]).toEqual([0, 0]);
   });
 });
