@@ -6,6 +6,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { COOKIE_NAMES, readCookie } from "../../../server/cookies";
+import { CRITERIA_FILE_POLICY } from "../../../server/criteria-file";
 import { FIELD_LABELS } from "../../../server/criteria-labels";
 import { CRITERIA_MODELS, CRITERIA_MODEL_IDS, SCORED_FIELDS_TOTAL, activeCriteria } from "../../../server/criteria-models";
 import { SESSION_STATE_HEADER } from "../../../server/edge";
@@ -54,6 +55,37 @@ function Models() {
   );
 }
 
+/** Baixar e carregar o arquivo. Quem nunca salvou não tem o que baixar. */
+function CriteriaFile({ saved }: { readonly saved: boolean }) {
+  return (
+    <section aria-labelledby="arquivo-titulo" data-arquivo="" className="card flex flex-col gap-4">
+      <h2 id="arquivo-titulo" className="section-title">
+        {CRITERIA_PAGE_TEXTS.arquivoTitulo}
+      </h2>
+      {saved ? (
+        <form method="post" action={CRITERIA_FILE_POLICY.downloadPath} className="flex flex-col items-start gap-2">
+          <p className="hint">{CRITERIA_PAGE_TEXTS.arquivoConteudo}</p>
+          <button type="submit" className="btn-secondary">
+            {CRITERIA_PAGE_TEXTS.arquivoBaixar}
+          </button>
+        </form>
+      ) : null}
+      <form method="post" action={CRITERIA_FILE_POLICY.uploadPath} encType="multipart/form-data" className="flex flex-col items-start gap-2">
+        <label htmlFor="arquivo" className="text-sm font-medium">
+          {CRITERIA_PAGE_TEXTS.arquivoCampo}
+        </label>
+        <input id="arquivo" type="file" name={CRITERIA_FILE_POLICY.field} accept=".json,application/json" required aria-describedby="arquivo-efeito" className="input" />
+        <p id="arquivo-efeito" className="hint">
+          {CRITERIA_PAGE_TEXTS.arquivoEfeito}
+        </p>
+        <button type="submit" className="btn-secondary">
+          {CRITERIA_PAGE_TEXTS.arquivoCarregar}
+        </button>
+      </form>
+    </section>
+  );
+}
+
 export default async function Criterios({ searchParams }: PageProps<"/conta/criterios">) {
   const requestHeaders = await headers();
   const cookie = requestHeaders.get("cookie");
@@ -90,6 +122,11 @@ export default async function Criterios({ searchParams }: PageProps<"/conta/crit
               {CRITERIA_PAGE_TEXTS.rascunho}
             </p>
           ) : null}
+          {view.origin === "arquivo" ? (
+            <p data-rascunho="arquivo" className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm font-medium text-warn">
+              {CRITERIA_PAGE_TEXTS.arquivoCarregado}
+            </p>
+          ) : null}
           {view.origin === "padroes" ? <p className="rounded-xl border border-line bg-brand-soft px-4 py-3 text-sm text-ink">{CRITERIA_PAGE_TEXTS.padroes}</p> : null}
           {view.model === undefined ? null : (
             <p role="status" data-modelo={view.model} className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm font-medium text-warn">
@@ -99,6 +136,7 @@ export default async function Criterios({ searchParams }: PageProps<"/conta/crit
           <ActiveSummary values={view.values} />
           <Models />
           <CriteriaForm values={view.values} fields={view.fields} />
+          <CriteriaFile saved={view.origin !== "padroes"} />
         </section>
       )}
       <a href="/conta" className="link self-start">

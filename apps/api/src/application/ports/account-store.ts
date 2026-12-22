@@ -88,6 +88,11 @@ export interface AccountStore {
    * O filtro escolhe entre as linhas do dono. Nunca rejeita: qualquer falha é `unavailable`, nunca uma página parcial.
    */
   analysesPage(subject: AccountSubject, cursor: AnalysesCursor | null, limit: number, signal?: AbortSignal, filter?: AnalysesFilter): Promise<AnalysesPageRead>;
+  /**
+   * As análises do dono com um dos dois códigos, com as avaliações delas (ADR-040 D6), em qualquer ordem. A que não é dele,
+   * ou não existe, só não vem. Nunca rejeita: qualquer falha é `unavailable`, nunca "não encontrada".
+   */
+  analysesByIds(subject: AccountSubject, ids: readonly [string, string], signal?: AbortSignal): Promise<AnalysesPageRead>;
   /** As notas e os enums das ACCOUNT_SUMMARY_MAX_ROWS análises mais novas do dono. Nunca rejeita. */
   analysisScores(subject: AccountSubject, signal?: AbortSignal): Promise<AnalysisScoresRead>;
 }

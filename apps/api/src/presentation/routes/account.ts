@@ -30,6 +30,9 @@ import type { FastifyPluginAsyncZod } from "@fastify/type-provider-zod";
 import {
   ACCOUNT_ROUTES,
   AccountAnalysesPageSchema,
+  AccountAnalysesPairQuerySchema,
+  AccountAnalysesPairSchema,
+  type AccountAnalysesPairQuery,
   AccountAnalysesSummarySchema,
   AccountAnalysesQuerySchema,
   type AccountAnalysesQuery,
@@ -45,6 +48,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type {
   AccountAnalysesOutcome,
+  AccountPairOutcome,
   AccountSummaryOutcome,
   AccountDeleteOutcome,
   AccountExportOutcome,
@@ -57,7 +61,7 @@ import { sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
 
 export interface AccountRouteOptions {
-  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "setJobIdentity" | "analyses" | "summary">;
+  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "setJobIdentity" | "analyses" | "pair" | "summary">;
 }
 
 /** O log nunca derruba a resposta (um destino que lança, por exemplo). */
@@ -184,6 +188,23 @@ export function createAccountSummaryHandler(service: AccountRouteOptions["servic
   };
 }
 
+export function createAccountPairHandler(service: AccountRouteOptions["service"]) {
+  return async function accountPairHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+    const subject = subjectOf(request);
+    if (subject === null) return unauthenticated(request, reply);
+    const { a, b } = request.query as AccountAnalysesPairQuery;
+    let outcome: AccountPairOutcome;
+    try {
+      outcome = await service.pair(subject, a, b);
+    } catch {
+      outcome = { ok: false };
+    }
+    if (outcome.ok) return reply.code(200).send(outcome.result);
+    safely(() => request.log.warn("conta_historico_indisponivel"));
+    return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
+  };
+}
+
 /** onSend da rota: vale para o sucesso, para o erro do handler e para o erro dos hooks globais (401, 403, 413, 429). */
 async function noStore(_request: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<unknown> {
   void reply.header("cache-control", "no-store");
@@ -198,6 +219,7 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
   const identityHandler = createOptionHandler(options.service, "setJobIdentity");
   const analysesHandler = createAccountAnalysesHandler(options.service);
   const summaryHandler = createAccountSummaryHandler(options.service);
+  const pairHandler = createAccountPairHandler(options.service);
   app.get(
     ACCOUNT_ROUTES.export,
     { config: { rateLimit: "conta" }, schema: { response: { 200: AccountExportSchema } }, onSend: noStore },
@@ -252,5 +274,14 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
     ACCOUNT_ROUTES.analysesSummary,
     { config: { rateLimit: "historico" }, schema: { response: { 200: AccountAnalysesSummarySchema } }, onSend: noStore },
     async (request, reply) => summaryHandler(request, reply),
+  );
+  app.get(
+    ACCOUNT_ROUTES.analysesPair,
+    {
+      config: { rateLimit: "historico" },
+      schema: { querystring: AccountAnalysesPairQuerySchema, response: { 200: AccountAnalysesPairSchema } },
+      onSend: noStore,
+    },
+    async (request, reply) => pairHandler(request, reply),
   );
 };

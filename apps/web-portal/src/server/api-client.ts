@@ -26,10 +26,13 @@ import {
   ACCOUNT_SCHEMA_VERSION,
   AccountAnalysesCursorSchema,
   AccountAnalysesPageSchema,
+  AccountAnalysesPairQuerySchema,
+  AccountAnalysesPairSchema,
   AccountAnalysesSummarySchema,
   AccountExportSchema,
   AccountSettingsSchema,
   type AccountAnalysesPage,
+  type AccountAnalysesPair,
   type AccountAnalysesQuery,
   type AccountAnalysesSummary,
   type AccountExport,
@@ -94,6 +97,10 @@ export interface AnalysesReadFilter {
   readonly search: string | null;
 }
 
+export type PairReadResult =
+  | { readonly ok: true; readonly result: AccountAnalysesPair }
+  | { readonly ok: false; readonly reason: "recusado" | "nao_recebido" };
+
 export type SummaryReadResult =
   | { readonly ok: true; readonly summary: AccountAnalysesSummary }
   | { readonly ok: false; readonly reason: "recusado" | "nao_recebido" };
@@ -118,6 +125,8 @@ export interface ApiClient {
   setJobIdentity(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
   /** Uma página do histórico (a primeira com `cursor: null`), revalidada pelo contrato. Uma chamada só. */
   readAnalyses(accessToken: string, cursor: string | null, signal?: AbortSignal, filter?: AnalysesReadFilter): Promise<AnalysesReadResult>;
+  /** As duas análises da comparação (ADR-040 D6), revalidadas pelo contrato. Uma chamada só; a falha nunca vira "não encontrada". */
+  readPair(accessToken: string, ids: readonly [string, string], signal?: AbortSignal): Promise<PairReadResult>;
   /** O resumo do painel (ADR-040 D2), revalidado pelo contrato. Uma chamada só; a falha nunca vira zero. */
   readSummary(accessToken: string, signal?: AbortSignal): Promise<SummaryReadResult>;
   /** A avaliação de uma análise do dono do token. Uma chamada só, com o corpo do contrato. */
@@ -172,6 +181,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const historyEndpoint = new URL(ACCOUNT_ROUTES.analysisHistory, config.apiOrigin);
   const identityEndpoint = new URL(ACCOUNT_ROUTES.jobIdentity, config.apiOrigin);
   const analysesEndpoint = new URL(ACCOUNT_ROUTES.analyses, config.apiOrigin);
+  const pairEndpoint = new URL(ACCOUNT_ROUTES.analysesPair, config.apiOrigin);
   const summaryEndpoint = new URL(ACCOUNT_ROUTES.analysesSummary, config.apiOrigin);
   const timeoutMs = config.timeoutMs ?? API_CLIENT_POLICY.timeoutMs;
   const exportTimeoutMs = config.exportTimeoutMs ?? API_CLIENT_POLICY.exportTimeoutMs;
@@ -324,6 +334,25 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     setAnalysisHistory: (accessToken, enabled, signal) => putOption(historyEndpoint, accessToken, enabled, signal),
 
     setJobIdentity: (accessToken, enabled, signal) => putOption(identityEndpoint, accessToken, enabled, signal),
+
+    async readPair(accessToken, [a, b], signal) {
+      // Só dois UUID diferentes saem do portal.
+      if (!validToken(accessToken) || !AccountAnalysesPairQuerySchema.safeParse({ a, b }).success) return READ_NOT_RECEIVED;
+      const target = new URL(pairEndpoint);
+      target.searchParams.set("a", a);
+      target.searchParams.set("b", b);
+      const response = await call("GET", { authorization: `Bearer ${accessToken}`, accept: "application/json" }, null, signal, target);
+      if (!(response instanceof Response)) return READ_NOT_RECEIVED;
+      if (response.status === 200) {
+        try {
+          const parsed = AccountAnalysesPairSchema.safeParse(await readJson(response, API_CLIENT_POLICY.maxResponseBytes));
+          return parsed.success ? { ok: true, result: parsed.data } : READ_NOT_RECEIVED;
+        } catch {
+          return READ_NOT_RECEIVED;
+        }
+      }
+      return (await apiErrorCode(response)) === "NAO_AUTENTICADO" && response.status === 401 ? READ_REFUSED : READ_NOT_RECEIVED;
+    },
 
     async readSummary(accessToken, signal) {
       if (!validToken(accessToken)) return READ_NOT_RECEIVED;

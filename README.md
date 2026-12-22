@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-10.170-brightgreen)
+![Testes](https://img.shields.io/badge/testes-10.255-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -57,7 +57,7 @@
 2. **Abra uma vaga:** no LinkedIn, na Gupy, na Sólides ou em qualquer página.
 3. **Clique no ícone da extensão** (ou use Alt+Shift+V): só então ela lê a página (nenhuma permissão ampla; sem clique, nada é lido), descartando o texto escondido que poderia enganar a IA.
 4. **Receba o relatório em segundos:** o cartão do ícone mostra a nota, o veredito e o resumo; **Ver detalhes completos** abre o painel lateral com o porquê, e **Copiar resumo** leva o texto para onde você quiser.
-5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, com filtros, um resumo do que mais falta nas vagas e uma planilha para baixar. Você pode exportar ou apagar tudo.
+5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, com filtros, um resumo do que mais falta nas vagas, a comparação de duas vagas lado a lado e uma planilha para baixar. Você pode exportar ou apagar tudo.
 6. **Quer um aviso?** Ligue, por site (LinkedIn, Gupy ou Sólides), o ponto no ícone quando houver uma vaga aberta. Ele olha só o endereço da aba, sem ler a página e sem gastar cota.
 
 ```mermaid
@@ -123,7 +123,7 @@ A jornada dado a dado está em [`docs/guia/01-jornada-dos-dados-ponta-a-ponta.md
 | Peça | Tecnologia | Papel |
 |---|---|---|
 | [`apps/extension`](./apps/extension) | WXT + React 19, Manifest V3 (Chrome e Edge) | o *dumb client*: captura sob clique, login PKCE no Service Worker, relatório no painel lateral e o pacote reprodutível para as lojas |
-| [`apps/web-portal`](./apps/web-portal) | Next.js 16 (App Router), React 19, Tailwind 4 | login, critérios com modelos prontos, histórico com filtros, resumo, planilha e avaliação, exportar e excluir a conta, página pública de privacidade; formulários sem JavaScript próprio |
+| [`apps/web-portal`](./apps/web-portal) | Next.js 16 (App Router), React 19, Tailwind 4 | login, critérios com modelos prontos, histórico com filtros, resumo, planilha, comparação e avaliação, exportar e excluir a conta, página pública de privacidade; formulários sem JavaScript próprio |
 | [`apps/api`](./apps/api) | Fastify 5, Zod 4, jose, arquitetura limpa | o "Gateway de Decisão": borda, BFF de login da extensão, funil híbrido, nota, relatório por SSE e as rotas da conta |
 | [`apps/probe`](./apps/probe) | Node puro, zero dependências | a sonda que mediu o Cloud Run (cabeçalhos, caminho cru, *buffer* de SSE) antes do deploy |
 | [`packages/contracts`](./packages/contracts) | Zod (`z.strictObject`) | a língua comum: todos os schemas e limites, compartilhados pela extensão, pela API e pelo portal |
@@ -173,9 +173,9 @@ O catálogo arquivo por arquivo (258 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **10.170** (API 4.962 · extensão 2.689 · contratos 930 · portal 885 · ci-policy 563 · evals 111 · sonda 30) |
+| Testes automatizados | **10.255** (API 4.991 · extensão 2.689 · portal 939 · contratos 932 · ci-policy 563 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
-| Banco de verdade | 271 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação, a troca condicional da recifragem e a identificação da vaga no histórico) |
+| Banco de verdade | 272 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação, a troca condicional da recifragem e a identificação da vaga no histórico) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; os da extensão (a CSP, a ociosidade, a captura, o painel, o popup e o aviso de vaga) rodam também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
@@ -198,7 +198,7 @@ O catálogo arquivo por arquivo (258 arquivos de código e migrations) está em 
 | Cargo, empresa, link e detalhe da nota no histórico | ✅ no ar ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md)), só para quem dá um segundo aceite |
 | Popup compacto no ícone, com o painel lateral a um clique | ✅ no código ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.10), sem permissão nova |
 | Aviso automático de vaga aberta, sem gastar cota | ✅ no código ([ADR-039](./docs/arquitetura/ADRs/ADR-039-automatic-job-detection.md)): opcional, por site, só pelo endereço da aba |
-| Histórico com filtros, resumo e planilha; critérios com modelos prontos | ✅ no código ([ADR-040](./docs/arquitetura/ADRs/ADR-040-history-search-summary-and-csv.md) e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)), sem migration nova |
+| Histórico com filtros, resumo, planilha e comparação de duas vagas; critérios com modelos prontos e em arquivo | ✅ no código ([ADR-040](./docs/arquitetura/ADRs/ADR-040-history-search-summary-and-csv.md) e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)), sem migration nova |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; a 1ª análise real com critérios configurados feita em 2026-12-18 |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |

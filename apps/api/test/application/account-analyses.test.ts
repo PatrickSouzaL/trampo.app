@@ -1,7 +1,7 @@
 // O histórico no portal, no AccountService (ADR-031 §7.9 D9.2 e D9.3; condições H2, H4, H6 e H7). O cursor é conferido
 // antes de qualquer leitura; a opção desligada dá a lista vazia sem ler as análises; a página pede 21 linhas e devolve
 // 20 com o cursor cru da 20ª; qualquer falha, demora ou linha fora da forma dá `indisponivel`, nunca uma página parcial.
-import { AccountAnalysesPageSchema, AccountAnalysesSummarySchema } from "@trampo/contracts/account";
+import { AccountAnalysesPageSchema, AccountAnalysesPairSchema, AccountAnalysesSummarySchema } from "@trampo/contracts/account";
 import { ACCOUNT_ANALYSES_PAGE_ROWS } from "@trampo/contracts/limits";
 import { describe, expect, test } from "vitest";
 
@@ -36,9 +36,9 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1));
 
 type Behavior = { readonly kind: "valor"; readonly value: unknown; readonly latencyMs?: number } | { readonly kind: "lanca" | "rejeita" | "trava" };
 
-function harness(options: { readonly settings?: Behavior; readonly page?: Behavior; readonly scores?: Behavior } = {}) {
+function harness(options: { readonly settings?: Behavior; readonly page?: Behavior; readonly scores?: Behavior; readonly pair?: Behavior } = {}) {
   const clock = new FakeClock();
-  const calls: { readonly op: string; readonly cursor?: AnalysesCursor | null; readonly limit?: number; readonly signal: AbortSignal | undefined }[] = [];
+  const calls: { readonly op: string; readonly cursor?: AnalysesCursor | null; readonly limit?: number; readonly ids?: readonly string[]; readonly signal: AbortSignal | undefined }[] = [];
   const respond = (behavior: Behavior, signal: AbortSignal | undefined): Promise<never> => {
     switch (behavior.kind) {
       case "lanca":
@@ -66,6 +66,10 @@ function harness(options: { readonly settings?: Behavior; readonly page?: Behavi
     analysisScores: (_subject, signal) => {
       calls.push({ op: "analysisScores", signal });
       return respond(options.scores ?? { kind: "valor", value: { found: true, rows: [], truncated: false } }, signal);
+    },
+    analysesByIds: (_subject, ids, signal) => {
+      calls.push({ op: "analysesByIds", ids, signal });
+      return respond(options.pair ?? { kind: "valor", value: { found: true, rows: rows(2) } }, signal);
     },
     analysesPage: (_subject, cursor, limit, signal) => {
       calls.push({ op: "analysesPage", cursor, limit, signal });
@@ -296,5 +300,48 @@ describe("o painel (ADR-040 D2)", () => {
     const { service, calls } = harness();
     expect(await service.summary({ userId: "x", accessToken: TEST_TOKEN })).toEqual({ ok: false });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("AccountService.pair (ADR-040 D6)", () => {
+  const ask = (h: ReturnType<typeof harness>, a = uuid(1), b = uuid(2), subject = SUBJECT) => h.clock.run(h.service.pair(subject, a, b));
+  const found = (list: readonly AnalysisHistoryRow[]): Behavior => ({ kind: "valor", value: { found: true, rows: list } });
+  const nothing = { ok: true, result: { schemaVersion: 1, analysisHistory: true, pair: null } };
+
+  test("as duas na ordem do pedido, qualquer que seja a do banco, com a avaliação; o código em maiúsculas vale", async () => {
+    const h = harness({ pair: found([row(1, { agreement: "concordo", reason: null }), row(2)]) });
+    const letters = "abcdefab-0000-4000-8000-000000000002";
+    const outcome = await ask(h, uuid(2), uuid(1));
+    expect(outcome.ok && outcome.result.pair?.map((item) => [item.id, item.feedback])).toEqual([[uuid(2), null], [uuid(1), { agreement: "concordo", reason: null }]]);
+    expect(outcome.ok && AccountAnalysesPairSchema.safeParse(outcome.result).success).toBe(true);
+    expect(h.calls.map((call) => [call.op, call.ids])).toEqual([["settings", undefined], ["analysesByIds", [uuid(2), uuid(1)]]]);
+    await ask(h, letters.toUpperCase(), uuid(1));
+    expect(h.calls.at(-1)?.ids).toEqual([letters, uuid(1)]);
+  });
+
+  test.each([
+    ["nenhuma veio", []],
+    ["só a primeira", [row(1)]],
+    ["só a segunda", [row(2)]],
+    ["veio outra no lugar", [row(1), row(3)]],
+  ])("%s: a mesma resposta, sem dizer qual faltou", async (_caso, list) => {
+    expect(await ask(harness({ pair: found(list) }))).toEqual(nothing);
+  });
+
+  test("desligado: sem par, e nada das análises é lido", async () => {
+    const h = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory: false, jobIdentity: false } } } });
+    expect(await ask(h)).toEqual({ ok: true, result: { schemaVersion: 1, analysisHistory: false, pair: null } });
+    expect(h.calls.map((call) => call.op)).toEqual(["settings"]);
+  });
+
+  test("a falha nunca vira \"não encontrada\": a opção, o banco, a demora, a linha fora da forma e o dono inválido", async () => {
+    const down: Behavior = { kind: "valor", value: { found: false, unavailable: true } };
+    const late: Behavior = { kind: "valor", value: { found: true, rows: rows(2) }, latencyMs: ACCOUNT_SERVICE_POLICY.pairTimeoutMs + 1 };
+    for (const options of [{ settings: down }, { pair: down }, { pair: { kind: "rejeita" } }, { pair: { kind: "lanca" } }, { pair: late }, { pair: { kind: "valor", value: { found: true, rows: [{ ...row(1), texto: "x" }] } } }] as const) {
+      expect(await ask(harness(options))).toEqual({ ok: false });
+    }
+    const h = harness();
+    expect(await ask(h, uuid(1), uuid(2), { userId: "x", accessToken: TEST_TOKEN })).toEqual({ ok: false });
+    expect(h.calls).toHaveLength(0);
   });
 });

@@ -98,6 +98,7 @@ beforeEach(() => {
   api.deletions.length = 0;
   api.history.clear();
   api.identity.clear();
+  api.foreign.clear();
   api.requests.length = 0;
 });
 
@@ -329,9 +330,8 @@ describe("critérios (ADR-028, SR-27)", () => {
     for (const tag of scripts) expect(tag).toContain(`nonce="${nonce}"`);
     // O formulário é POST para a rota fixa (sem JS próprio): a pretensão nunca vai a URL.
     const forms = [...html.matchAll(/<form\b[^>]*>/g)].map((match) => match[0]);
-    expect(forms).toHaveLength(1);
-    expect(forms[0]).toContain('method="post"');
-    expect(forms[0]).toContain('action="/conta/criterios/salvar"');
+    expect(forms.map((form) => /action="([^"]+)"/.exec(form)?.[1])).toEqual(["/conta/criterios/salvar", "/conta/criterios/carregar"]);
+    for (const form of forms) expect(form).toContain('method="post"');
     const cases: Array<readonly [string, Promise<Response>, number]> = [
       ["POST sem Origin", get(SAVE, { method: "POST", headers: { cookie: `${COOKIE_NAMES.sessao}=${session}` } }), 403],
       ["GET da rota", get(SAVE), 405],
@@ -437,6 +437,44 @@ describe("critérios (ADR-028, SR-27)", () => {
       expect(location.startsWith(`${portal}/conta/criterios?aviso=`), path).toBe(true);
       expect(location, path).not.toContain("evil");
     }
+  });
+
+  it("(ADR-028 §4.8) o arquivo: baixar como anexo, carregar como rascunho sem gravar, o hostil recusado e as barreiras", async () => {
+    const session = await login();
+    const cookie = `${COOKIE_NAMES.sessao}=${session}`;
+    const post = (path: string, body: BodyInit | null, over: Record<string, string> = {}) =>
+      fetch(`${portal}/conta/criterios/${path}`, { method: "POST", redirect: "manual", headers: { cookie, origin: portal, "sec-fetch-site": "same-origin", ...over }, body });
+    const form = (content: string, name = "arquivo") => {
+      const data = new FormData();
+      data.append(name, new File([content], "c.json", { type: "application/json" }));
+      return data;
+    };
+    api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
+    const saved = await post("baixar", null);
+    expect([saved.status, saved.headers.get("content-disposition"), saved.headers.get("content-type"), saved.headers.get("cache-control")]).toEqual([200, 'attachment; filename="trampo-criterios.json"', "application/json; charset=utf-8", "no-store"]);
+    expectSecurityHeaders(saved, "baixar");
+    const text = await saved.text();
+    expect(JSON.parse(text)).toEqual(fullCriteria());
+    api.rows.clear();
+    api.requests.length = 0;
+    const loaded = await post("carregar", form(text));
+    expect([loaded.status, loaded.headers.get("location")]).toEqual([303, `${portal}/conta/criterios?aviso=arquivo_lido`]);
+    const draft = (loaded.headers.getSetCookie()[0] as string).split(";")[0] as string;
+    expect(draft).not.toContain(SALARY_CANARY_TEXT);
+    const html = await (await get("/conta/criterios?aviso=arquivo_lido", { headers: { cookie: `${cookie}; ${draft}` } })).text();
+    expect(html).toContain('data-origem="arquivo"');
+    expect(html).toContain(SALARY_CANARY_TEXT);
+    expect(api.requests).toHaveLength(0);
+    for (const body of [form("{}"), form(text, "outro"), form("x".repeat(3_000_000))]) {
+      const refused = await post("carregar", body);
+      expect([refused.status, refused.headers.get("location"), refused.headers.getSetCookie()]).toEqual([303, `${portal}/conta/criterios?aviso=arquivo_recusado`, []]);
+    }
+    for (const path of ["baixar", "carregar"]) {
+      expect((await get(`/conta/criterios/${path}`)).status, path).toBe(405);
+      expect((await post(path, form(text), { origin: "https://evil.invalid" })).status, path).toBe(403);
+      expect((await post(path, form(text), { cookie: "" })).headers.get("location"), path).toBe(`${portal}/`);
+    }
+    expect(api.requests).toHaveLength(0);
   });
 
   it("a API fora na leitura: a página diz indisponível e não mostra o formulário de padrões", async () => {
@@ -1322,6 +1360,48 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     const text = await down.text();
     expect(text).toContain('data-painel="indisponivel"');
     expect(text).toContain("Você está conectado.");
+  });
+
+  it("(ADR-040 D6) comparar: as caixas e o formulário GET, as duas lado a lado com o destaque, a orientação e a mesma resposta para o que não é da pessoa", async () => {
+    const session = await login();
+    const page = (query: string) => get(`${PAGINA}/comparar${query}`, withSession(session));
+    api.history.set(OWNER, true);
+    const [a] = plant(1) as [string];
+    // Com uma análise só, não há o que comparar.
+    expect(await (await get(PAGINA, withSession(session))).text()).not.toContain("data-comparar");
+    api.analyses.length = 0;
+    const [, b, foreign] = plant(3) as [string, string, string];
+    Object.assign(api.analyses[0] as object, { score: 40, verdict: "foge", jobTitle: 'Dev & "Cia"', jobUrl: "https://acme.gupy.io/jobs/1", scoreDetail: [{ dimension: "salario", outcome: "nao_atende", importance: "ponderado" }] });
+    Object.assign(api.analyses[1] as object, { scoreDetail: [{ dimension: "salario", outcome: "atende", importance: "ponderado" }, { dimension: "stack", outcome: "atende", importance: "ponderado" }] });
+    const history = await (await get(PAGINA, withSession(session))).text();
+    const compareForm = /<form\b[^>]*data-comparar[^>]*>/.exec(history)?.[0] ?? "";
+    for (const attribute of ['id="comparar"', 'method="get"', 'action="/conta/analises/comparar"']) expect(compareForm).toContain(attribute);
+    expect([...history.matchAll(/<input type="checkbox"[^>]*form="comparar"[^>]*>/g)]).toHaveLength(3);
+
+    const response = await page(`?analise=${a}&analise=${b}`);
+    expect(response.status).toBe(200);
+    expectSecurityHeaders(response, "comparar");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const html = await response.text();
+    expect(html).toContain('data-comparacao="comparacao"');
+    expect(html).toContain("A Vaga 2 tem 30 pontos a mais.");
+    expect(html).toContain("Dev &amp; &quot;Cia&quot;</a>");
+    const differs = [...html.matchAll(/<tr data-linha="(\w+)" data-difere="(\w+)"><th scope="row">([^<]+?) ?</g)].map((match) => [match[1], match[2], match[3]]);
+    expect(differs).toEqual([["vaga", "nao", "Vaga"], ["data", "nao", "Data"], ["nota", "sim", "Nota"], ["veredito", "sim", "Veredito"], ["criterio", "nao", "Tecnologias"], ["criterio", "sim", "Salário"]]);
+    expect(html).toContain("Não guardado");
+
+    for (const [query, text] of [["", "Nenhuma vaga marcada."], [`?analise=${a}`, "Só uma vaga marcada."], [`?analise=${a}&analise=${b}&analise=${foreign}`, "Mais de duas vagas marcadas."]] as const) {
+      const guided = await page(query);
+      expect(guided.status, query).toBe(200);
+      expect(await guided.text(), query).toContain(text);
+    }
+    api.foreign.add(foreign);
+    // Uma tela só para os três casos: fora o nonce e os códigos do endereço, nada muda.
+    const main = async (id: string) => /<main[\s\S]*<\/main>/.exec(await (await page(`?analise=${a}&analise=${id}`)).text())?.[0];
+    const [ofOther, invented, malformed] = [await main(foreign), await main("11111111-2222-4333-8444-555555555555"), await main("x")];
+    expect(ofOther).toContain("Não encontramos as duas análises");
+    expect([invented, malformed]).toEqual([ofOther, ofOther]);
+    expect((await get(`${PAGINA}/comparar?analise=${a}&analise=${b}`)).status).toBe(307);
   });
 
   it("(PH11) nenhum parâmetro ou cabeçalho muda o destino da avaliação (sem open redirect)", async () => {

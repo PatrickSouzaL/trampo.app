@@ -15,6 +15,8 @@
   --color-ink: #111827;
   --color-muted: #4b5563;
   --color-line: #e5e7eb;
+  /* A borda dos campos: 3:1 contra os fundos claros (WCAG 1.4.11); a `line` é só decorativa. */
+  --color-field: #6b7280;
   --color-brand: #4338ca;
   --color-brand-strong: #3730a3;
   --color-brand-soft: #eef2ff;
@@ -35,6 +37,8 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   line-height: 1.55;
+  /* Com o texto em 200% numa tela de 360 px, a palavra maior que a linha quebra em vez de rolar a página. */
+  overflow-wrap: break-word;
 }
 
 /* O foco sempre visível e com contraste, em todo elemento interativo (WCAG 2.4.7). */
@@ -90,7 +94,7 @@ body {
   }
 
   .input {
-    @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink shadow-xs;
+    @apply w-full min-w-0 rounded-lg border border-field bg-surface px-3 py-2 text-sm text-ink shadow-xs;
   }
 
   .tag {
@@ -162,6 +166,53 @@ meter.score-meter {
 /* O formulário de critérios: os fieldsets com erro ganham a borda vermelha (`aria-invalid` vem do servidor). */
 fieldset[aria-invalid="true"] {
   @apply border-danger bg-danger-soft;
+}
+
+/*
+ * A comparação (ADR-040 D6): três colunas de largura fixa. Em tela estreita, o critério sobe para uma linha própria, e as
+ * duas vagas dividem a largura, cada célula com o nome da vaga (`data-lado`).
+ */
+.compare-table {
+  table-layout: fixed;
+}
+
+.compare-table :is(th, td) {
+  @apply px-4 py-3 align-top;
+  overflow-wrap: anywhere;
+}
+
+.compare-table tbody tr {
+  @apply border-t border-line;
+}
+
+.compare-table tr[data-difere="sim"] {
+  @apply bg-warn-soft/50;
+}
+
+@media (width < 40rem) {
+  .compare-table,
+  .compare-table tbody {
+    display: block;
+  }
+
+  .compare-table thead {
+    @apply sr-only;
+  }
+
+  .compare-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .compare-table tbody th {
+    grid-column: 1 / -1;
+    @apply pb-0;
+  }
+
+  .compare-table td::before {
+    @apply block text-xs font-semibold text-muted;
+    content: attr(data-lado);
+  }
 }
 
 /*

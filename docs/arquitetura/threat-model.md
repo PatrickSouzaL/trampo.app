@@ -1039,6 +1039,7 @@ O Blueprint é somente leitura; o registro fica aqui.
 - **T73 no navegador (sessão 59):** a análise leva a conta que a pediu. O resultado que termina depois do "Sair" ou do login de outra conta não é guardado.
 
 - **T73 na busca, no painel e na planilha (sessão 59, [ADR-040-history-search-summary-and-csv](ADRs/ADR-040-history-search-summary-and-csv.md)):** o texto da busca nunca vira operador do PostgREST (duas camadas de escape, com o dono sempre no filtro e a RLS); o painel lê só a nota e enums; a planilha neutraliza a fórmula vinda do texto da vaga (CWE-1236). A busca viaja na URL: residual **B**, dito na `/privacidade`.
+- **T73 na comparação e nos critérios em arquivo (sessão 60, [ADR-040-history-search-summary-and-csv](ADRs/ADR-040-history-search-summary-and-csv.md) D6 e [ADR-028-portal-criteria](ADRs/ADR-028-portal-criteria.md) §4.8):** a leitura de duas análises leva o dono no filtro e a RLS, e o código de outra conta dá a mesma resposta do inexistente. O arquivo de critérios que chega é hostil por definição (um campo, 64 KiB, UTF-8 estrito, o contrato inteiro) e só vira rascunho. O que sai tem a pretensão em claro, por escolha da pessoa, com o aviso na página. Verificação: `history.test.ts`, `criteria.test.ts` e o `job-identity.db.test.ts`.
 
 ### T74: a leitura sem intenção (sessão 59, [ADR-039-automatic-job-detection](ADRs/ADR-039-automatic-job-detection.md))
 

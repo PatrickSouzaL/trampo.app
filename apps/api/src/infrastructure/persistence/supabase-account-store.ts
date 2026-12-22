@@ -78,6 +78,8 @@ const AnalysisRowsSchema = z
   )
   .max(ACCOUNT_EXPORT_PAGE_ROWS);
 
+const PairIdsSchema = z.tuple([z.uuid(), z.uuid()]);
+
 const ScoreRowsSchema = z.array(AnalysisRowsSchema.element.pick({ verdict: true, score: true, score_detail: true })).max(ACCOUNT_SUMMARY_MAX_ROWS);
 
 const FeedbackRowsSchema = z
@@ -162,14 +164,19 @@ const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
 const SCORES_UNAVAILABLE: AnalysisScoresRead = { found: false, unavailable: true };
 const NO_FILTER: AnalysesFilter = Object.freeze({ verdict: null, search: null });
 
+/** As letras que o português acentua, uma família por linha: a lista fechada da busca sem acento (ADR-040 D5). */
+const LETTER_FAMILIES = ["aáàâã", "eéê", "ií", "oóôõ", "uúü", "cç"] as const;
+const LETTER_CLASS: ReadonlyMap<string, string> = new Map(LETTER_FAMILIES.flatMap((family) => [...family].map((letter) => [letter, `[${family}]`] as const)));
+
 /**
- * O texto da pessoa como um "contém" do `ilike`, já entre aspas para a árvore lógica do PostgREST (ADR-040 D1). São duas
- * camadas, nesta ordem: o LIKE (a barra invertida, `%` e `_` viram literais) e a citação do PostgREST (a barra e as aspas). O `*` é o único sem
- * literal possível, porque o PostgREST o troca por `%` depois de ler as aspas: vira `_`, um caractere qualquer.
+ * O texto da pessoa como um "contém" do `imatch` (o `~*` do Postgres), já entre aspas para a árvore lógica do PostgREST
+ * (ADR-040 D5). Três camadas, nesta ordem: a letra acentuável vira a classe da família dela, só da lista acima; todo
+ * metacaractere de regex ganha a barra; e a citação do PostgREST (a barra e as aspas). Nenhum quantificador, grupo nem
+ * alternativa sai do texto, então o custo é o de uma varredura.
  */
-export function containsPattern(search: string): string {
-  const like = search.replace(/[\\%_]/g, "\\$&").replaceAll("*", "_");
-  return `"%${like.replace(/[\\"]/g, "\\$&")}%"`;
+export function searchPattern(search: string): string {
+  const regex = [...search].map((char) => LETTER_CLASS.get(char.toLowerCase()) ?? char.replace(/[\\^$.|?*+()[\]{}]/, "\\$&")).join("");
+  return `"${regex.replace(/[\\"]/g, "\\$&")}"`;
 }
 
 function utc(timestamp: string): string {
@@ -194,8 +201,8 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
     };
     // A borda exata da chave composta, do mais novo para o mais velho. O valor da chave é citado (tem `.`, `:` e `+`).
     const edge = cursor === null ? null : `(${spec.keyColumn}.lt."${cursor.key}",and(${spec.keyColumn}.eq."${cursor.key}",${spec.idColumn}.lt.${cursor.id}))`;
-    const pattern = filter.search === null ? null : containsPattern(filter.search);
-    const match = pattern === null ? null : `(job_title.ilike.${pattern},job_company.ilike.${pattern})`;
+    const pattern = filter.search === null ? null : searchPattern(filter.search);
+    const match = pattern === null ? null : `(job_title.imatch.${pattern},job_company.imatch.${pattern})`;
     if (filter.verdict !== null) query["verdict"] = `eq.${filter.verdict}`;
     // As duas alternativas juntas vão num `and` explícito: a posição na lista e a busca valem ao mesmo tempo.
     if (edge !== null && match !== null) query["and"] = `(or${edge},or${match})`;
@@ -204,6 +211,23 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
     if (!read.ok) return null;
     const parsed = spec.rows.safeParse(read.value);
     return parsed.success ? parsed.data : null;
+  };
+
+  /** As avaliações das análises já lidas, só pelos códigos delas; a falha derruba a leitura inteira. */
+  const withFeedback = async (analyses: ReadonlyArray<z.infer<typeof AnalysisRowsSchema>[number]>, subject: AccountSubject, signal: AbortSignal | undefined): Promise<AnalysesPageRead> => {
+    const feedback = new Map<string, AnalysisHistoryRow["feedback"]>();
+    if (analyses.length > 0) {
+      const query = { select: HISTORY_FEEDBACK_SELECT, user_id: `eq.${subject.userId}`, analysis_id: `in.(${analyses.map((row) => row.id).join(",")})` };
+      const read = await client.select("analysis_feedback", query, subject.accessToken, signal);
+      if (!read.ok) return PAGE_UNAVAILABLE;
+      const parsed = HistoryFeedbackRowsSchema.safeParse(read.value);
+      if (!parsed.success) return PAGE_UNAVAILABLE;
+      for (const row of parsed.data) feedback.set(row.analysis_id, { agreement: row.agreement, reason: row.reason });
+    }
+    return {
+      found: true,
+      rows: analyses.map((row) => ({ analysis: ANALYSES_LIST.toOut(row), feedback: feedback.get(row.id) ?? null, cursor: ANALYSES_LIST.cursorOf(row) })),
+    };
   };
 
   /** A lista inteira, página por página, até o teto do contrato; `null` se qualquer página falha. */
@@ -258,20 +282,17 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
       // Só a página do histórico e a linha a mais: nada de ler a lista inteira por este caminho.
       if (!Number.isInteger(limit) || limit < 1 || limit > ACCOUNT_ANALYSES_PAGE_ROWS + 1) return PAGE_UNAVAILABLE;
       const current = await page(ANALYSES_LIST, subject, cursor, limit, signal, filter);
-      if (current === null) return PAGE_UNAVAILABLE;
-      const feedback = new Map<string, AnalysisHistoryRow["feedback"]>();
-      if (current.length > 0) {
-        const query = { select: HISTORY_FEEDBACK_SELECT, user_id: `eq.${subject.userId}`, analysis_id: `in.(${current.map((row) => row.id).join(",")})` };
-        const read = await client.select("analysis_feedback", query, subject.accessToken, signal);
-        if (!read.ok) return PAGE_UNAVAILABLE;
-        const parsed = HistoryFeedbackRowsSchema.safeParse(read.value);
-        if (!parsed.success) return PAGE_UNAVAILABLE;
-        for (const row of parsed.data) feedback.set(row.analysis_id, { agreement: row.agreement, reason: row.reason });
-      }
-      return {
-        found: true,
-        rows: current.map((row) => ({ analysis: ANALYSES_LIST.toOut(row), feedback: feedback.get(row.id) ?? null, cursor: ANALYSES_LIST.cursorOf(row) })),
-      };
+      return current === null ? PAGE_UNAVAILABLE : withFeedback(current, subject, signal);
+    },
+
+    async analysesByIds(subject, ids, signal) {
+      // Só o UUID entra no filtro cru: nada do texto do pedido fecha o parêntese.
+      if (!PairIdsSchema.safeParse(ids).success) return PAGE_UNAVAILABLE;
+      const query = { select: ANALYSES_SELECT, user_id: `eq.${subject.userId}`, id: `in.(${ids.join(",")})`, limit: "2" };
+      const read = await client.select("analyses", query, subject.accessToken, signal);
+      if (!read.ok) return PAGE_UNAVAILABLE;
+      const parsed = AnalysisRowsSchema.max(2).safeParse(read.value);
+      return parsed.success ? withFeedback(parsed.data, subject, signal) : PAGE_UNAVAILABLE;
     },
 
     async analysisScores(subject, signal) {

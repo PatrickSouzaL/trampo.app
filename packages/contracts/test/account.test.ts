@@ -74,6 +74,7 @@ describe('constantes (ADR-029 D10)', () => {
       jobIdentity: '/v1/account/job-identity',
       analyses: '/v1/account/analyses',
       analysesSummary: '/v1/account/analyses/summary',
+      analysesPair: '/v1/account/analyses/pair',
     });
     expect(Object.isFrozen(ACCOUNT_ROUTES)).toBe(true);
     expect(ACCOUNT_DELETE_CONFIRMATION).toBe('excluir minha conta');

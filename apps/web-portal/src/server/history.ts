@@ -15,6 +15,7 @@ import { AnalysisFeedbackParamsSchema, type AnalysisFeedbackRequest } from "@tra
 import type { AnalysesReadFilter, ApiClient } from "./api-client";
 import type { PortalConfig } from "./config";
 import { readFormBody } from "./criteria-form";
+import { COMPARE_POLICY, compareLines, readChoice, type CompareLine } from "./history-compare";
 import { DECISION_PATH_LABELS, DIMENSION_LABELS, FEEDBACK_REASON_LABELS, IMPORTANCE_LABELS, OUTCOME_LABELS, VERDICT_LABELS, formatBrasilia, type FeedbackReason } from "./history-labels";
 import { HISTORY_PAGE_TEXTS, parseHistoryNotice, type HistoryNotice } from "./notices";
 import type { ApiAccess, Forbidden, PortalAuth, Redirect } from "./session";
@@ -66,6 +67,20 @@ export type HistoryPageView =
       readonly filter: HistoryFilter;
     };
 
+/** A comparação de duas análises (ADR-040 D6). */
+export type HistoryCompareView =
+  | { readonly kind: "sem_sessao" | "indisponivel" | "desligada" }
+  /** O código de outra conta, o apagado e o inventado: a mesma tela, sem dizer qual. */
+  | { readonly kind: "nao_encontrada" }
+  | { readonly kind: "escolha"; readonly quantas: number }
+  | {
+      readonly kind: "comparacao";
+      readonly vagas: readonly [HistoryRow, HistoryRow];
+      /** A nota da primeira menos a da segunda. */
+      readonly diferenca: number;
+      readonly criterios: readonly CompareLine[];
+    };
+
 /** Os filtros da página (ADR-040 D1), já conferidos: o enum do contrato e a busca normalizada. */
 export type HistoryFilter = AnalysesReadFilter;
 
@@ -107,6 +122,7 @@ export interface HistoryDal {
   page(input: HistoryPageInput): Promise<HistoryPageView>;
   rate(input: HistoryRateInput): Promise<Redirect | Forbidden>;
   overview(sessionCookie: string | undefined): Promise<HistoryOverviewView>;
+  compare(input: HistoryPageInput): Promise<HistoryCompareView>;
 }
 
 export interface HistoryDalDeps {
@@ -282,6 +298,20 @@ export function createHistoryDal(deps: HistoryDalDeps): HistoryDal {
       if (!read.ok) return read.reason === "cursor_recusado" ? LINK_INVALIDO : { kind: "indisponivel", notice };
       if (!read.page.analysisHistory) return { kind: "desligada", notice };
       return { kind: "lista", notice, rows: read.page.analyses.map(toRow), cursor: parsed.cursor, nextCursor: read.page.nextCursor, filter: parsed.filter };
+    },
+
+    async compare({ sessionCookie, query }) {
+      const access = await auth.apiAccess(sessionCookie, "leitura");
+      if (!access.ok) return SEM_SESSAO;
+      const choice = readChoice(query[COMPARE_POLICY.field]);
+      if (choice.kind === "escolha") return choice;
+      if (choice.kind === "fora_da_forma") return { kind: "nao_encontrada" };
+      const read = await api.readPair(access.accessToken, choice.ids);
+      if (!read.ok) return { kind: "indisponivel" };
+      if (!read.result.analysisHistory) return { kind: "desligada" };
+      if (read.result.pair === null) return { kind: "nao_encontrada" };
+      const [a, b] = read.result.pair;
+      return { kind: "comparacao", vagas: [toRow(a), toRow(b)], diferenca: a.score - b.score, criterios: compareLines(a, b) };
     },
 
     async overview(sessionCookie) {

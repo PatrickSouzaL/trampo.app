@@ -6,7 +6,7 @@
 // pnpm --filter @trampo/web-portal build && pnpm --filter @trampo/web-portal test:e2e
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { HISTORY_NOTICES, HISTORY_PAGE_TEXTS } from "../../src/server/notices";
+import { COMPARE_TEXTS, HISTORY_NOTICES, HISTORY_PAGE_TEXTS } from "../../src/server/notices";
 import { GOTRUE_CANARIES } from "../support/fake-gotrue";
 import { cspMessages, openTab, startStack, type Stack, type Tab } from "./support/stack";
 
@@ -71,6 +71,7 @@ beforeEach(async () => {
   stack.api.history.clear();
   stack.api.identity.clear();
   stack.api.rawKeys.clear();
+  stack.api.foreign.clear();
   stack.api.requests.length = 0;
   tab = await openTab(stack);
 });
@@ -210,6 +211,38 @@ describe("o histórico das análises (ADR-031 §7.10)", () => {
     await openHistory();
     const [file] = await Promise.all([tab.page.waitForEvent("download", { timeout: 10_000 }), tab.page.getByRole("button", { name: HISTORY_PAGE_TEXTS.planilha }).click()]);
     expect(file.suggestedFilename()).toBe("trampo-analises.csv");
+  });
+
+  it("(ADR-040 D6) marcar pelas caixas e comparar; uma ou três marcadas, a orientação; o par de outra conta, a mesma mensagem; legível a 360 px", async () => {
+    stack.api.history.set(OWNER, true);
+    const [a, b, c] = plant(3) as [string, string, string];
+    const detail = [{ dimension: "beneficios", outcome: "conflito", importance: "eliminatorio" }];
+    Object.assign(stack.api.analyses[0] as object, { score: 41, verdict: "foge", jobTitle: `Analista ${"Desenvolvimento".repeat(6)}`, scoreDetail: detail });
+    Object.assign(stack.api.analyses[1] as object, { jobTitle: "Suporte N2", scoreDetail: [{ ...detail[0], outcome: "atende" }] });
+    await openHistory();
+    const compare = async (ids: string[]) => {
+      await tab.page.goto(`${stack.portal}/conta/analises`);
+      for (const id of ids) await tab.page.locator(`input[type="checkbox"][value="${id}"]`).check();
+      await tab.page.getByRole("button", { name: COMPARE_TEXTS.botao }).click();
+      await tab.page.waitForURL((url) => url.pathname === "/conta/analises/comparar", { timeout: 10_000 });
+      await tab.page.getByRole("heading", { name: COMPARE_TEXTS.titulo }).waitFor({ timeout: 10_000 });
+    };
+    for (const [ids, text] of [[[], COMPARE_TEXTS.nenhuma], [[a], COMPARE_TEXTS.uma], [[a, b, c], COMPARE_TEXTS.demais]] as const) {
+      await compare([...ids]);
+      expect(await tab.page.getByRole("status").textContent()).toBe(text);
+    }
+    await compare([a, b]);
+    // A ordem é a da tela: a mais nova primeiro.
+    expect(await tab.page.locator("[data-diferenca]").textContent()).toBe("A Vaga 1 tem 29 pontos a mais.");
+    expect(await tab.page.locator('tr[data-difere="sim"] th').evaluateAll((cells) => cells.map((cell) => cell.textContent))).toEqual(["Nota Diferente", "Veredito Diferente", "Benefícios Diferente"]);
+    await tab.page.setViewportSize({ width: 360, height: 740 });
+    expect(await tab.page.evaluate(() => [...document.querySelectorAll("html, .card, td")].every((node) => node.scrollWidth <= node.clientWidth))).toBe(true);
+    expect(await tab.page.locator("td[data-lado]").first().evaluate((cell) => getComputedStyle(cell, "::before").content)).toBe(`"${COMPARE_TEXTS.primeira}"`);
+    stack.api.foreign.add(b);
+    await tab.page.reload();
+    expect(await tab.page.getByRole("status").textContent()).toBe(COMPARE_TEXTS.naoEncontrada);
+    await tab.page.getByRole("link", { name: COMPARE_TEXTS.voltar }).click();
+    await tab.page.waitForURL((url) => url.pathname === "/conta/analises", { timeout: 10_000 });
   });
 
   it("a 360 px, o histórico e a conta não pedem rolagem horizontal, e cada célula diz a coluna", async () => {

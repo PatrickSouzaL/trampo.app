@@ -283,14 +283,14 @@ describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
     const store = createSupabaseAccountStore({ client: client() });
     const log = createSupabaseAnalysisLog({ client: client() });
     const backslash = String.fromCharCode(92);
-    const titles = ["Dev 100% remoto", "Dev 100 vagas", "a_b", "axb", `c${backslash}d`, 'Dev "Pleno", (SP)', "C* embarcado", "Dev Python"];
+    const titles = ["Dev 100% remoto", "Dev 100 vagas", "a_b", "axb", `c${backslash}d`, 'Dev "Pleno", (SP)', "C* embarcado", "Dev Python", "Análise de Dados", "ANALISTA DE PRODUÇÃO", "C# pleno"];
     for (const who of [user, stranger]) {
       await expect(store.setAnalysisHistory(subjectOf(who), true)).resolves.toMatchObject({ done: true });
       await expect(store.setJobIdentity(subjectOf(who), true)).resolves.toMatchObject({ done: true });
     }
     await expect(log.append(subjectOf(stranger), { ...entry(), jobTitle: "Dev do outro" })).resolves.toBe("gravada");
     for (const [index, jobTitle] of titles.entries()) {
-      await expect(log.append(subjectOf(user), { ...entry(), jobTitle, jobCompany: index === 7 ? "Acme, Ltda." : null, verdict: index === 7 ? "foge" : "neutro" })).resolves.toBe("gravada");
+      await expect(log.append(subjectOf(user), { ...entry(), jobTitle, jobCompany: index === 7 ? "Acme, Ltda." : null, verdict: index === 7 ? "foge" : index > 7 ? "recomendado" : "neutro" })).resolves.toBe("gravada");
     }
     const find = async (search: string | null, verdict: "foge" | "neutro" | null = null, cursor: AnalysesCursor | null = null) => {
       const read = await store.analysesPage(subjectOf(user), cursor, 21, undefined, { search, verdict });
@@ -303,9 +303,17 @@ describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
     await expect(names("a_b")).resolves.toEqual(["a_b"]);
     await expect(names(`c${backslash}d`)).resolves.toEqual([`c${backslash}d`]);
     await expect(names('"Pleno", (SP)')).resolves.toEqual(['Dev "Pleno", (SP)']);
-    await expect(names("C*")).resolves.toContain("C* embarcado");
+    await expect(names("C*")).resolves.toEqual(["C* embarcado"]);
     await expect(names("x),id.not.is.(null")).resolves.toEqual([]);
     await expect(names("DEV PYTHON")).resolves.toEqual(["Dev Python"]);
+    // Sem acento acha com acento, e o contrário, em maiúscula ou não (ADR-040 D5).
+    for (const search of ["analise", "análise", "ANÁLISE", "Analisê"]) await expect(names(search), search).resolves.toEqual(["Análise de Dados"]);
+    await expect(names("anális")).resolves.toEqual(["ANALISTA DE PRODUÇÃO", "Análise de Dados"]);
+    await expect(names("producao")).resolves.toEqual(["ANALISTA DE PRODUÇÃO"]);
+    // Nenhum metacaractere de regex vale como regra.
+    for (const search of ["Dev.Python", "^Dev", "Dev|C", "(?=D)", "D{1}", `${backslash}w${backslash}w`, "[a-z]+", "***:Dev"]) await expect(names(search), search).resolves.toEqual([]);
+    // A busca mais longa que o contrato aceita passa pela linha do pedido.
+    await expect(names("ã".repeat(60))).resolves.toEqual([]);
     await expect(names("acme, ltda.")).resolves.toEqual(["Dev Python"]);
     await expect(names(null, "foge")).resolves.toEqual(["Dev Python"]);
     await expect(names("dev", "neutro")).resolves.toEqual(['Dev "Pleno", (SP)', "Dev 100 vagas", "Dev 100% remoto"]);
@@ -315,7 +323,30 @@ describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
     const scores = await store.analysisScores(subjectOf(user));
     expect(scores).toMatchObject({ found: true, truncated: false });
     expect(scores.found && scores.rows.length).toBe(titles.length);
-    expect(scores.found && scores.rows[0]).toEqual({ verdict: "foge", score: 50, scoreDetail: DETAIL });
+    expect(scores.found && scores.rows[0]).toEqual({ verdict: "recomendado", score: 50, scoreDetail: DETAIL });
+  });
+
+  test("(ADR-040 D6) comparar: as duas do dono vêm; a de outra conta e a inexistente dão a mesma leitura", async () => {
+    const [user, stranger] = [await signUp(stack), await signUp(stack)];
+    const store = createSupabaseAccountStore({ client: client() });
+    const log = createSupabaseAnalysisLog({ client: client() });
+    const own: string[] = [];
+    for (const who of [user, stranger]) await expect(store.setAnalysisHistory(subjectOf(who), true)).resolves.toMatchObject({ done: true });
+    for (const who of [user, user, stranger]) await expect(log.append(subjectOf(who), entry())).resolves.toBe("gravada");
+    const idsOf = async (who: typeof user) => {
+      const page = await store.analysesPage(subjectOf(who), null, 5);
+      return page.found ? page.rows.map((row) => row.analysis.id) : [];
+    };
+    own.push(...(await idsOf(user)));
+    const [foreign] = await idsOf(stranger);
+    expect([own.length, typeof foreign]).toEqual([2, "string"]);
+    const read = async (a: string, b: string) => {
+      const found = await store.analysesByIds(subjectOf(user), [a, b]);
+      return found.found ? found.rows.map((row) => row.analysis.id).sort() : null;
+    };
+    await expect(read(own[0] as string, own[1] as string)).resolves.toEqual([...own].sort());
+    await expect(read(own[0] as string, foreign as string)).resolves.toEqual([own[0]]);
+    await expect(read(own[0] as string, "11111111-2222-4333-8444-555555555555")).resolves.toEqual([own[0]]);
   });
 
   test("sem o aceite só o resumo fica; com ele, os quatro campos voltam no histórico e na exportação; desligar apaga os três", async () => {

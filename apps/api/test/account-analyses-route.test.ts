@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { fakeIdentity } from "./support/fake-identity.js";
 
 import { ApiErrorSchema } from "@trampo/contracts";
-import { AccountAnalysesPageSchema, AccountAnalysesSummarySchema } from "@trampo/contracts/account";
+import { AccountAnalysesPageSchema, AccountAnalysesPairSchema, AccountAnalysesSummarySchema } from "@trampo/contracts/account";
 import { ACCOUNT_ANALYSES_PAGE_ROWS } from "@trampo/contracts/limits";
 import Fastify from "fastify";
 import { afterEach, describe, expect, test } from "vitest";
@@ -31,7 +31,7 @@ import {
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
 import { LOG_ALLOWLIST, LOG_MESSAGES } from "../src/presentation/logging/log-policy.js";
-import { createAccountAnalysesHandler, createAccountSummaryHandler, type AccountRouteOptions } from "../src/presentation/routes/account.js";
+import { createAccountAnalysesHandler, createAccountPairHandler, createAccountSummaryHandler, type AccountRouteOptions } from "../src/presentation/routes/account.js";
 import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-repository.js";
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { fakeLimits } from "./limit-fakes.js";
@@ -82,6 +82,12 @@ class FakeHistoryStore implements AccountStore {
   analysesPage(subject: AccountSubject, cursor: AnalysesCursor | null, limit: number, _signal?: AbortSignal, filter?: AnalysesFilter): Promise<AnalysesPageRead> {
     this.pages.push({ subject, cursor, limit });
     this.filters.push(filter);
+    return Promise.resolve(this.read);
+  }
+
+  readonly pairs: { readonly subject: AccountSubject; readonly ids: readonly string[] }[] = [];
+  analysesByIds(subject: AccountSubject, ids: readonly [string, string]): Promise<AnalysesPageRead> {
+    this.pairs.push({ subject, ids });
     return Promise.resolve(this.read);
   }
 
@@ -228,7 +234,7 @@ describe("GET /v1/account/analyses (D9.3)", () => {
   });
 
   test("o serviço que rejeita, ou devolve uma página fora do contrato: 503 (o serializador barra o texto da vaga, H5)", async () => {
-    const base = { delete: () => Promise.resolve("indisponivel" as const), export: () => Promise.resolve({ ok: false as const }), settings: () => Promise.resolve({ ok: false as const }), setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const), summary: () => Promise.resolve({ ok: false as const }) };
+    const base = { delete: () => Promise.resolve("indisponivel" as const), export: () => Promise.resolve({ ok: false as const }), settings: () => Promise.resolve({ ok: false as const }), setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const), summary: () => Promise.resolve({ ok: false as const }), pair: () => Promise.resolve({ ok: false as const }) };
     const rejects: AccountRouteOptions["service"] = { ...base, analyses: () => Promise.reject(new Error("x")) };
     expectApiError(await list(historyApp({ service: rejects }).app), 503, "SERVICO_INDISPONIVEL");
     const leaky = { schemaVersion: 1, analysisHistory: true, analyses: [{ ...row(1).analysis, feedback: null, text: "CANARIO-VAGA" }], nextCursor: null };
@@ -277,7 +283,7 @@ describe("handler sem principal (quebra de invariante): 401, sem tocar no servi�
       delete: () => Promise.resolve("indisponivel"),
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
-      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), summary: () => Promise.resolve({ ok: false as const }),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), summary: () => Promise.resolve({ ok: false as const }), pair: () => Promise.resolve({ ok: false as const }),
       analyses: () => {
         touched += 1;
         return Promise.resolve({ ok: false, reason: "indisponivel" });
@@ -395,6 +401,71 @@ describe("GET /v1/account/analyses/summary (ADR-040 D2)", () => {
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });
     bare.decorateRequest("principal", null);
     bare.get("/x", createAccountSummaryHandler({ summary: () => Promise.reject(new Error("não chega")) } as unknown as AccountRouteOptions["service"]));
+    expect((await bare.inject("/x")).statusCode).toBe(401);
+    await bare.close();
+  });
+});
+
+describe("GET /v1/account/analyses/pair (ADR-040 D6)", () => {
+  const PAIR = `${PATH}/pair`;
+  const url = (a = uuid(1), b = uuid(2)): string => `${PAIR}?a=${a}&b=${b}`;
+
+  test("200 na forma do contrato, `no-store`, na classe `historico`, com o dono do token", async () => {
+    const { app, store, rate, quota } = historyApp();
+    const res = await list(app, url(uuid(2), uuid(1)));
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(AccountAnalysesPairSchema.parse(res.json()).pair?.map((item) => item.id)).toEqual([uuid(2), uuid(1)]);
+    expect(rate.calls.map((call) => call.rateClass)).toEqual(["historico"]);
+    expect(quota.calls).toHaveLength(0);
+    expect(store.pairs).toEqual([{ subject: { userId: TEST_PRINCIPAL.userId, accessToken: TEST_TOKEN }, ids: [uuid(2), uuid(1)] }]);
+  });
+
+  test("a que falta, por qualquer motivo, dá o mesmo corpo com `pair: null`", async () => {
+    const store = new FakeHistoryStore();
+    const bodies: string[] = [];
+    for (const rows of [[], [row(1)], [row(2)]]) {
+      store.read = { found: true, rows };
+      const res = await list(historyApp({ store }).app, url());
+      expect(res.statusCode).toBe(200);
+      bodies.push(res.body);
+    }
+    expect(new Set(bodies)).toEqual(new Set([JSON.stringify({ schemaVersion: 1, analysisHistory: true, pair: null })]));
+  });
+
+  test.each([
+    ["sem códigos", ""],
+    ["um só", `?a=${uuid(1)}`],
+    ["o mesmo duas vezes", `?a=${uuid(1)}&b=${uuid(1)}`],
+    ["fora do UUID", `?a=${uuid(1)}&b=1`],
+    ["com filtro do PostgREST", `?a=${uuid(1)}&b=${uuid(2)})`],
+    ["repetido", `?a=${uuid(1)}&a=${uuid(3)}&b=${uuid(2)}`],
+    ["outra chave", `?a=${uuid(1)}&b=${uuid(2)}&user_id=x`],
+  ])("%s: 400, e nada é lido", async (_caso, search) => {
+    const { app, store } = historyApp();
+    expectApiError(await list(app, `${PAIR}${search}`), 400, "PAYLOAD_INVALIDO");
+    expect(store.lookups + store.pairs.length).toBe(0);
+  });
+
+  test("a falha do banco, ou o serviço que lança: 503 com o aviso, nunca \"não encontrada\"", async () => {
+    const store = new FakeHistoryStore();
+    store.read = { found: false, unavailable: true };
+    const lines: string[] = [];
+    expectApiError(await list(historyApp({ store, lines }).app, url()), 503, "SERVICO_INDISPONIVEL");
+    expect(messages(lines, 40)).toContain("conta_historico_indisponivel");
+    expect(lines.join("\n")).not.toContain(uuid(1));
+    const service = { pair: () => Promise.reject(new Error("x")) } as unknown as AccountRouteOptions["service"];
+    expectApiError(await list(historyApp({ service }).app, url()), 503, "SERVICO_INDISPONIVEL");
+  });
+
+  test("sem token: 401, e nada é lido; o handler direto sem dono, também 401; a extensão não alcança a rota", async () => {
+    const { app, store } = historyApp();
+    expect((await app.inject({ method: "GET", url: url() })).statusCode).toBe(401);
+    expect(store.lookups).toBe(0);
+    expect((await list(app, url(), { origin: EXTENSION })).headers["access-control-allow-origin"]).toBeUndefined();
+    const bare = Fastify({ logger: false, genReqId: () => randomUUID() });
+    bare.decorateRequest("principal", null);
+    bare.get("/x", createAccountPairHandler({ pair: () => Promise.reject(new Error("não chega")) } as unknown as AccountRouteOptions["service"]));
     expect((await bare.inject("/x")).statusCode).toBe(401);
     await bare.close();
   });

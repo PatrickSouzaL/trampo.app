@@ -241,3 +241,17 @@ O [ADR-030-hosting](ADR-030-hosting.md) D3 decide o balde por IP do portal na AP
 - **Os modelos** (TI e Desenvolvimento, Suporte e Infraestrutura, Vaga Geral): um link `GET` com `?modelo=` de uma lista fechada enche o formulário no servidor. **Nada se grava** sem o "Salvar critérios". O modelo parte do que está salvo: a pretensão, a localização, a senioridade, os idiomas, as tecnologias obrigatórias e as observações continuam. Sem conseguir ler os critérios, a página não mostra modelo nem formulário (D5).
 - **`[APPSEC]`:** sem veto. O parâmetro só escolhe um item da lista; nenhum valor do usuário vai ao endereço.
 - **Achado de passagem:** a página passava 20 px da largura em 360 px (a lista de opções longa); corrigido, com o caso no E2E.
+
+## 4.8 e emenda da sessão 60 (2026-12-22): os critérios em arquivo (pedido do humano no next-step)
+
+- **Baixar critérios (.json):** `POST /conta/criterios/baixar`, com as barreiras da exportação ([ADR-029-account-export-and-delete](ADR-029-account-export-and-delete.md) D9): `Origin` exato, `Sec-Fetch-Site` `same-origin`, `no-store` e sem `GET` (405). O arquivo é o documento do `UserCriteriaSchema`, o que está salvo. Sem critérios salvos, só o aviso.
+- **Carregar de um arquivo:** `POST /conta/criterios/carregar` enche o formulário como rascunho (o cookie selado de uso único do D8). A API nem é chamada, e **nada se grava** sem o "Salvar critérios". O arquivo substitui a tela inteira; não se mistura com o que estava salvo.
+- **O arquivo é entrada hostil:**
+  - a sessão vem antes do corpo: sem login, nenhum byte é lido;
+  - `multipart/form-data` com um campo só (`arquivo`), lido em stream, que para no primeiro pedaço acima de 64 KiB, com o envelope na conta. Só depois disso o envelope e o JSON são analisados;
+  - UTF-8 estrito, JSON sem chave de protótipo e o `UserCriteriaSchema` inteiro. O nome do arquivo e o tipo declarado são ignorados;
+  - uma resposta só para todo desvio ("Não reconhecemos esse arquivo"), sem dizer qual foi.
+- **O rascunho ficou menor (emenda do D8):** cada nome de campo vai como a posição dele na lista fechada, porque os nomes tomavam boa parte do teto do cookie. O documento muito cheio ainda não cabe: a página avisa e nada muda.
+- **`[APPSEC]`:** sem veto. A pretensão não vai a endereço, aviso nem log; só ao arquivo, a pedido da pessoa, e a página diz isso.
+- **Limite aceito:** o Next guarda até 10 MB do corpo antes da rota (o proxy), e a hospedagem recusa antes disso. O teto de 64 KiB vale para o que o nosso código lê e analisa.
+- **Provas:** Mutação Dirigida com 16 de 16 mortos.

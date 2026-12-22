@@ -32,6 +32,8 @@ export const ACCOUNT_ROUTES = Object.freeze({
   analyses: '/v1/account/analyses',
   /** GET: o resumo das análises mais novas, só com contagens (ADR-040 D2). */
   analysesSummary: '/v1/account/analyses/summary',
+  /** GET: duas análises pelos códigos, para comparar (ADR-040 D6). */
+  analysesPair: '/v1/account/analyses/pair',
 } as const);
 
 /**
@@ -211,6 +213,26 @@ export const AccountAnalysesPageSchema = z
   .refine((page) => page.analysisHistory || (page.analyses.length === 0 && page.nextCursor === null))
   .refine((page) => page.nextCursor === null || page.analyses.length === ACCOUNT_ANALYSES_PAGE_ROWS);
 export type AccountAnalysesPage = z.infer<typeof AccountAnalysesPageSchema>;
+
+/** A query do `GET /v1/account/analyses/pair` (ADR-040 D6): dois códigos, diferentes entre si. Outra chave dá 400. */
+export const AccountAnalysesPairQuerySchema = z
+  .strictObject({ a: z.uuid(), b: z.uuid() })
+  .refine((query) => query.a.toLowerCase() !== query.b.toLowerCase(), { error: 'mesma_analise' });
+export type AccountAnalysesPairQuery = z.infer<typeof AccountAnalysesPairQuerySchema>;
+
+/**
+ * `GET /v1/account/analyses/pair`, validado na saída (ADR-040 D6): as duas análises na ordem do pedido, ou `null`. O
+ * `null` não diz qual faltou nem por quê: o código de outra conta, o apagado e o inventado dão a mesma resposta.
+ */
+export const AccountAnalysesPairSchema = z
+  .strictObject({
+    schemaVersion: z.literal(ACCOUNT_SCHEMA_VERSION),
+    analysisHistory: z.boolean(),
+    pair: z.tuple([AccountAnalysisItemSchema, AccountAnalysisItemSchema]).nullable(),
+  })
+  .refine((result) => result.analysisHistory || result.pair === null)
+  .refine((result) => result.pair === null || result.pair[0].id !== result.pair[1].id);
+export type AccountAnalysesPair = z.infer<typeof AccountAnalysesPairSchema>;
 
 const SummaryCountSchema = z.int().min(0).max(ACCOUNT_SUMMARY_MAX_ROWS);
 

@@ -326,11 +326,12 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
           const order = compareValues(String(row[key]), value);
           return order < 0 || (order === 0 && compareValues(String(row[idKey]), id) < 0);
         };
-        // `analysis_id=in.(a,b)`: só UUIDs separados por vírgula; qualquer outra forma é 400.
-        const inFilter = url.searchParams.get("analysis_id");
+        // `analysis_id=in.(a,b)` ou `id=in.(a,b)`: só UUIDs separados por vírgula; qualquer outra forma é 400.
+        const inColumn = url.searchParams.has("id") ? "id" : "analysis_id";
+        const inFilter = url.searchParams.get(inColumn);
         const inIds = inFilter === null ? null : /^in\.\(([0-9a-f-]{36}(?:,[0-9a-f-]{36})*)\)$/.exec(inFilter);
         if (inFilter !== null && inIds === null) return send(response, 400, '{"code":"PGRST100","message":"failed to parse filter"}');
-        const among = (row: OwnedRow): boolean => inIds === null || String(inIds[1]).split(",").includes(String(row["analysis_id"]));
+        const among = (row: OwnedRow): boolean => inIds === null || String(inIds[1]).split(",").includes(String(row[inColumn]));
         const visible = ordered.filter((row) => row.user_id === owner && wanted === `eq.${row.user_id}` && after(row) && among(row)).slice(0, limit);
         return send(response, 200, JSON.stringify(visible.map((row) => Object.fromEntries(listed.filter((column) => column in row).map((column) => [column, row[column]])))));
       }
