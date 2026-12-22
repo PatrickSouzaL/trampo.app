@@ -9,6 +9,7 @@
 // A rota de feedback tem parâmetro e não cabe na lista exata (ADR-031 D4): a extensão a alcança só pelo padrão roteado
 // E pelo caminho cru que casa com a regex fechada (EXTENSION_PATTERN_ROUTES). No preflight não há rota casada, então
 // vale a regex sozinha; `..`, `%2F`, a barra dupla e as maiúsculas ficam de fora.
+import { ACCOUNT_ROUTES } from "@trampo/contracts/account";
 import { ANALYSIS_FEEDBACK_ROUTE } from "@trampo/contracts/api";
 import { AUTH_ROUTES } from "@trampo/contracts/auth";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -32,6 +33,9 @@ export const EXTENSION_ROUTES: readonly CorsRoute[] = Object.freeze([
   post(AUTH_ROUTES.exchange),
   post(AUTH_ROUTES.refresh),
   post(AUTH_ROUTES.logout),
+  // ADR-037 (fatia 3; emenda ao ADR-021 D8.3): só a leitura dos dois booleanos das opções, para a extensão nunca mandar a
+  // empresa nem o link sem o aceite (SR-35). As outras rotas da conta seguem fora.
+  Object.freeze({ method: "GET", path: ACCOUNT_ROUTES.settings }),
 ]);
 
 export interface CorsPatternRoute {

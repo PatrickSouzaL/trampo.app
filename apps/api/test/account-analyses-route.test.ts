@@ -33,6 +33,7 @@ import { createAccountAnalysesHandler, type AccountRouteOptions } from "../src/p
 import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-repository.js";
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { fakeLimits } from "./limit-fakes.js";
+import { NO_IDENTITY } from "./support/identity-fixtures.js";
 
 const EXTENSION = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const PORTAL = "https://portal.trampo.example";
@@ -41,7 +42,7 @@ const PATH = "/v1/account/analyses";
 const RAW = "2026-11-15T09:00:00.123456-03:00";
 const uuid = (index: number): string => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 const row = (index: number): AnalysisHistoryRow => ({
-  analysis: { id: uuid(index), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 },
+  analysis: { id: uuid(index), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, ...NO_IDENTITY },
   feedback: index === 1 ? { agreement: "concordo", reason: null } : null,
   cursor: { key: RAW, id: uuid(index) },
 });
@@ -49,7 +50,7 @@ const row = (index: number): AnalysisHistoryRow => ({
 class FakeHistoryStore implements AccountStore {
   readonly pages: { readonly subject: AccountSubject; readonly cursor: AnalysesCursor | null; readonly limit: number }[] = [];
   lookups = 0;
-  lookup: AccountSettingsLookup = { found: true, settings: { analysisHistory: true } };
+  lookup: AccountSettingsLookup = { found: true, settings: { analysisHistory: true, jobIdentity: false } };
   read: AnalysesPageRead = { found: true, rows: [row(1), row(2)] };
 
   deleteOwn(): Promise<AccountDeletion> {
@@ -66,6 +67,10 @@ class FakeHistoryStore implements AccountStore {
   }
 
   setAnalysisHistory(): Promise<AnalysisHistoryChange> {
+    return Promise.resolve({ done: false, unavailable: true });
+  }
+
+  setJobIdentity(): Promise<AnalysisHistoryChange> {
     return Promise.resolve({ done: false, unavailable: true });
   }
 
@@ -173,7 +178,7 @@ describe("GET /v1/account/analyses (D9.3)", () => {
 
   test("a opção desligada: 200 com a lista vazia, sem ler as análises (H6)", async () => {
     const store = new FakeHistoryStore();
-    store.lookup = { found: true, settings: { analysisHistory: false } };
+    store.lookup = { found: true, settings: { analysisHistory: false, jobIdentity: false } };
     const { app } = historyApp({ store });
     const res = await list(app);
     expect(res.json()).toEqual({ schemaVersion: 1, analysisHistory: false, analyses: [], nextCursor: null });
@@ -212,7 +217,7 @@ describe("GET /v1/account/analyses (D9.3)", () => {
   });
 
   test("o serviço que rejeita, ou devolve uma página fora do contrato: 503 (o serializador barra o texto da vaga, H5)", async () => {
-    const base = { delete: () => Promise.resolve("indisponivel" as const), export: () => Promise.resolve({ ok: false as const }), settings: () => Promise.resolve({ ok: false as const }), setAnalysisHistory: () => Promise.resolve("indisponivel" as const) };
+    const base = { delete: () => Promise.resolve("indisponivel" as const), export: () => Promise.resolve({ ok: false as const }), settings: () => Promise.resolve({ ok: false as const }), setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const) };
     const rejects: AccountRouteOptions["service"] = { ...base, analyses: () => Promise.reject(new Error("x")) };
     expectApiError(await list(historyApp({ service: rejects }).app), 503, "SERVICO_INDISPONIVEL");
     const leaky = { schemaVersion: 1, analysisHistory: true, analyses: [{ ...row(1).analysis, feedback: null, text: "CANARIO-VAGA" }], nextCursor: null };
@@ -261,7 +266,7 @@ describe("handler sem principal (quebra de invariante): 401, sem tocar no servi�
       delete: () => Promise.resolve("indisponivel"),
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
-      setAnalysisHistory: () => Promise.resolve("indisponivel"),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"),
       analyses: () => {
         touched += 1;
         return Promise.resolve({ ok: false, reason: "indisponivel" });

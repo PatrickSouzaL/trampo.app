@@ -28,7 +28,7 @@ function plant(count: number): string[] {
   for (let index = 0; index < count; index += 1) {
     const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
     const second = String(Math.floor(index / 4)).padStart(2, "0");
-    stack.api.analyses.push({ id, createdAt: `2026-11-20T10:00:${second}.000Z`, decisionPath: "extracao_llm", verdict: "recomendado", score: 70 });
+    stack.api.analyses.push({ id, createdAt: `2026-11-20T10:00:${second}.000Z`, decisionPath: "extracao_llm", verdict: "recomendado", score: 70, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null });
     stack.api.rawKeys.set(id, `2026-11-20T10:00:${second}.654321+00:00`);
     ids.push(id);
   }

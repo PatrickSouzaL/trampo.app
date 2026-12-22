@@ -658,7 +658,7 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
   const CONFIRMAR = "/conta/dados/excluir/confirmar";
   const FORM = "application/x-www-form-urlencoded";
   const PHRASE = "excluir minha conta";
-  const ANALYSIS = { id: "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b", createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 } as const;
+  const ANALYSIS = { id: "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b", createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null } as const;
   const CLEARED = [
     `${COOKIE_NAMES.sessao}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
     `${COOKIE_NAMES.rascunho}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
@@ -1039,7 +1039,7 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     for (let index = 0; index < count; index += 1) {
       const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
       const second = String(Math.floor(index / 4)).padStart(2, "0");
-      api.analyses.push({ id, createdAt: `2026-11-20T10:00:${second}.000Z`, decisionPath: "extracao_llm", verdict: "recomendado", score: 70 });
+      api.analyses.push({ id, createdAt: `2026-11-20T10:00:${second}.000Z`, decisionPath: "extracao_llm", verdict: "recomendado", score: 70, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null });
       api.rawKeys.set(id, `2026-11-20T10:00:${second}.654321+00:00`);
       ids.push(id);
     }

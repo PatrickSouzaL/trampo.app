@@ -20,6 +20,7 @@
 // a página inteira. O cursor chega já conferido pelo serviço (a data crua sem aspas, vírgula nem parênteses).
 import { AccountDeleteResultSchema, AnalysisHistoryResultSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { DecisionPathSchema, VerdictSchema } from "@trampo/contracts/analysis-report";
+import { JobCompanySchema, JobIdentityTitleSchema, JobUrlSchema, ScoreDetailSchema } from "@trampo/contracts/job-identity";
 import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
@@ -38,10 +39,12 @@ import type { PostgrestUserClient } from "../supabase/postgrest-user-client.js";
 export const ACCOUNT_DELETE_FUNCTION = "delete_own_account";
 /** As duas funções da opção do histórico (ADR-031 §7.2 D6.2). */
 export const ANALYSIS_HISTORY_FUNCTIONS = Object.freeze({ ligar: "enable_analysis_history", desligar: "disable_analysis_history" } as const);
-/** A coluna da opção, e só ela. */
-export const SETTINGS_SELECT = "analysis_history";
+/** As duas funções do aceite da identificação da vaga (ADR-037 §8). */
+export const JOB_IDENTITY_FUNCTIONS = Object.freeze({ ligar: "enable_job_identity", desligar: "disable_job_identity" } as const);
+/** As colunas das duas opções, e só elas. */
+export const SETTINGS_SELECT = "analysis_history,job_identity";
 /** As colunas de cada lista, e só elas: nada do `user_id`. */
-export const ANALYSES_SELECT = "id,created_at,decision_path,verdict,score";
+export const ANALYSES_SELECT = "id,created_at,decision_path,verdict,score,score_detail,job_company,job_title,job_url";
 export const FEEDBACK_SELECT = "analysis_id,agreement,reason,updated_at";
 /** As colunas da avaliação no histórico: só o acordo e o motivo de cada id. */
 export const HISTORY_FEEDBACK_SELECT = "analysis_id,agreement,reason";
@@ -61,6 +64,12 @@ const AnalysisRowsSchema = z
       decision_path: DecisionPathSchema,
       verdict: VerdictSchema,
       score: z.int().min(0).max(100),
+      // ADR-037: o banco é menos estrito que o contrato, e o dono grava direto no PostgREST. O valor que só o contrato
+      // recusa vira `null` no próprio campo, sem derrubar o histórico nem a exportação inteira.
+      score_detail: ScoreDetailSchema.nullable().catch(null),
+      job_company: JobCompanySchema.nullable().catch(null),
+      job_title: JobIdentityTitleSchema.nullable().catch(null),
+      job_url: JobUrlSchema.nullable().catch(null),
     }),
   )
   .max(ACCOUNT_EXPORT_PAGE_ROWS);
@@ -102,7 +111,17 @@ const ANALYSES_LIST: ListSpec<z.infer<typeof AnalysisRowsSchema>[number], Export
   idColumn: "id",
   rows: AnalysisRowsSchema,
   cursorOf: (row) => ({ key: row.created_at, id: row.id }),
-  toOut: (row) => ({ id: row.id, createdAt: utc(row.created_at), decisionPath: row.decision_path, verdict: row.verdict, score: row.score }),
+  toOut: (row) => ({
+    id: row.id,
+    createdAt: utc(row.created_at),
+    decisionPath: row.decision_path,
+    verdict: row.verdict,
+    score: row.score,
+    scoreDetail: row.score_detail,
+    jobCompany: row.job_company,
+    jobTitle: row.job_title,
+    jobUrl: row.job_url,
+  }),
 };
 
 const FEEDBACK_LIST: ListSpec<z.infer<typeof FeedbackRowsSchema>[number], ExportedFeedback> = {
@@ -126,8 +145,8 @@ const HistoryFeedbackRowsSchema = z
   )
   .max(ACCOUNT_ANALYSES_PAGE_ROWS + 1);
 
-/** No máximo uma linha (a chave primária é o dono), só a coluna pedida. */
-const SettingsRowsSchema = z.array(z.strictObject({ analysis_history: z.boolean() })).max(1);
+/** No máximo uma linha (a chave primária é o dono), só as colunas pedidas. */
+const SettingsRowsSchema = z.array(z.strictObject({ analysis_history: z.boolean(), job_identity: z.boolean() })).max(1);
 
 const DELETE_UNAVAILABLE: AccountDeletion = { done: false, unavailable: true };
 const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
@@ -180,6 +199,16 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
     return probe === null ? null : { rows, truncated: probe.length > 0 };
   };
 
+  /** Liga ou desliga uma opção pela função dela: só o booleano exato a escolhe (as duas de desligar apagam). */
+  const switchOption = async (functions: typeof ANALYSIS_HISTORY_FUNCTIONS | typeof JOB_IDENTITY_FUNCTIONS, subject: AccountSubject, enabled: boolean, signal: AbortSignal | undefined): Promise<AnalysisHistoryChange> => {
+    if (typeof enabled !== "boolean") return CHANGE_UNAVAILABLE;
+    const called = await client.rpc(enabled ? functions.ligar : functions.desligar, subject.accessToken, signal);
+    if (!called.ok) return CHANGE_UNAVAILABLE;
+    const result = AnalysisHistoryResultSchema.safeParse(called.value);
+    // A palavra tem de ser a do pedido: `ligado` para ligar, `desligado` para desligar.
+    return result.success && result.data === (enabled ? "ligado" : "desligado") ? { done: true, result: result.data } : CHANGE_UNAVAILABLE;
+  };
+
   return {
     async deleteOwn(subject, signal) {
       const called = await client.rpc(ACCOUNT_DELETE_FUNCTION, subject.accessToken, signal);
@@ -192,17 +221,14 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
       const read = await client.select("user_settings", { select: SETTINGS_SELECT, user_id: `eq.${subject.userId}` }, subject.accessToken, signal);
       if (!read.ok) return SETTINGS_UNAVAILABLE;
       const rows = SettingsRowsSchema.safeParse(read.value);
-      return rows.success ? { found: true, settings: { analysisHistory: rows.data[0]?.analysis_history === true } } : SETTINGS_UNAVAILABLE;
+      if (!rows.success) return SETTINGS_UNAVAILABLE;
+      const analysisHistory = rows.data[0]?.analysis_history === true;
+      // A identificação nunca vale sem o histórico (SR-35), mesmo que o banco um dia discorde.
+      return { found: true, settings: { analysisHistory, jobIdentity: analysisHistory && rows.data[0]?.job_identity === true } };
     },
 
-    async setAnalysisHistory(subject, enabled, signal) {
-      if (typeof enabled !== "boolean") return CHANGE_UNAVAILABLE;
-      const called = await client.rpc(enabled ? ANALYSIS_HISTORY_FUNCTIONS.ligar : ANALYSIS_HISTORY_FUNCTIONS.desligar, subject.accessToken, signal);
-      if (!called.ok) return CHANGE_UNAVAILABLE;
-      const result = AnalysisHistoryResultSchema.safeParse(called.value);
-      // A palavra tem de ser a do pedido: `ligado` para ligar, `desligado` para desligar.
-      return result.success && result.data === (enabled ? "ligado" : "desligado") ? { done: true, result: result.data } : CHANGE_UNAVAILABLE;
-    },
+    setAnalysisHistory: (subject, enabled, signal) => switchOption(ANALYSIS_HISTORY_FUNCTIONS, subject, enabled, signal),
+    setJobIdentity: (subject, enabled, signal) => switchOption(JOB_IDENTITY_FUNCTIONS, subject, enabled, signal),
 
     async analysesPage(subject, cursor, limit, signal) {
       // Só a página do histórico e a linha a mais: nada de ler a lista inteira por este caminho.

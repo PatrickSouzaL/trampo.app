@@ -92,7 +92,7 @@ async function login(): Promise<string> {
 
 /** Uma análise do simulado, com a data e o id dados. */
 const analysis = (id: string, createdAt: string, extra: Partial<{ verdict: string; decisionPath: string; score: number }> = {}) =>
-  ({ id, createdAt, decisionPath: "extracao_llm", verdict: "recomendado", score: 72, ...extra }) as (typeof api.analyses)[number];
+  ({ id, createdAt, decisionPath: "extracao_llm", verdict: "recomendado", score: 72, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null, ...extra }) as (typeof api.analyses)[number];
 
 /** `count` análises com ids crescentes e a mesma data crua a cada 4 (empates de microssegundo na fronteira). */
 function plant(count: number): string[] {

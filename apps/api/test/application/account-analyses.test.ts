@@ -17,6 +17,7 @@ import {
 } from "../../src/application/index.js";
 import { TEST_TOKEN } from "../auth-fakes.js";
 import { FakeClock } from "./fakes/fake-clock.js";
+import { NO_IDENTITY } from "../support/identity-fixtures.js";
 
 const USER = "6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f";
 const SUBJECT: AccountSubject = { userId: USER, accessToken: TEST_TOKEN };
@@ -25,7 +26,7 @@ const RAW = "2026-11-15T09:00:00.123456-03:00";
 const CURSOR: AnalysesCursor = { key: RAW, id: uuid(7) };
 
 const row = (index: number, feedback: AnalysisHistoryRow["feedback"] = null): AnalysisHistoryRow => ({
-  analysis: { id: uuid(index), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 },
+  analysis: { id: uuid(index), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, ...NO_IDENTITY },
   feedback,
   cursor: { key: RAW, id: uuid(index) },
 });
@@ -55,9 +56,10 @@ function harness(options: { readonly settings?: Behavior; readonly page?: Behavi
     deleteOwn: unused,
     records: unused,
     setAnalysisHistory: unused,
+    setJobIdentity: unused,
     settings: (_subject, signal) => {
       calls.push({ op: "settings", signal });
-      return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true } } }, signal);
+      return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true, jobIdentity: false } } }, signal);
     },
     analysesPage: (_subject, cursor, limit, signal) => {
       calls.push({ op: "analysesPage", cursor, limit, signal });
@@ -155,7 +157,7 @@ describe("AccountService.analyses (D9.3)", () => {
   });
 
   test("a opção desligada: a lista vazia, sem ler as análises (H6)", async () => {
-    const { analyses, calls } = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory: false } } } });
+    const { analyses, calls } = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory: false, jobIdentity: false } } } });
     expect(await analyses(SUBJECT, undefined)).toEqual({ ok: true, page: { schemaVersion: 1, analysisHistory: false, analyses: [], nextCursor: null } });
     expect(calls.map((c) => c.op)).toEqual(["settings"]);
   });

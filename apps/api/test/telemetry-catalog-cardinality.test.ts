@@ -53,7 +53,7 @@ const DOMAINS: Readonly<Record<string, Readonly<Record<string, readonly string[]
   analysis_feedback_total: { agreement: AGREEMENT, reason: [...REASON, "sem_motivo"] },
   feedback_total: { agreement: AGREEMENT, platform: [...PLATFORM, "sem_meta"], prompt: ["p3", "nenhum", "sem_meta"] },
   account_total: {
-    operation: ["exportar", "excluir", "historico_ligar", "historico_desligar"],
+    operation: ["exportar", "excluir", "historico_ligar", "historico_desligar", "identificacao_ligar", "identificacao_desligar"],
     result: ["ok", "recusado", "indisponivel"],
   },
   analysis_cache_invalidated_total: {},
@@ -100,9 +100,9 @@ describe("o teto do resumo cobre o catálogo inteiro (emenda da sessão 44 ao AD
     expect(DOMAINS["criteria_rewrap_total"]?.["outcome"]).toEqual([...CRITERIA_REWRAP_OUTCOMES]);
   });
 
-  test("a soma das séries possíveis (555: a plataforma nos avisos da B4 e a recifragem da pretensão) cabe no teto de 768, com folga para crescer", () => {
+  test("a soma das séries possíveis (561: com as duas operações da identificação da vaga, ADR-037) cabe no teto de 768, com folga para crescer", () => {
     const total = Object.values(DOMAINS).reduce((sum, labels) => sum + Object.values(labels).reduce((product, values) => product * values.length, 1), 0);
-    expect(total).toBe(555);
+    expect(total).toBe(561);
     expect(SUMMARY_MAX_SERIES).toBe(768);
     expect(total).toBeLessThanOrEqual(SUMMARY_MAX_SERIES);
   });

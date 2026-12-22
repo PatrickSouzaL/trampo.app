@@ -112,7 +112,26 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(coleta).toContain("Cloudflare Workers AI");
     expect(coleta).toMatch(/mascarados/);
     expect(coleta).toMatch(/nunca vão ao modelo de linguagem/);
-    expect(coleta).toMatch(/nunca a URL da página/);
+    expect(coleta).toMatch(/nunca o conteúdo de outras abas/);
+  });
+
+  it("a identificação da vaga (ADR-037 §4, condição 9): a empresa e o link só com o segundo aceite, sem rastreamento, e o que apaga", () => {
+    const company = items("coleta").filter((item) => /nome da empresa que aparece/.test(item));
+    expect(company).toHaveLength(1);
+    expect(company[0]).toMatch(/^Só se você ligar, no portal, o histórico e também/);
+    expect(company[0]).toMatch(/sem parâmetros de rastreamento/);
+    expect(company[0]).toMatch(/Sem esse aceite, nem a empresa nem o endereço são enviados/);
+    for (const platform of ["LinkedIn", "Gupy", "Sólides"]) expect(company[0]).toContain(platform);
+    const stored = items("guarda").filter((item) => /^O cargo, a empresa e o link/.test(item));
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toContain("90 dias");
+    expect(stored[0]).toMatch(/segundo aceite/);
+    expect(stored[0]).toMatch(/Desligar essa opção apaga na hora os três campos/);
+    expect(sectionText("guarda")).toMatch(/resumo de como cada critério contou/);
+    expect(items("operadores")[2]).toMatch(/o cargo, a empresa e o link/);
+    expect(sectionText("direitos")).toMatch(/guarda do cargo, da empresa e do link/);
+    // A frase que deixou de ser verdade não volta.
+    expect(allTexts().filter((text) => /nunca a URL/.test(text))).toEqual([]);
   });
 
   it("o que fica guardado: 10 dias de cache, 90 dias de histórico só com a opção ligada, 30 dias de registros, 24 horas de sessão", () => {

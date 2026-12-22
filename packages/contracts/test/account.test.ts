@@ -15,6 +15,7 @@ import {
   AnalysisHistoryRequestSchema,
   AnalysisHistoryResultSchema,
   ExportedAnalysisSchema,
+  JobIdentityConsentRequestSchema,
   ExportedFeedbackSchema,
   ExportedIdentitySchema,
   ExportedProviderSchema,
@@ -70,6 +71,7 @@ describe('constantes (ADR-029 D10)', () => {
       delete: '/v1/account/delete',
       settings: '/v1/account/settings',
       analysisHistory: '/v1/account/analysis-history',
+      jobIdentity: '/v1/account/job-identity',
       analyses: '/v1/account/analyses',
     });
     expect(Object.isFrozen(ACCOUNT_ROUTES)).toBe(true);
@@ -136,12 +138,26 @@ describe('AccountDeleteRequestSchema (ADR-029 D3)', () => {
 });
 
 describe('a opção do histórico (ADR-031 §7.2 D6.2 e D6.5)', () => {
-  test('AccountSettingsSchema: só o booleano, estrito', () => {
-    expect(AccountSettingsSchema.parse({ analysisHistory: true })).toEqual({ analysisHistory: true });
-    expect(AccountSettingsSchema.parse({ analysisHistory: false })).toEqual({ analysisHistory: false });
-    expectTypeOf<AccountSettings>().toEqualTypeOf<{ analysisHistory: boolean }>();
+  test('AccountSettingsSchema: os dois booleanos, estrito; a API de antes (sem o aceite novo) lê como desligado', () => {
+    for (const settings of [{ analysisHistory: true, jobIdentity: true }, { analysisHistory: true, jobIdentity: false }, { analysisHistory: false, jobIdentity: false }]) {
+      expect(AccountSettingsSchema.parse(settings)).toEqual(settings);
+    }
+    expect(AccountSettingsSchema.parse({ analysisHistory: true })).toEqual({ analysisHistory: true, jobIdentity: false });
+    // A identificação nunca aparece ligada sem o histórico (SR-35).
+    expect(AccountSettingsSchema.safeParse({ analysisHistory: false, jobIdentity: true }).success).toBe(false);
+    expect(AccountSettingsSchema.safeParse({ analysisHistory: true, jobIdentity: null }).success).toBe(false);
+    expect(AccountSettingsSchema.safeParse({ analysisHistory: true, jobIdentity: 'true' }).success).toBe(false);
+    expectTypeOf<AccountSettings>().toEqualTypeOf<{ analysisHistory: boolean; jobIdentity: boolean }>();
     for (const value of [{}, { analysisHistory: 'true' }, { analysisHistory: 1 }, { analysisHistory: null }, { analysisHistory: true, userId: ID }, [true], null]) {
       expect(AccountSettingsSchema.safeParse(value).success).toBe(false);
+    }
+  });
+
+  test('JobIdentityConsentRequestSchema: só o booleano, estrito (sem alvo no corpo)', () => {
+    expect(JobIdentityConsentRequestSchema.parse({ enabled: true })).toEqual({ enabled: true });
+    expect(JobIdentityConsentRequestSchema.parse({ enabled: false })).toEqual({ enabled: false });
+    for (const value of [{}, { enabled: 'true' }, { enabled: 1 }, { enabled: null }, { enabled: true, userId: ID }, { jobIdentity: true }, null]) {
+      expect(JobIdentityConsentRequestSchema.safeParse(value).success).toBe(false);
     }
   });
 
@@ -175,7 +191,9 @@ describe('AccountDeleteResultSchema (as três palavras da função, ADR-029 D2)'
 
 describe('ExportedAnalysisSchema e ExportedFeedbackSchema (ADR-029 D4)', () => {
   test('as formas válidas, com a nota nas bordas e o motivo nulo', () => {
-    expect(ExportedAnalysisSchema.parse(analysis)).toEqual(analysis);
+    // O `null` é explícito na saída (ADR-037, fatia 3): a linha sem os campos, da API de antes, lê como nulos.
+    const nulos = { scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null };
+    expect(ExportedAnalysisSchema.parse(analysis)).toEqual({ ...analysis, ...nulos });
     for (const score of [0, 100]) expect(ExportedAnalysisSchema.safeParse({ ...analysis, score }).success).toBe(true);
     expect(ExportedFeedbackSchema.parse(feedback)).toEqual(feedback);
     expect(ExportedFeedbackSchema.safeParse({ ...feedback, reason: null }).success).toBe(true);
@@ -248,7 +266,7 @@ describe('AccountExportSchema (ADR-029 D4)', () => {
     const full = { ...empty, criteria, analyses: [analysis], feedback: [feedback] };
     const parsed = AccountExportSchema.parse(full);
     expect(parsed.criteria?.salary).toEqual(criteria.salary);
-    expect(parsed.analyses).toEqual([analysis]);
+    expect(parsed.analyses).toEqual([expect.objectContaining(analysis)]);
     expect(parsed.feedback).toEqual([feedback]);
   });
 

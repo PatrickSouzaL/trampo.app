@@ -15,7 +15,7 @@ import { GOTRUE_CANARIES } from "../support/fake-gotrue";
 import { cspMessages, openTab, secretsIn, startStack, type Stack, type Tab } from "./support/stack";
 
 const PHRASE = "excluir minha conta";
-const ANALYSIS = { id: "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b", createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 } as const;
+const ANALYSIS = { id: "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b", createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null } as const;
 let stack: Stack;
 let tab: Tab;
 

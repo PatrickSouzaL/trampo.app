@@ -72,7 +72,7 @@ export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 
-/** `bodyLimit` do `PUT /v1/account/analysis-history` (ADR-031 §7.2 D6.5): o corpo é um booleano só. */
+/** `bodyLimit` do `PUT` das duas opções da conta (o histórico, ADR-031 §7.2 D6.5; a identificação, ADR-037): um booleano só. */
 export const ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES = 64;
 
 /**

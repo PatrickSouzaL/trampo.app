@@ -1,4 +1,4 @@
-// AnalysisLog sobre o PostgREST do Supabase (ADR-031 D1). Um insert simples em `analyses` com o token do dono: as 5
+// AnalysisLog sobre o PostgREST do Supabase (ADR-031 D1). Um insert simples em `analyses` com o token do dono: as 9
 // colunas da lista fechada, o id da análise (do servidor) e o dono do sujeito verificado. O banco força o relógio e o
 // teto por usuário (D2), e a RLS é a segunda barreira. Entra no composeApp sempre embrulhado no AnalysisRecorder.
 // A opção do histórico (ADR-031 §7.2 D6.4): um `select` só da coluna `analysis_history` da `user_settings`, com o
@@ -9,8 +9,18 @@ import { z } from "zod";
 import type { AnalysisLog } from "../../application/ports/analysis-log.js";
 import type { PostgrestUserClient } from "../supabase/postgrest-user-client.js";
 
-/** As colunas da linha mínima, e só elas (ADR-031 D1). */
-export const ANALYSES_INSERT_COLUMNS = Object.freeze(["id", "user_id", "decision_path", "verdict", "score"] as const);
+/** As colunas da linha mínima (ADR-031 D1) e as quatro do ADR-037, e só elas. */
+export const ANALYSES_INSERT_COLUMNS = Object.freeze([
+  "id",
+  "user_id",
+  "decision_path",
+  "verdict",
+  "score",
+  "score_detail",
+  "job_company",
+  "job_title",
+  "job_url",
+] as const);
 
 /** A linha da opção como o PostgREST a devolve: no máximo uma (a chave primária é o dono), só a coluna pedida. */
 const SettingsRowsSchema = z.array(z.strictObject({ analysis_history: z.boolean() })).max(1);
@@ -36,6 +46,10 @@ export function createSupabaseAnalysisLog(deps: SupabaseAnalysisLogDeps): Analys
         decision_path: entry.decisionPath,
         verdict: entry.verdict,
         score: entry.score,
+        score_detail: entry.scoreDetail,
+        job_company: entry.jobCompany,
+        job_title: entry.jobTitle,
+        job_url: entry.jobUrl,
       };
       return client.insert("analyses", { columns: ANALYSES_INSERT_COLUMNS, row }, subject.accessToken, signal);
     },

@@ -120,7 +120,7 @@ describe("o adapter da API contra o PostgREST real (ADR-029 D3 e D4)", () => {
     const records = await store.records({ userId: user.userId, accessToken: user.accessToken });
     expect(records).toEqual({
       found: true,
-      analyses: [{ id: expect.any(String) as string, createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as string, decisionPath: "extracao_llm", verdict: "neutro", score: 50 }],
+      analyses: [{ id: expect.any(String) as string, createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/) as string, decisionPath: "extracao_llm", verdict: "neutro", score: 50, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null }],
       analysesTruncated: false,
       feedback: [{ analysisId: expect.any(String) as string, agreement: "concordo", reason: null, updatedAt: expect.stringMatching(/Z$/) as string }],
       feedbackTruncated: false,

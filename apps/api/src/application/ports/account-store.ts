@@ -69,6 +69,8 @@ export interface AccountStore {
   settings(subject: AccountSubject, signal?: AbortSignal): Promise<AccountSettingsLookup>;
   /** Liga (`true`) ou desliga e apaga (`false`) o histórico do dono. Nunca rejeita. */
   setAnalysisHistory(subject: AccountSubject, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryChange>;
+  /** Liga (`true`) ou desliga e apaga (`false`) o cargo, a empresa e o link do dono (ADR-037 D-37-3 A). Nunca rejeita. */
+  setJobIdentity(subject: AccountSubject, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryChange>;
   /**
    * Até `limit` análises do dono depois do cursor (ou desde a mais nova), com as avaliações delas (ADR-031 §7.9 D9.3).
    * Nunca rejeita: qualquer falha é `unavailable`, nunca uma página parcial.

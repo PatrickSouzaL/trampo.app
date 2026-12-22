@@ -330,9 +330,9 @@ describe("catálogo de métricas (ADR-010 D6)", () => {
   });
 
   test("evento account (F1-PORTAL-05 P4): as listas literais e uma série por operação e resultado", () => {
-    expect(ACCOUNT_OPERATIONS).toEqual(["exportar", "excluir", "historico_ligar", "historico_desligar"]);
+    expect(ACCOUNT_OPERATIONS).toEqual(["exportar", "excluir", "historico_ligar", "historico_desligar", "identificacao_ligar", "identificacao_desligar"]);
     expect(ACCOUNT_RESULTS).toEqual(["ok", "recusado", "indisponivel"]);
-    for (const operation of ["exportar", "excluir", "historico_ligar", "historico_desligar"] as const) {
+    for (const operation of ["exportar", "excluir", "historico_ligar", "historico_desligar", "identificacao_ligar", "identificacao_desligar"] as const) {
       for (const result of ["ok", "recusado", "indisponivel"] as const) {
         const event = { kind: "account", operation, result } as const;
         expect(AccountEventSchema.parse(event)).toEqual(event);

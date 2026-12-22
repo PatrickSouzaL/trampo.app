@@ -23,6 +23,10 @@ import {
   JOB_IDENTITY_ROW_SQL,
   JOB_IDENTITY_SETTINGS_SQL,
 } from "./support/job-identity-sql.js";
+import { ACCOUNT_POSTGREST_CLIENT } from "../../src/composition/compose-app.js";
+import { createSupabaseAccountStore } from "../../src/infrastructure/persistence/supabase-account-store.js";
+import { createSupabaseAnalysisLog } from "../../src/infrastructure/persistence/supabase-analysis-log.js";
+import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
 import { parseLocalStackEnv, type LocalStack } from "./support/local-stack-env.js";
 import { PostgrestErrorSchema, enableAnalysisHistory, psqlJson, rest, signUp, type RestResponse, type StackUser } from "./support/local-stack.js";
 
@@ -246,5 +250,49 @@ describe("as formas: o banco nunca é mais estrito que o contrato (D1 a D4)", ()
       expectPgError(response, 400, "23514");
       expect(PostgrestErrorSchema.parse(response.body).message, JSON.stringify(score_detail)).toContain("analyses_score_detail");
     }
+  });
+});
+
+describe("o adapter da API contra o PostgREST real (ADR-037 fatia 3)", () => {
+  const client = () => createPostgrestUserClient({ url: new URL("/", stack.apiUrl), publishableKey: stack.publishableKey, ...ACCOUNT_POSTGREST_CLIENT });
+  const subjectOf = (user: StackUser) => ({ userId: user.userId, accessToken: user.accessToken });
+  const entry = () => ({
+    analysisId: randomUUID(),
+    decisionPath: "extracao_llm" as const,
+    verdict: "neutro" as const,
+    score: 50,
+    scoreDetail: ScoreDetailSchema.parse(DETAIL),
+    jobCompany: IDENTITY.job_company,
+    jobTitle: IDENTITY.job_title,
+    jobUrl: IDENTITY.job_url,
+  });
+  const read = async (user: StackUser) => {
+    const store = createSupabaseAccountStore({ client: client() });
+    const [page, records] = [await store.analysesPage(subjectOf(user), null, 5), await store.records(subjectOf(user))];
+    if (!page.found || !records.found) throw new Error("a leitura falhou");
+    expect(records.analyses).toEqual(page.rows.map((row) => row.analysis));
+    return page.rows.map(({ analysis: { scoreDetail, jobCompany, jobTitle, jobUrl } }) => ({ scoreDetail, jobCompany, jobTitle, jobUrl }));
+  };
+
+  test("sem o aceite só o resumo fica; com ele, os quatro campos voltam no histórico e na exportação; desligar apaga os três", async () => {
+    const user = await signUp(stack);
+    const store = createSupabaseAccountStore({ client: client() });
+    const log = createSupabaseAnalysisLog({ client: client() });
+    const onlyDetail = { scoreDetail: DETAIL, jobCompany: null, jobTitle: null, jobUrl: null };
+    const full = { scoreDetail: DETAIL, jobCompany: IDENTITY.job_company, jobTitle: IDENTITY.job_title, jobUrl: IDENTITY.job_url };
+
+    await expect(store.setJobIdentity(subjectOf(user), true)).resolves.toEqual({ done: false, unavailable: true });
+    await expect(store.setAnalysisHistory(subjectOf(user), true)).resolves.toEqual({ done: true, result: "ligado" });
+    await expect(store.settings(subjectOf(user))).resolves.toEqual({ found: true, settings: { analysisHistory: true, jobIdentity: false } });
+    await expect(log.append(subjectOf(user), entry())).resolves.toBe("gravada");
+    await expect(read(user)).resolves.toEqual([onlyDetail]);
+
+    await expect(store.setJobIdentity(subjectOf(user), true)).resolves.toEqual({ done: true, result: "ligado" });
+    await expect(store.settings(subjectOf(user))).resolves.toEqual({ found: true, settings: { analysisHistory: true, jobIdentity: true } });
+    await expect(log.append(subjectOf(user), entry())).resolves.toBe("gravada");
+    await expect(read(user)).resolves.toEqual([full, onlyDetail]);
+
+    await expect(store.setJobIdentity(subjectOf(user), false)).resolves.toEqual({ done: true, result: "desligado" });
+    await expect(read(user)).resolves.toEqual([onlyDetail, onlyDetail]);
   });
 });

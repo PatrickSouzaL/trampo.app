@@ -20,15 +20,20 @@ export const ACCOUNT_ROUTES = Object.freeze({
   settings: '/v1/account/settings',
   /** PUT: liga ou desliga o histórico das análises; desligar apaga o histórico (D6.2). */
   analysisHistory: '/v1/account/analysis-history',
+  /** PUT: liga ou desliga guardar o cargo, a empresa e o link; desligar apaga os já guardados (ADR-037 D-37-3 A). */
+  jobIdentity: '/v1/account/job-identity',
   /** GET: uma página do histórico das análises, da mais nova para a mais velha (ADR-031 §7.9). */
   analyses: '/v1/account/analyses',
 } as const);
 
 /**
  * GET /v1/account/settings (ADR-031 §7.2 D6.5), validado na saída. `analysisHistory` é o consentimento do histórico
- * das análises: falso até o usuário ligar (sem linha no banco = desligado).
+ * das análises: falso até o usuário ligar (sem linha no banco = desligado). `jobIdentity` é o aceite novo, o do cargo, da
+ * empresa e do link (ADR-037 D-37-3 A): nunca ligado sem o histórico. O padrão falso só vale na leitura da API de antes.
  */
-export const AccountSettingsSchema = z.strictObject({ analysisHistory: z.boolean() });
+export const AccountSettingsSchema = z
+  .strictObject({ analysisHistory: z.boolean(), jobIdentity: z.boolean().default(false) })
+  .refine((settings) => settings.analysisHistory || !settings.jobIdentity, { error: 'identificacao_sem_historico' });
 export type AccountSettings = z.infer<typeof AccountSettingsSchema>;
 
 /** PUT /v1/account/analysis-history. Sem alvo no corpo: a opção é sempre a do JWT. */
@@ -41,6 +46,10 @@ export type AnalysisHistoryRequest = z.infer<typeof AnalysisHistoryRequestSchema
  */
 export const AnalysisHistoryResultSchema = z.enum(['ligado', 'desligado']);
 export type AnalysisHistoryResult = z.infer<typeof AnalysisHistoryResultSchema>;
+
+/** PUT /v1/account/job-identity (ADR-037 D-37-3 A). Sem alvo no corpo: o aceite é sempre o do JWT. */
+export const JobIdentityConsentRequestSchema = z.strictObject({ enabled: z.boolean() });
+export type JobIdentityConsentRequest = z.infer<typeof JobIdentityConsentRequestSchema>;
 
 /** A frase que o usuário digita no portal e que a API exige no corpo: um POST vazio ou de outra rota não apaga nada. */
 export const ACCOUNT_DELETE_CONFIRMATION = 'excluir minha conta' as const;
@@ -60,6 +69,17 @@ export const AccountDeleteResultSchema = z.enum(['excluida', 'ja_excluida', 'log
 export type AccountDeleteResult = z.infer<typeof AccountDeleteResultSchema>;
 
 /**
+ * O resumo da nota e a identificação (ADR-037, fatia 3). O `null` é explícito em toda saída da API. O padrão só vale na
+ * leitura: o portal novo lê a API de antes (sem os campos) entre o merge e a aprovação do deploy dela.
+ */
+const IDENTITY_FIELDS = {
+  scoreDetail: ScoreDetailSchema.nullable().default(null),
+  jobCompany: JobCompanySchema.nullable().default(null),
+  jobTitle: JobIdentityTitleSchema.nullable().default(null),
+  jobUrl: JobUrlSchema.nullable().default(null),
+};
+
+/**
  * Uma linha de `analyses` na exportação: o registro mínimo, sem o texto da vaga e sem o dono; o resumo da nota, a
  * empresa, o cargo e a URL canônica só com o aceite da identificação (ADR-037).
  */
@@ -69,11 +89,7 @@ export const ExportedAnalysisSchema = z.strictObject({
   decisionPath: DecisionPathSchema,
   verdict: VerdictSchema,
   score: z.int().min(0).max(100),
-  /** ADR-037 (fatia 1): opcionais até a API gravar e ler as colunas (fatia 3), quando viram obrigatórios na saída. */
-  scoreDetail: ScoreDetailSchema.nullable().optional(),
-  jobCompany: JobCompanySchema.nullable().optional(),
-  jobTitle: JobIdentityTitleSchema.nullable().optional(),
-  jobUrl: JobUrlSchema.nullable().optional(),
+  ...IDENTITY_FIELDS,
 });
 export type ExportedAnalysis = z.infer<typeof ExportedAnalysisSchema>;
 
@@ -149,11 +165,7 @@ export const AccountAnalysisItemSchema = z.strictObject({
       reason: z.enum(['nota_alta_demais', 'nota_baixa_demais', 'fato_extraido_errado', 'veredito_errado', 'outro']).nullable(),
     })
     .nullable(),
-  /** ADR-037 (fatia 1): opcionais até a API gravar e ler as colunas (fatia 3), quando viram obrigatórios na saída. */
-  scoreDetail: ScoreDetailSchema.nullable().optional(),
-  jobCompany: JobCompanySchema.nullable().optional(),
-  jobTitle: JobIdentityTitleSchema.nullable().optional(),
-  jobUrl: JobUrlSchema.nullable().optional(),
+  ...IDENTITY_FIELDS,
 });
 export type AccountAnalysisItem = z.infer<typeof AccountAnalysisItemSchema>;
 

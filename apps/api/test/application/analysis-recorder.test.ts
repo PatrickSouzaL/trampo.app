@@ -5,6 +5,7 @@
 // `ligado` grava. Desligada é `sem_consentimento`; a leitura que falha, trava ou devolve lixo não grava (falha fechada).
 import type { AnalysisReport } from "@trampo/contracts";
 import { ANALYSES_DAILY_ROW_CAP } from "@trampo/contracts/limits";
+import type { JobIdentity } from "@trampo/contracts/job-identity";
 import { beforeAll, describe, expect, test } from "vitest";
 
 import {
@@ -137,6 +138,10 @@ describe("a linha mínima (condições 1 e 2)", () => {
       decisionPath: report.decisionPath,
       verdict: report.verdict,
       score: report.score,
+      scoreDetail: report.breakdown.map(({ dimension, outcome, importance }) => ({ dimension, outcome, importance })),
+      jobCompany: null,
+      jobTitle: report.facts.title,
+      jobUrl: null,
     });
     // O id é o do servidor, nunca o requestId do cliente.
     expect(call?.entry.analysisId).not.toBe(report.requestId);
@@ -148,6 +153,49 @@ describe("a linha mínima (condições 1 e 2)", () => {
     const { recorder, calls, clock } = harness();
     await clock.run(recorder.record(SUBJECT, report));
     expect(calls[0]?.signal?.aborted).toBe(true);
+  });
+});
+
+describe("o resumo da nota e a identificação (ADR-037 fatia 3; T73, SR-35)", () => {
+  const entryFor = async (over: Partial<AnalysisReport>, identity?: JobIdentity | null) => {
+    const { recorder, calls, events, clock } = harness();
+    await expect(clock.run(recorder.record(SUBJECT, { ...report, ...over }, null, identity))).resolves.toBe("gravada");
+    return { entry: calls[0]?.entry, events };
+  };
+  const titled = (title: string | null) => entryFor({ facts: { ...report.facts, title } });
+
+  test("a empresa e o link vêm só do pedido, e nada disso vai à telemetria", async () => {
+    const identity = { empresa: "Acme Ltda", url: "https://www.linkedin.com/jobs/view/4012345678/" };
+    const { entry, events } = await entryFor({}, identity);
+    expect(entry).toMatchObject({ jobCompany: identity.empresa, jobUrl: identity.url });
+    expect(events).toStrictEqual([{ kind: "analysis_record", outcome: "gravada" }]);
+    for (const empty of [null, undefined, { empresa: null, url: null }]) expect((await entryFor({}, empty)).entry).toMatchObject({ jobCompany: null, jobUrl: null });
+  });
+
+  test("o resumo só tem os três enums de cada linha: nem peso, nem texto da vaga", async () => {
+    const { entry } = await entryFor({});
+    expect(entry?.scoreDetail).toHaveLength(report.breakdown.length);
+    for (const row of entry?.scoreDetail ?? []) expect(Object.keys(row).sort()).toEqual(["dimension", "importance", "outcome"]);
+  });
+
+  test("o `breakdown` fora da forma (a dimensão repetida, o enum estranho): o resumo é nulo e a linha sai", async () => {
+    const [first] = report.breakdown;
+    if (first === undefined) throw new Error("sem breakdown");
+    expect((await entryFor({ breakdown: [first, first] })).entry?.scoreDetail).toBeNull();
+    expect((await entryFor({ breakdown: [{ ...first, outcome: "texto da vaga" as typeof first.outcome }] })).entry?.scoreDetail).toBeNull();
+  });
+
+  test.each([
+    ["espaços e quebras viram um espaço", "  Dev\t Backend\n\nPleno ", "Dev Backend Pleno"],
+    ["a forma larga vira NFKC", "Ｄｅｖ", "Dev"],
+    ["sem título", null, null],
+    ["só espaço", "   ", null],
+    ["com link", "Dev em acme.com.br", null],
+    ["com oito dígitos", "Dev 1199999999", null],
+    ["acima do teto", "a".repeat(161), null],
+    ["no teto", "a".repeat(160), "a".repeat(160)],
+  ])("o cargo: %s", async (_caso, title, expected) => {
+    expect((await titled(title)).entry?.jobTitle).toBe(expected);
   });
 });
 

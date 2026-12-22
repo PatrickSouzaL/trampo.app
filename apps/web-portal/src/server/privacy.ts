@@ -56,7 +56,7 @@ const LIMITED_USE =
 
 export const PRIVACY_PAGE = Object.freeze({
   titulo: "Política de privacidade",
-  atualizado: "Atualizada em 8 de dezembro de 2026.",
+  atualizado: "Atualizada em 22 de dezembro de 2026.",
   introducao:
     "O Trampo é uma extensão para Chrome e Edge, com um portal, que analisa uma vaga de emprego contra os critérios que você salvou. Esta página diz o que sai do seu navegador, quem processa, onde, para quê e por quanto tempo fica guardado.",
   secoes: Object.freeze([
@@ -64,15 +64,17 @@ export const PRIVACY_PAGE = Object.freeze({
       "Analisar a vaga de emprego aberta na aba, quando você clica no ícone da extensão, contra os critérios que você salvou no portal, e mostrar uma nota com os motivos.",
     ]),
     section("coleta", "O que sai do navegador, e só quando você clica em Analisar", [
-      `O texto visível do anúncio da vaga na aba ativa, com no máximo ${thousands(PRIVACY_FACTS.textoMaxCaracteres)} caracteres, e o título; nunca a URL da página nem o conteúdo de outras abas.`,
+      `O texto visível do anúncio da vaga na aba ativa, com no máximo ${thousands(PRIVACY_FACTS.textoMaxCaracteres)} caracteres, e o título; nunca o conteúdo de outras abas.`,
+      "Só se você ligar, no portal, o histórico e também a guarda da empresa e do link: o nome da empresa que aparece no anúncio e o endereço da vaga, reduzido ao site e ao número da vaga, sem parâmetros de rastreamento. O endereço só sai em páginas de vaga do LinkedIn, da Gupy e da Sólides. Sem esse aceite, nem a empresa nem o endereço são enviados.",
       "Esse texto vai para a API do Trampo, hospedada no Google Cloud Run nos Estados Unidos, por conexão segura.",
       `Na API, e-mails, telefones, CPF, CNPJ e links do texto são mascarados antes de qualquer outra etapa. O texto mascarado e cortado vai a um modelo de linguagem (${primary} e, como reserva, ${fallback}) só para extrair os fatos da vaga.`,
-      "Seus critérios e seu perfil nunca vão ao modelo de linguagem: a nota é calculada pela API, não pelo modelo.",
+      "Seus critérios, seu perfil, o nome da empresa enviado à parte e o endereço da vaga nunca vão ao modelo de linguagem: a nota é calculada pela API, não pelo modelo.",
     ]),
     section("guarda", "O que fica guardado, e por quanto tempo", [
       `Os fatos extraídos da vaga, sem dado seu, num cache por até ${PRIVACY_FACTS.cacheDias} dias, para a mesma vaga não ser processada de novo.`,
       "Seus critérios, com a pretensão salarial cifrada, até você excluir a conta.",
-      `O histórico das análises, só se você ligar a opção no portal: a nota, o veredito, a data e a sua avaliação, por ${PRIVACY_FACTS.historicoDias} dias. Com ele ligado, cada análise guarda também a plataforma da vaga e a versão do modelo, sem dado seu, pelo mesmo prazo, para medir quantas notas recebem discordância. Desligar a opção apaga o histórico na hora.`,
+      `O histórico das análises, só se você ligar a opção no portal: a nota, o resumo de como cada critério contou (atende, não atende ou não informado, sem texto da vaga), o veredito, a data e a sua avaliação, por ${PRIVACY_FACTS.historicoDias} dias. Com ele ligado, cada análise guarda também a plataforma da vaga e a versão do modelo, sem dado seu, pelo mesmo prazo, para medir quantas notas recebem discordância. Desligar a opção apaga o histórico na hora.`,
+      `O cargo, a empresa e o link da vaga, só se você der um segundo aceite no portal, junto das análises do histórico e pelo mesmo prazo de ${PRIVACY_FACTS.historicoDias} dias. Quem já tinha o histórico ligado continua sem eles até aceitar. Desligar essa opção apaga na hora os três campos de todas as análises, e o resto do histórico fica.`,
       `Registros técnicos da API, sem o texto da vaga, sem token e sem o seu endereço IP no registro de pedidos da plataforma, por até ${PRIVACY_FACTS.registrosDias} dias.`,
       "Contadores de limite de uso, com o seu identificador e o endereço IP pseudonimizados, que expiram sozinhos.",
       `A sessão de login da extensão só na memória de sessão do navegador, que some ao fechar o navegador; no portal, um cookie de sessão selado que vale no máximo ${PRIVACY_FACTS.sessaoPortalHoras} horas.`,
@@ -80,7 +82,7 @@ export const PRIVACY_PAGE = Object.freeze({
     section("operadores", "Quem processa os dados, onde e para quê", [
       `${google} (Cloud Run e Cloud Logging), nos Estados Unidos: hospeda a API, que recebe o texto da vaga e calcula a nota, e guarda os registros técnicos por até ${PRIVACY_FACTS.registrosDias} dias.`,
       `${vercel}, nos Estados Unidos: hospeda este portal.`,
-      `${supabase}, nos Estados Unidos: o login e o banco de dados com os seus critérios e, se você ligar a opção, o histórico das análises.`,
+      `${supabase}, nos Estados Unidos: o login e o banco de dados com os seus critérios e, se você ligar as opções, o histórico das análises e o cargo, a empresa e o link das vagas.`,
       `${upstash}, nos Estados Unidos: o cache dos fatos da vaga, sem dado seu, e os contadores de limite de uso, pseudonimizados.`,
       `${groq}, nos Estados Unidos: o modelo de linguagem que extrai os fatos do texto mascarado da vaga; pelo contrato de serviço, não usa o texto para treinar modelos.`,
       `${cloudflare}, na rede global da Cloudflare: o modelo de reserva, com o mesmo texto mascarado; não usa o texto para treinar modelos nem o guarda depois do pedido.`,
@@ -100,7 +102,7 @@ export const PRIVACY_PAGE = Object.freeze({
       "Código remoto: tudo o que a extensão roda está no pacote publicado.",
     ]),
     section("direitos", "Seus direitos (LGPD)", [
-      "Na página Seus dados do portal, você pode exportar os seus dados e excluir a conta, e ligar ou desligar o histórico das análises.",
+      "Na página Seus dados do portal, você pode exportar os seus dados e excluir a conta, e ligar ou desligar o histórico das análises e a guarda do cargo, da empresa e do link.",
       "Você também pode falar com o controlador pelo contato abaixo e peticionar à ANPD.",
     ]),
     section("uso-limitado", "Uso limitado (Chrome Web Store)", [LIMITED_USE]),

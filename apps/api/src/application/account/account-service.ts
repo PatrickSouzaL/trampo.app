@@ -190,8 +190,15 @@ export class AccountService {
 
   /** Liga ou desliga o histórico, e conta a operação. */
   async setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
-    const outcome = await this.#setAnalysisHistory(subject, enabled);
+    const outcome = await this.#switchOption("setAnalysisHistory", subject, enabled);
     this.#count(enabled ? "historico_ligar" : "historico_desligar", outcome === "indisponivel" ? "indisponivel" : "ok");
+    return outcome;
+  }
+
+  /** Liga ou desliga guardar o cargo, a empresa e o link (ADR-037 D-37-3 A), e conta a operação. */
+  async setJobIdentity(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
+    const outcome = await this.#switchOption("setJobIdentity", subject, enabled);
+    this.#count(enabled ? "identificacao_ligar" : "identificacao_desligar", outcome === "indisponivel" ? "indisponivel" : "ok");
     return outcome;
   }
 
@@ -231,15 +238,15 @@ export class AccountService {
     return lookup.found ? { ok: true, settings: lookup.settings } : { ok: false };
   }
 
-  /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Só o booleano exato chega à porta. */
-  async #setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
+  /** Liga (`true`) ou desliga e apaga (`false`) uma das duas opções. Só o booleano exato chega à porta. */
+  async #switchOption(option: "setAnalysisHistory" | "setJobIdentity", subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryOutcome> {
     const input = SubjectSchema.safeParse(subject);
     if (!input.success || typeof enabled !== "boolean") return "indisponivel";
     const { store, clock } = this.#deps;
     const change = await withDeadline(
       clock,
       ACCOUNT_SERVICE_POLICY.historyTimeoutMs,
-      (signal) => store.setAnalysisHistory(input.data, enabled, signal).then(revalidateChange),
+      (signal) => store[option](input.data, enabled, signal).then(revalidateChange),
       CHANGE_UNAVAILABLE,
     );
     if (!change.done) return "indisponivel";

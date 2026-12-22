@@ -31,7 +31,7 @@ const DADOS = `${PORTAL}/conta/dados`;
 const URLENCODED = "application/x-www-form-urlencoded";
 const PHRASE = "excluir minha conta";
 const ID = "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
-const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 } as const;
+const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null } as const;
 const feedback = { analysisId: ID, agreement: "concordo", reason: null, updatedAt: "2026-11-15T11:30:00.000Z" } as const;
 const CLEARED = [
   { name: COOKIE_NAMES.sessao, value: "", maxAge: 0 },
@@ -657,7 +657,7 @@ describe("cliente: readSettings (GET /v1/account/settings)", () => {
   it("200: a opção do contrato, com cabeçalhos em lista fechada, destino fixo e sem corpo", async () => {
     const session = await login();
     api.history.set(GOTRUE_CANARIES.userId, true);
-    expect(await client.readSettings(accessOf(session))).toEqual({ ok: true, settings: { analysisHistory: true } });
+    expect(await client.readSettings(accessOf(session))).toEqual({ ok: true, settings: { analysisHistory: true, jobIdentity: false } });
     expect(api.requests).toHaveLength(1);
     const [request] = api.requests;
     expect([request?.method, request?.url, request?.body]).toEqual(["GET", "/v1/account/settings", ""]);

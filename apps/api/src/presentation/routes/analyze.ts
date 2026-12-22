@@ -107,11 +107,12 @@ function recordInBackground(
   subject: CriteriaSubject,
   report: AnalysisReport,
   textHash: string | null,
+  identity: AnalyzeJobRequest["identificacao"],
 ): void {
   const failed = (): void => safely(() => request.log.warn("analise_gravacao_falhou"));
   let pending: Promise<unknown>;
   try {
-    pending = Promise.resolve(recorder.record(subject, report, textHash));
+    pending = Promise.resolve(recorder.record(subject, report, textHash, identity ?? null));
   } catch {
     pending = Promise.resolve(null);
   }
@@ -153,7 +154,7 @@ async function streamAnalysis(
     // Só o que saiu: com o cliente fora (o `write` devolve `false`), ninguém viu o `analysisId`.
     const delivered = sse.write({ type: "result", report });
     if (delivered && options.recorder !== undefined && options.recorder !== null) {
-      recordInBackground(options.recorder, request, loaded.subject, report, textHash);
+      recordInBackground(options.recorder, request, loaded.subject, report, textHash, body.identificacao);
     }
   } catch (error) {
     safely(() => request.log.error({ err: error }, "erro_interno"));

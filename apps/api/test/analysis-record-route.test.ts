@@ -7,6 +7,7 @@ import { request as httpRequest } from "node:http";
 import { setImmediate as setImmediatePromise } from "node:timers/promises";
 
 import { type AnalysisReport, type AnalysisStreamEvent, AnalysisStreamEventSchema, type AnalyzeJobRequestInput } from "@trampo/contracts";
+import type { JobIdentity } from "@trampo/contracts/job-identity";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { AnalysisRecorder, type AnalysisLogOutcome, type AnalysisLogSubject, type AnalyzeJobInput } from "../src/application/index.js";
@@ -44,14 +45,15 @@ interface RecordCall {
   readonly subject: AnalysisLogSubject;
   readonly report: AnalysisReport;
   readonly textHash: string | null | undefined;
+  readonly identity: JobIdentity | null | undefined;
 }
 
 /** Gravador falso: registra cada chamada e responde pelo comportamento dado (pode lançar, rejeitar ou travar). */
 function fakeRecorder(behavior: () => Promise<AnalysisLogOutcome> = async () => "gravada") {
   const calls: RecordCall[] = [];
   const recorder: Recorder = {
-    record(subject, report, textHash) {
-      calls.push({ subject, report, textHash });
+    record(subject, report, textHash, identity) {
+      calls.push({ subject, report, textHash, identity });
       return behavior();
     },
   };
@@ -297,10 +299,46 @@ describe("com as peças reais, em socket real contra o PostgREST simulado (condi
       decision_path: report.decisionPath,
       verdict: report.verdict,
       score: report.score,
+      score_detail: report.breakdown.map(({ dimension, outcome, importance }) => ({ dimension, outcome, importance })),
+      job_company: null,
+      job_title: report.facts.title,
+      job_url: null,
     });
     expect(report.analysisId).not.toBe(CANARY.requestId);
-    for (const canary of Object.values(CANARY)) expect(insert?.body).not.toContain(canary);
+    // O título é o do relatório (ADR-037 D-37-1 A): sem o aceite, o banco o descarta (o teste seguinte). O resto nunca vai.
+    for (const canary of [CANARY.text, CANARY.requestId]) expect(insert?.body).not.toContain(canary);
     await vi.waitFor(() => expect(telemetry.seriesKeys()).toContain('analysis_record_total[["outcome","gravada"]]'));
+  });
+
+  test("a identificação do pedido (ADR-037 D5): grava com o aceite, o banco a descarta sem ele, e nada vai ao log nem à telemetria", async () => {
+    const lines: string[] = [];
+    const { instance, telemetry } = await realApp(lines);
+    const identificacao = { empresa: "EmpresaCanario Ltda", url: "https://www.linkedin.com/jobs/view/4012345678/" };
+    await post(instance, { ...body(), identificacao });
+    await vi.waitFor(() => expect(postgrest?.analyses).toHaveLength(1));
+    expect(postgrest?.analyses[0]).toMatchObject({ job_company: null, job_title: null, job_url: null });
+    expect(postgrest?.analyses[0]?.["score_detail"]).not.toBeNull();
+    postgrest?.identity.set(TEST_PRINCIPAL.userId, true);
+    await post(instance, { ...body(), identificacao });
+    await vi.waitFor(() => expect(postgrest?.analyses).toHaveLength(2));
+    const stored = postgrest?.analyses[1];
+    expect(stored).toMatchObject({ job_company: identificacao.empresa, job_url: identificacao.url });
+    await settle();
+    // A allowlist (ADR-010): nem o valor, nem o nome do campo, com o log no nível mais verboso.
+    const observed = `${lines.join("\n")}\n${telemetry.seriesKeys().join("\n")}`;
+    expect(lines.length).toBeGreaterThan(0);
+    for (const leak of [identificacao.empresa, "4012345678", "identificacao\"", "job_company", "jobCompany", "job_title", "jobTitle", "job_url", "jobUrl", "score_detail", "scoreDetail"]) expect(observed).not.toContain(leak);
+  });
+
+  test.each([
+    ["a URL com rastreio", { empresa: null, url: "https://www.linkedin.com/jobs/view/1/?trk=x" }],
+    ["o host fora da lista", { empresa: null, url: "https://exemplo.invalid/jobs/view/1/" }],
+    ["o cargo do cliente", { empresa: null, url: null, cargo: "x" }],
+  ])("a identificação fora do contrato (%s): 400, sem análise nem gravação", async (_caso, identificacao) => {
+    const { recorder, calls } = fakeRecorder();
+    const res = await post(recordApp({ recorder }), { ...body(), identificacao });
+    expect(res.statusCode).toBe(400);
+    expect(calls).toHaveLength(0);
   });
 
   test("sem a opção ligada (ADR-031 §7.2 D6.4; condição 16): nada vai a analyses, a telemetria conta `sem_consentimento` e nada vai ao log", async () => {
