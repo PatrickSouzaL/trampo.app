@@ -42,7 +42,7 @@ export default async function ExcluirConta({ searchParams }: PageProps<"/conta/d
           <form method="post" action="/conta/dados/excluir/confirmar" className="flex flex-col gap-3">
             <label className="flex flex-col gap-2 text-sm font-medium">
               {ACCOUNT_PAGE_TEXTS.excluirInstrucao}
-              <input type="text" name={ACCOUNT_POLICY.confirmationField} autoComplete="off" maxLength={64} className="input border-danger/40" />
+              <input type="text" name={ACCOUNT_POLICY.confirmationField} autoComplete="off" maxLength={64} className="input border-danger" />
             </label>
             <button type="submit" className="btn-danger self-start">
               {ACCOUNT_PAGE_TEXTS.excluirBotao}

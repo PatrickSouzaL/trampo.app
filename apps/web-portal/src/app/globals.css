@@ -15,6 +15,8 @@
   --color-ink: #111827;
   --color-muted: #4b5563;
   --color-line: #e5e7eb;
+  /* A borda dos campos: 3:1 contra os fundos claros (WCAG 1.4.11); a `line` é só decorativa. */
+  --color-field: #6b7280;
   --color-brand: #4338ca;
   --color-brand-strong: #3730a3;
   --color-brand-soft: #eef2ff;
@@ -35,6 +37,8 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   line-height: 1.55;
+  /* Com o texto em 200% numa tela de 360 px, a palavra maior que a linha quebra em vez de rolar a página. */
+  overflow-wrap: break-word;
 }
 
 /* O foco sempre visível e com contraste, em todo elemento interativo (WCAG 2.4.7). */
@@ -90,7 +94,7 @@ body {
   }
 
   .input {
-    @apply w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink shadow-xs;
+    @apply w-full min-w-0 rounded-lg border border-field bg-surface px-3 py-2 text-sm text-ink shadow-xs;
   }
 
   .tag {
