@@ -30,6 +30,7 @@ import type { FastifyPluginAsyncZod } from "@fastify/type-provider-zod";
 import {
   ACCOUNT_ROUTES,
   AccountAnalysesPageSchema,
+  AccountAnalysesSummarySchema,
   AccountAnalysesQuerySchema,
   type AccountAnalysesQuery,
   AccountDeleteRequestSchema,
@@ -44,6 +45,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 
 import type {
   AccountAnalysesOutcome,
+  AccountSummaryOutcome,
   AccountDeleteOutcome,
   AccountExportOutcome,
   AccountService,
@@ -55,7 +57,7 @@ import { sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
 
 export interface AccountRouteOptions {
-  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "setJobIdentity" | "analyses">;
+  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "setJobIdentity" | "analyses" | "summary">;
 }
 
 /** O log nunca derruba a resposta (um destino que lança, por exemplo). */
@@ -151,16 +153,32 @@ export function createAccountAnalysesHandler(service: AccountRouteOptions["servi
   return async function accountAnalysesHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
     const subject = subjectOf(request);
     if (subject === null) return unauthenticated(request, reply);
-    const { cursor } = (request.query ?? {}) as AccountAnalysesQuery;
+    const { cursor, verdict, q } = (request.query ?? {}) as AccountAnalysesQuery;
     let outcome: AccountAnalysesOutcome;
     try {
-      outcome = await service.analyses(subject, cursor);
+      outcome = await service.analyses(subject, cursor, { verdict: verdict ?? null, search: q ?? null });
     } catch {
       outcome = { ok: false, reason: "indisponivel" };
     }
     if (outcome.ok) return reply.code(200).send(outcome.page);
     // O cursor do pedido fora da forma: nada foi lido (H2).
     if (outcome.reason === "cursor_invalido") return sendApiError(reply, request.id, "PAYLOAD_INVALIDO");
+    safely(() => request.log.warn("conta_historico_indisponivel"));
+    return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
+  };
+}
+
+export function createAccountSummaryHandler(service: AccountRouteOptions["service"]) {
+  return async function accountSummaryHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+    const subject = subjectOf(request);
+    if (subject === null) return unauthenticated(request, reply);
+    let outcome: AccountSummaryOutcome;
+    try {
+      outcome = await service.summary(subject);
+    } catch {
+      outcome = { ok: false };
+    }
+    if (outcome.ok) return reply.code(200).send(outcome.summary);
     safely(() => request.log.warn("conta_historico_indisponivel"));
     return sendApiError(reply, request.id, "SERVICO_INDISPONIVEL");
   };
@@ -179,6 +197,7 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
   const historyHandler = createOptionHandler(options.service, "setAnalysisHistory");
   const identityHandler = createOptionHandler(options.service, "setJobIdentity");
   const analysesHandler = createAccountAnalysesHandler(options.service);
+  const summaryHandler = createAccountSummaryHandler(options.service);
   app.get(
     ACCOUNT_ROUTES.export,
     { config: { rateLimit: "conta" }, schema: { response: { 200: AccountExportSchema } }, onSend: noStore },
@@ -228,5 +247,10 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
       onSend: noStore,
     },
     async (request, reply) => analysesHandler(request, reply),
+  );
+  app.get(
+    ACCOUNT_ROUTES.analysesSummary,
+    { config: { rateLimit: "historico" }, schema: { response: { 200: AccountAnalysesSummarySchema } }, onSend: noStore },
+    async (request, reply) => summaryHandler(request, reply),
   );
 };

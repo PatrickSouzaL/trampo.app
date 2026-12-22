@@ -92,6 +92,7 @@ function harness(options: HarnessOptions = {}) {
     },
     // O histórico no portal tem o teste próprio (account-analyses.test.ts).
     analysesPage: () => Promise.resolve({ found: false, unavailable: true }),
+    analysisScores: () => Promise.resolve({ found: false, unavailable: true }),
   };
   const lookups: AccountSubject[] = [];
   const lookup = options.lookup ?? { found: true, criteria: criteria() };
@@ -138,6 +139,7 @@ describe("política (ADR-029 D3)", () => {
       settingsTimeoutMs: 2_000,
       historyTimeoutMs: 2_000,
       analysesTimeoutMs: 5_000,
+      summaryTimeoutMs: 2_500,
       accessTokenMaxChars: 8_192,
     });
   });

@@ -725,7 +725,7 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
     expect(html).toContain("não entram no arquivo");
     // A página de dados lê só a opção do histórico; a de confirmação não chama a API.
     await get(EXCLUIR, withSession(session));
-    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(["GET /v1/account/settings"]);
+    expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(["GET /v1/account/analyses/summary", "GET /v1/account/settings"]);
   });
 
   describe("a opção do histórico (ADR-031 §7.2 D6.5; condições 17 e 21)", () => {
@@ -1048,7 +1048,7 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     );
     return fetch(`${portal}${AVALIAR}`, { method: "POST", redirect: "manual", headers, body: new URLSearchParams(pairs.map(([key, value]) => [key, value])).toString() });
   };
-  const lists = () => api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses"));
+  const lists = () => api.requests.filter((request) => request.method === "GET" && request.url.startsWith("/v1/account/analyses") && !request.url.endsWith("/summary"));
   const feedbackPosts = () => api.requests.filter((request) => request.method === "POST" && request.url.endsWith("/feedback"));
   const rowIds = (html: string) => [...html.matchAll(/<tr[^>]*data-analise="([0-9a-f-]{36})"/g)].map((match) => match[1] as string);
   const nextHref = (html: string) => /<a href="(\/conta\/analises\?cursor=[A-Za-z0-9_-]+)"[^>]*data-paginacao="proxima"/.exec(html)?.[1];
@@ -1213,7 +1213,7 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
     api.history.set(OWNER, true);
     const [id] = plant(1) as [string];
     const html = await (await get(PAGINA, withSession(session))).text();
-    const forms = [...html.matchAll(/<form\b[^>]*>/g)].map((match) => match[0]);
+    const forms = [...html.matchAll(/<form\b[^>]*data-avaliar[^>]*>/g)].map((match) => match[0]);
     expect(forms).toHaveLength(2);
     for (const form of forms) expect(form).toContain('action="/conta/analises/avaliar"');
     expect(html).toContain(`<input type="hidden" name="analise" value="${id}"/>`);
@@ -1246,6 +1246,82 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
       expect((await rate(session, pairs)).headers.get("location"), JSON.stringify(pairs)).toBe(`${portal}${PAGINA}?aviso=avaliacao_recusada`);
     }
     expect(feedbackPosts()).toHaveLength(before);
+  });
+
+  it("(ADR-040) os filtros: o formulário GET, a paginação e a avaliação guardam o filtro; a busca é texto escapado", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    const ids = plant(23);
+    for (const entry of api.analyses) Object.assign(entry, { jobTitle: 'Dev "R&D"' });
+    Object.assign(api.analyses[0] as object, { verdict: "foge" });
+    const html = await (await get(`${PAGINA}?veredito=recomendado&busca=dev+%22r%26d%22`, withSession(session))).text();
+    expect(rowIds(html)).toEqual([...ids].reverse().slice(0, 20));
+    const form = /<form\b[^>]*data-filtros[^>]*>/.exec(html)?.[0];
+    expect(form).toContain('method="get"');
+    expect(form).toContain('action="/conta/analises"');
+    expect(html).toContain('<option value="recomendado" selected="">Recomendada</option>');
+    expect(html).toContain('value="dev &quot;r&amp;d&quot;"');
+    const next = /<a href="([^"]+)"[^>]*data-paginacao="proxima"/.exec(html)?.[1]?.replaceAll("&amp;", "&") as string;
+    expect(next).toMatch(/^\/conta\/analises\?cursor=[\w-]+&veredito=recomendado&busca=dev\+%22r%26d%22$/);
+    const second = await (await get(next, withSession(session))).text();
+    expect(rowIds(second)).toEqual([...ids].reverse().slice(20, 22));
+    expect(second).toContain('<input type="hidden" name="veredito" value="recomendado"/>');
+    const none = await (await get(`${PAGINA}?busca=nada`, withSession(session))).text();
+    expect(none).toContain('data-historico-estado="vazia_com_filtro"');
+    expect(none).toContain("Limpar filtros");
+    const before = lists().length;
+    const short = await (await get(`${PAGINA}?busca=a`, withSession(session))).text();
+    expect(short).toContain('data-historico="busca_invalida"');
+    expect(short).toContain('aria-invalid="true"');
+    expect(lists()).toHaveLength(before);
+  });
+
+  it("(ADR-040) a planilha: anexo CSV em UTF-8 com BOM, no-store, sem GET e sem outra origem; e o arquivo acima de 4,5 MB sai inteiro", async () => {
+    const session = await login();
+    const headers = { cookie: `${COOKIE_NAMES.sessao}=${session}`, origin: portal, "sec-fetch-site": "same-origin" };
+    const post = (over: Record<string, string> = {}) => fetch(`${portal}${PAGINA}/planilha`, { method: "POST", redirect: "manual", headers: { ...headers, ...over } });
+    api.history.set(OWNER, true);
+    plant(1);
+    Object.assign(api.analyses[0] as object, { jobTitle: "=1+1" });
+    expect((await get(`${PAGINA}/planilha`, withSession(session))).status).toBe(405);
+    expect((await post({ origin: "https://evil.invalid" })).status).toBe(403);
+    expect(api.requests).toHaveLength(0);
+    const response = await post();
+    expect([response.status, response.headers.get("content-type"), response.headers.get("cache-control"), response.headers.get("content-disposition")]).toEqual([200, "text/csv; charset=utf-8", "no-store", 'attachment; filename="trampo-analises.csv"']);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder().decode(bytes)).toContain(`"'=1+1"`);
+    // QA-05: o pior tamanho que a Vercel recusaria sem streaming. O JSON é o arquivo maior.
+    api.analyses.length = 0;
+    plant(9_000);
+    const detail = ["stack", "modelo_trabalho", "senioridade", "contrato", "salario", "localizacao", "idiomas", "beneficios", "red_flags"].map((dimension) => ({ dimension, outcome: "atende_parcialmente", importance: "eliminatorio" }));
+    for (const entry of api.analyses) Object.assign(entry, { createdAt: "2026-11-20T10:00:00.000Z", scoreDetail: detail });
+    const big = await fetch(`${portal}/conta/dados/exportar`, { method: "POST", redirect: "manual", headers });
+    expect(big.headers.get("content-length")).toBeNull();
+    const text = await big.text();
+    expect(text.length).toBeGreaterThan(4_500_000);
+    expect((JSON.parse(text) as { analyses: unknown[] }).analyses).toHaveLength(9_000);
+  });
+
+  it("(ADR-040) o painel da /conta: os números, os critérios e os links dos vereditos; a falha dele não derruba a página", async () => {
+    const session = await login();
+    expect(await (await get("/conta", withSession(session))).text()).toContain('data-painel="desligado"');
+    api.history.set(OWNER, true);
+    expect(await (await get("/conta", withSession(session))).text()).toContain('data-painel="vazio"');
+    plant(2);
+    Object.assign(api.analyses[0] as object, { verdict: "altamente_recomendado", score: 91, jobTitle: "CANARIO-CARGO", scoreDetail: [{ dimension: "salario", outcome: "nao_atende", importance: "ponderado" }] });
+    const html = await (await get("/conta", withSession(session))).text();
+    const figure = (id: string) => new RegExp(`data-resumo="${id}">([^<]*)<`).exec(html)?.[1];
+    expect(["total", "altamente", "recomendadas", "media"].map(figure)).toEqual(["2", "1", "1", "81"]);
+    expect(html).toMatch(/<span>Salário<\/span><span[^>]*>1 vaga<\/span>/);
+    expect(html).toContain('href="/conta/analises?veredito=altamente_recomendado"');
+    expect(html).not.toContain("CANARIO-CARGO");
+    api.mode = { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" };
+    const down = await get("/conta", withSession(session));
+    expect(down.status).toBe(200);
+    const text = await down.text();
+    expect(text).toContain('data-painel="indisponivel"');
+    expect(text).toContain("Você está conectado.");
   });
 
   it("(PH11) nenhum parâmetro ou cabeçalho muda o destino da avaliação (sem open redirect)", async () => {

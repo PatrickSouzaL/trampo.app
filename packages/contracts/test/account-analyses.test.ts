@@ -6,10 +6,12 @@ import {
   AccountAnalysesCursorSchema,
   AccountAnalysesPageSchema,
   AccountAnalysesQuerySchema,
+  AccountAnalysesSummarySchema,
   AccountAnalysisItemSchema,
+  normalizeAnalysesSearch,
 } from '../src/account.js';
 import * as root from '../src/index.js';
-import { ACCOUNT_ANALYSES_PAGE_ROWS } from '../src/limits.js';
+import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_SUMMARY_MAX_ROWS } from '../src/limits.js';
 
 const ID = '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b';
 const WHEN = '2026-11-15T12:00:00.000Z';
@@ -99,5 +101,61 @@ describe('a página validada na saída (D9.1, H4 e H5)', () => {
     const full = { ...page(), analyses: Array.from({ length: ACCOUNT_ANALYSES_PAGE_ROWS }, () => big), nextCursor: 'a'.repeat(160) };
     expect(AccountAnalysesPageSchema.safeParse(full).success).toBe(true);
     expect(JSON.stringify(full).length).toBeLessThan(8_192);
+  });
+});
+
+describe('os filtros (ADR-040 D1)', () => {
+  test('o veredito do enum e a busca de 2 a 60, com pontuação e curingas como texto', () => {
+    for (const q of ['C#', 'a'.repeat(60), '😀'.repeat(60), '100% (SP), "x" _*\\', 'Análise']) {
+      expect(AccountAnalysesQuerySchema.parse({ q, verdict: 'foge', cursor: CURSOR })).toEqual({ q, verdict: 'foge', cursor: CURSOR });
+    }
+  });
+
+  test.each([{ verdict: 'otimo' }, { verdict: '' }, { verdict: ['foge'] }, { q: '' }, { q: 'a' }, { q: 'a'.repeat(61) }, { q: ' ab' }, { q: 'a  b' }, { q: 'a\tb' }, { q: 'ａｂ' }, { q: 'a\u200Bb' }, { q: 'a\u0000b' }, { q: ['ab'] }])(
+    '%j é recusada',
+    (query) => expect(AccountAnalysesQuerySchema.safeParse(query).success).toBe(false),
+  );
+
+  test('normalizar dá a forma aceita, e repetir não muda nada', () => {
+    for (const raw of ['  Dev \t Pleno\n', 'ＤＥＶ', 'e\u0301 b', 'a\u00A0b']) {
+      const once = normalizeAnalysesSearch(raw);
+      expect(normalizeAnalysesSearch(once)).toBe(once);
+      expect(AccountAnalysesQuerySchema.safeParse({ q: once }).success, raw).toBe(true);
+    }
+    expect(normalizeAnalysesSearch('  Dev \t Pleno\n')).toBe('Dev Pleno');
+  });
+});
+
+describe('o resumo do painel (ADR-040 D2)', () => {
+  const none = { altamente_recomendado: 0, recomendado: 0, neutro: 0, baixo_alinhamento: 0, foge: 0 };
+  const summary = (over: Record<string, unknown> = {}) => ({
+    schemaVersion: 1,
+    analysisHistory: true,
+    total: 2,
+    truncated: false,
+    averageScore: 50,
+    verdicts: { ...none, foge: 2 },
+    dimensions: [{ dimension: 'stack', missed: 2, notInformed: 0 }],
+    ...over,
+  });
+  const empty = { total: 0, averageScore: null, verdicts: none, dimensions: [] };
+
+  test('a rota, com e sem análises', () => {
+    expect(ACCOUNT_ROUTES.analysesSummary).toBe('/v1/account/analyses/summary');
+    for (const ok of [summary(), summary(empty), summary({ ...empty, analysisHistory: false })]) expect(AccountAnalysesSummarySchema.safeParse(ok).success).toBe(true);
+  });
+
+  test.each<[string, Record<string, unknown>]>([
+    ['desligado com análises', { analysisHistory: false }],
+    ['a média sem análises', { ...empty, averageScore: 0 }],
+    ['análises sem média', { averageScore: null }],
+    ['os vereditos fora do total', { verdicts: { ...none, foge: 1 } }],
+    ['um veredito faltando', { verdicts: { foge: 2 } }],
+    ['o critério repetido', { dimensions: [{ dimension: 'stack', missed: 1, notInformed: 0 }, { dimension: 'stack', missed: 1, notInformed: 0 }] }],
+    ['um texto a mais', { jobTitle: 'x' }],
+    ['um texto no critério', { dimensions: [{ dimension: 'stack', missed: 1, notInformed: 0, text: 'x' }] }],
+    ['acima do teto', { total: ACCOUNT_SUMMARY_MAX_ROWS + 1, verdicts: { ...none, foge: ACCOUNT_SUMMARY_MAX_ROWS + 1 } }],
+  ])('%s: recusado', (_caso, over) => {
+    expect(AccountAnalysesSummarySchema.safeParse(summary(over)).success).toBe(false);
   });
 });

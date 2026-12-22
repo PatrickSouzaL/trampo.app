@@ -16,6 +16,7 @@
 // Nunca rejeita, e nada do `sub`, do token ou dos dados vai a log.
 import {
   type AccountAnalysesPage,
+  type AccountAnalysesSummary,
   type AccountExport,
   type AccountSettings,
   AccountAnalysisItemSchema,
@@ -29,13 +30,15 @@ import {
   ExportedFeedbackSchema,
   ExportedIdentitySchema,
 } from "@trampo/contracts/account";
-import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from "@trampo/contracts/limits";
+import { ACCESS_TOKEN_MAX_CHARS, ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS, ACCOUNT_SUMMARY_MAX_ROWS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
 import type {
   AccountDeletion,
   AnalysesCursor,
+  AnalysesFilter,
   AnalysesPageRead,
+  AnalysisScoresRead,
   AnalysisHistoryRow,
   AccountRecords,
   AccountSettingsLookup,
@@ -48,6 +51,7 @@ import type { Clock } from "../ports/clock.js";
 import type { CriteriaLookup, CriteriaReader } from "../ports/criteria-repository.js";
 import type { AccountEvent, Telemetry } from "../ports/telemetry.js";
 import { withDeadline } from "../shared/with-deadline.js";
+import { summarizeAnalyses } from "./analyses-summary.js";
 import { RAW_TIMESTAMP, decodeAnalysesCursor, encodeAnalysesCursor } from "./analyses-cursor.js";
 
 /** Hipóteses da Fase 1 (PostgREST na mesma região), calibradas no S-5. Mudam só por ADR. */
@@ -64,6 +68,8 @@ export const ACCOUNT_SERVICE_POLICY = {
   historyTimeoutMs: 2_000,
   /** Uma página do histórico (ADR-031 §7.9 D9.3): 21 análises e as avaliações delas, em duas leituras curtas. */
   analysesTimeoutMs: 5_000,
+  /** O painel (ADR-040 D2): uma leitura só. Com a leitura da opção, cabe nos 5 s que o portal espera. */
+  summaryTimeoutMs: 2_500,
   accessTokenMaxChars: ACCESS_TOKEN_MAX_CHARS,
 } as const;
 
@@ -77,6 +83,9 @@ export type AnalysisHistoryOutcome = AnalysisHistoryResult | "indisponivel";
 export type AccountAnalysesOutcome =
   | { readonly ok: true; readonly page: AccountAnalysesPage }
   | { readonly ok: false; readonly reason: "cursor_invalido" | "indisponivel" };
+
+/** O resumo do histórico; a falha é sempre `ok: false` (503). */
+export type AccountSummaryOutcome = { readonly ok: true; readonly summary: AccountAnalysesSummary } | { readonly ok: false };
 
 export interface AccountServiceDeps {
   readonly store: AccountStore;
@@ -124,8 +133,16 @@ const HistoryRowSchema = z
 /** No máximo a linha a mais que diz se há próxima página. */
 const PageReadSchema = z.strictObject({ found: z.literal(true), rows: z.array(HistoryRowSchema).max(ACCOUNT_ANALYSES_PAGE_ROWS + 1) });
 
+const ScoresReadSchema = z.strictObject({
+  found: z.literal(true),
+  rows: z.array(ExportedAnalysisSchema.pick({ verdict: true, score: true, scoreDetail: true })).max(ACCOUNT_SUMMARY_MAX_ROWS),
+  truncated: z.boolean(),
+});
+
 const RECORDS_UNAVAILABLE: AccountRecords = { found: false, unavailable: true };
 const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
+const SCORES_UNAVAILABLE: AnalysisScoresRead = { found: false, unavailable: true };
+const SUMMARY_UNAVAILABLE: AccountSummaryOutcome = { ok: false };
 const ANALYSES_UNAVAILABLE: AccountAnalysesOutcome = { ok: false, reason: "indisponivel" };
 const SETTINGS_UNAVAILABLE: AccountSettingsLookup = { found: false, unavailable: true };
 const CHANGE_UNAVAILABLE: AnalysisHistoryChange = { done: false, unavailable: true };
@@ -158,6 +175,11 @@ function revalidateChange(value: unknown): AnalysisHistoryChange {
 function revalidatePage(value: unknown): AnalysesPageRead {
   const parsed = PageReadSchema.safeParse(value);
   return parsed.success ? parsed.data : PAGE_UNAVAILABLE;
+}
+
+function revalidateScores(value: unknown): AnalysisScoresRead {
+  const parsed = ScoresReadSchema.safeParse(value);
+  return parsed.success ? parsed.data : SCORES_UNAVAILABLE;
 }
 
 function revalidateRecords(value: unknown): AccountRecords {
@@ -254,8 +276,20 @@ export class AccountService {
     return change.result === (enabled ? "ligado" : "desligado") ? change.result : "indisponivel";
   }
 
+  /** O resumo das análises mais novas (ADR-040 D2): só contagens. A falha nunca vira zero. */
+  async summary(subject: AccountSubject): Promise<AccountSummaryOutcome> {
+    const input = SubjectSchema.safeParse(subject);
+    if (!input.success) return SUMMARY_UNAVAILABLE;
+    const settings = await this.settings(input.data);
+    if (!settings.ok) return SUMMARY_UNAVAILABLE;
+    if (!settings.settings.analysisHistory) return { ok: true, summary: summarizeAnalyses(false, [], false) };
+    const { store, clock } = this.#deps;
+    const read = await withDeadline(clock, ACCOUNT_SERVICE_POLICY.summaryTimeoutMs, (signal) => store.analysisScores(input.data, signal).then(revalidateScores), SCORES_UNAVAILABLE);
+    return read.found ? { ok: true, summary: summarizeAnalyses(true, read.rows, read.truncated) } : SUMMARY_UNAVAILABLE;
+  }
+
   /** Uma página do histórico (ADR-031 §7.9 D9.3). O cursor vem do pedido, opaco; nada é lido antes de conferi-lo. */
-  async analyses(subject: AccountSubject, cursorText: string | undefined): Promise<AccountAnalysesOutcome> {
+  async analyses(subject: AccountSubject, cursorText: string | undefined, filter?: AnalysesFilter): Promise<AccountAnalysesOutcome> {
     const input = SubjectSchema.safeParse(subject);
     if (!input.success) return ANALYSES_UNAVAILABLE;
     let cursor: AnalysesCursor | null = null;
@@ -271,7 +305,7 @@ export class AccountService {
     const read = await withDeadline(
       clock,
       ACCOUNT_SERVICE_POLICY.analysesTimeoutMs,
-      (signal) => store.analysesPage(input.data, cursor, ACCOUNT_ANALYSES_PAGE_ROWS + 1, signal).then(revalidatePage),
+      (signal) => store.analysesPage(input.data, cursor, ACCOUNT_ANALYSES_PAGE_ROWS + 1, signal, filter).then(revalidatePage),
       PAGE_UNAVAILABLE,
     );
     if (!read.found) return ANALYSES_UNAVAILABLE;

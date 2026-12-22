@@ -1,5 +1,5 @@
 // Área logada (ADR-027 D5): a DAL verifica o access a cada pedido e nunca confia no cookie nem no estado do proxy.
-// Mostra que há sessão e os cartões de atalho: os critérios (ADR-028), o histórico (ADR-031 §7.10), os dados
+// Mostra que há sessão, o resumo das análises (ADR-040 D2: uma chamada à API; a falha dela não derruba a página) e os cartões de atalho: os critérios (ADR-028), o histórico (ADR-031 §7.10), os dados
 // (ADR-029) e a página de confirmação do "Sair de todos os dispositivos" (ADR-027 §9.2: daqui nada posta na rota do
 // escopo global); o "Sair" (POST, ADR-027 D7) é o único formulário. Nenhum e-mail ou nome vai à tela.
 import { headers } from "next/headers";
@@ -9,8 +9,9 @@ import { COOKIE_NAMES, readCookie } from "../../server/cookies";
 import { SESSION_STATE_HEADER } from "../../server/edge";
 import { HISTORY_PAGE_TEXTS, LOGOUT_EVERYWHERE_TEXTS } from "../../server/notices";
 import { homeFor } from "../../server/page-state";
-import { getPortalAuth } from "../../server/runtime";
+import { getPortalAuth, getPortalHistory } from "../../server/runtime";
 import { AccountNav } from "./nav";
+import { Overview } from "./overview";
 
 const CARDS = Object.freeze([
   { href: "/conta/criterios", link: "Seus critérios", texto: "O que você procura numa vaga e o que é eliminatório. A nota usa só estas regras." },
@@ -22,6 +23,8 @@ export default async function Conta() {
   const requestHeaders = await headers();
   const session = await getPortalAuth().readSession(readCookie(requestHeaders.get("cookie"), COOKIE_NAMES.sessao));
   if (!session.ok) redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
+  const overview = await getPortalHistory().overview(readCookie(requestHeaders.get("cookie"), COOKIE_NAMES.sessao));
+  if (overview.kind === "sem_sessao") redirect(homeFor(requestHeaders.get(SESSION_STATE_HEADER)));
 
   return (
     <main className="page max-w-5xl">
@@ -39,6 +42,7 @@ export default async function Conta() {
           </button>
         </form>
       </div>
+      <Overview view={overview} />
       <ul className="grid gap-4 sm:grid-cols-2">
         {CARDS.map((card) => (
           <li key={card.href} className="card flex flex-col gap-3">

@@ -14,13 +14,15 @@
 //   "desligada"); a rota confere o `Origin` e o `Sec-Fetch-Site` antes de qualquer coisa, aceita exatamente um campo
 //   (`historico` = `ligar` ou `desligar`) e chama a API uma vez. "Histórico apagado" só com o 204 do desligar; o 429
 //   e o que não chegou dizem que nada mudou; o resto diz "não confirmado" (T30).
-import { ACCOUNT_DELETE_CONFIRMATION } from "@trampo/contracts/account";
+import { ACCOUNT_DELETE_CONFIRMATION, type AccountExport } from "@trampo/contracts/account";
 import { ACCOUNT_RECENT_LOGIN_SECONDS } from "@trampo/contracts/limits";
 
 import type { ApiClient } from "./api-client";
 import type { PortalConfig } from "./config";
 import { COOKIE_NAMES, cookieClear, type CookieWrite } from "./cookies";
 import { readFormBody } from "./criteria-form";
+import { historyPath } from "./history";
+import { buildHistoryCsv } from "./history-csv";
 import { parseAccountNotice, type AccountNotice } from "./notices";
 import type { ApiAccess, Forbidden, PortalAuth, Redirect } from "./session";
 
@@ -33,12 +35,14 @@ export const ACCOUNT_POLICY = Object.freeze({
   historyField: "historico",
   identityField: "identificacao",
   exportFilename: "trampo-meus-dados.json",
+  sheetFilename: "trampo-analises.csv",
 });
 
 /** O arquivo da exportação: o corpo já revalidado e os cookies (a sessão renovada, se houve). */
 export interface Download {
   readonly kind: "download";
   readonly filename: string;
+  readonly contentType: "application/json; charset=utf-8" | "text/csv; charset=utf-8";
   readonly body: string;
   readonly cookies: readonly CookieWrite[];
 }
@@ -74,6 +78,8 @@ export interface AccountDal {
   page(input: AccountPageInput): Promise<AccountPageView>;
   confirmPage(input: AccountPageInput): Promise<AccountConfirmView>;
   exportData(input: AccountExportInput): Promise<Download | Redirect | Forbidden>;
+  /** A planilha do histórico (ADR-040 D3): a mesma leitura e as mesmas barreiras da exportação. */
+  exportSheet(input: AccountExportInput): Promise<Download | Redirect | Forbidden>;
   deleteAccount(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
   /** O formulário de uma das opções, o histórico ou a identificação da vaga (o mesmo corpo de formulário da exclusão). */
   setHistory(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
@@ -119,10 +125,25 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
    * O 401 da API: a renovação forçada decide, a partir do cookie mais novo. Sessão que o GoTrue recusou vira a página
    * inicial; qualquer outro desfecho é "indisponível", e o pedido à API não se repete.
    */
-  const afterRefusal = async (access: ApiAccess & { readonly ok: true }, sessionCookie: string | undefined, notice: AccountNotice): Promise<Redirect> => {
+  const afterRefusal = async (access: ApiAccess & { readonly ok: true }, sessionCookie: string | undefined, notice: AccountNotice, page: string = dataPage(notice)): Promise<Redirect> => {
     const forced = await auth.apiAccess(access.cookie?.value ?? sessionCookie, "forcada");
     if (!forced.ok && forced.state !== "indisponivel") return home(forced);
-    return redirect(dataPage(notice), [forced.cookie ?? access.cookie]);
+    return redirect(page, [forced.cookie ?? access.cookie]);
+  };
+  /** As duas exportações (o JSON e a planilha): as mesmas barreiras e a mesma leitura; só o arquivo e a página de volta mudam. */
+  const download = async (
+    { origin, secFetchSite, sessionCookie }: AccountExportInput,
+    page: string,
+    file: (document: AccountExport) => Pick<Download, "filename" | "contentType" | "body">,
+  ): Promise<Download | Redirect | Forbidden> => {
+    if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };
+    const access = await auth.apiAccess(sessionCookie, "gravacao");
+    if (!access.ok) return access.state === "indisponivel" ? redirect(page, [access.cookie]) : home(access);
+    const exported = await api.exportAccount(access.accessToken);
+    // O documento já passou pelo AccountExportSchema no cliente: só o que é do contrato vira arquivo.
+    if (exported.ok) return { kind: "download", ...file(exported.document), cookies: access.cookie === undefined ? [] : [access.cookie] };
+    if (exported.reason === "recusado") return afterRefusal(access, sessionCookie, "exportacao_indisponivel", page);
+    return redirect(page, [access.cookie]);
   };
 
   return {
@@ -140,19 +161,19 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
       return { kind: "confirmar", recent: recentLogin(access.startedAt), notice: parseAccountNotice(aviso) };
     },
 
-    async exportData({ origin, secFetchSite, sessionCookie }) {
-      if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };
-      const access = await auth.apiAccess(sessionCookie, "gravacao");
-      if (!access.ok) return access.state === "indisponivel" ? redirect(dataPage("exportacao_indisponivel"), [access.cookie]) : home(access);
-      const exported = await api.exportAccount(access.accessToken);
-      if (exported.ok) {
-        // O documento já passou pelo AccountExportSchema no cliente: só o que é do contrato vira arquivo.
-        const body = `${JSON.stringify(exported.document, null, 2)}\n`;
-        return { kind: "download", filename: ACCOUNT_POLICY.exportFilename, body, cookies: access.cookie === undefined ? [] : [access.cookie] };
-      }
-      if (exported.reason === "recusado") return afterRefusal(access, sessionCookie, "exportacao_indisponivel");
-      return redirect(dataPage("exportacao_indisponivel"), [access.cookie]);
-    },
+    exportData: (input) =>
+      download(input, dataPage("exportacao_indisponivel"), (document) => ({
+        filename: ACCOUNT_POLICY.exportFilename,
+        contentType: "application/json; charset=utf-8",
+        body: `${JSON.stringify(document, null, 2)}\n`,
+      })),
+
+    exportSheet: (input) =>
+      download(input, `${config.portalOrigin}${historyPath({ notice: "planilha_indisponivel" })}`, (document) => ({
+        filename: ACCOUNT_POLICY.sheetFilename,
+        contentType: "text/csv; charset=utf-8",
+        body: buildHistoryCsv(document),
+      })),
 
     async deleteAccount({ origin, secFetchSite, contentType, body, sessionCookie }) {
       if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };

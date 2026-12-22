@@ -173,6 +173,10 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(allTexts().filter((text) => /cláusulas-padrão|consentimento específico|adequação/i.test(text))).toEqual([]);
   });
 
+  it("a busca do histórico viaja no endereço (ADR-040): a política diz onde ela pode ficar", () => {
+    expect(sectionText("guarda")).toMatch(/A busca que você digita no histórico.*registros da API não a guardam.*Vercel e do Supabase/);
+  });
+
   it("o aviso de vaga aberta (ADR-039): desligado, por site, só o endereço, nada sai do navegador e o que apaga", () => {
     const aviso = sectionText("aviso-de-vaga");
     expect(aviso).toMatch(/^Vem desligado\./);

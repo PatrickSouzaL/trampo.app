@@ -86,6 +86,7 @@ export const PRIVACY_PAGE = Object.freeze({
       "Seus critérios, com a pretensão salarial cifrada, até você excluir a conta.",
       `O histórico das análises, só se você ligar a opção no portal: a nota, o resumo de como cada critério contou (atende, não atende ou não informado, sem texto da vaga), o veredito, a data e a sua avaliação, por ${PRIVACY_FACTS.historicoDias} dias. Com ele ligado, cada análise guarda também a plataforma da vaga e a versão do modelo, sem dado seu, pelo mesmo prazo, para medir quantas notas recebem discordância. Desligar a opção apaga o histórico na hora.`,
       `O cargo, a empresa e o link da vaga, só se você der um segundo aceite no portal, junto das análises do histórico e pelo mesmo prazo de ${PRIVACY_FACTS.historicoDias} dias. Quem já tinha o histórico ligado continua sem eles até aceitar. Desligar essa opção apaga na hora os três campos de todas as análises, e o resto do histórico fica.`,
+      "A busca que você digita no histórico do portal viaja no endereço da página: os registros da API não a guardam, mas os da Vercel e do Supabase podem guardá-la pelo prazo de cada um.",
       `Registros técnicos da API, sem o texto da vaga, sem token e sem o seu endereço IP no registro de pedidos da plataforma, por até ${PRIVACY_FACTS.registrosDias} dias.`,
       "Contadores de limite de uso, com o seu identificador e o endereço IP pseudonimizados, que expiram sozinhos.",
       `A sessão de login da extensão só na memória de sessão do navegador, que some ao fechar o navegador; no portal, um cookie de sessão selado que vale no máximo ${PRIVACY_FACTS.sessaoPortalHoras} horas.`,
@@ -113,7 +114,7 @@ export const PRIVACY_PAGE = Object.freeze({
       "Código remoto: tudo o que a extensão roda está no pacote publicado.",
     ]),
     section("direitos", "Seus direitos (LGPD)", [
-      "Na página Seus dados do portal, você pode exportar os seus dados e excluir a conta, e ligar ou desligar o histórico das análises e a guarda do cargo, da empresa e do link.",
+      "Na página Seus dados do portal, você pode exportar os seus dados (ou só o histórico, em planilha, na página dele) e excluir a conta, e ligar ou desligar o histórico das análises e a guarda do cargo, da empresa e do link.",
       "Você também pode falar com o controlador pelo contato abaixo e peticionar à ANPD.",
     ]),
     section("uso-limitado", "Uso limitado (Chrome Web Store)", [LIMITED_USE]),

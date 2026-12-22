@@ -55,6 +55,25 @@ export async function handleProxy(input: ProxyInput): Promise<ProxyOutput> {
   return { requestHeaders, responseHeaders };
 }
 
+/** O tamanho de cada pedaço do arquivo. */
+export const DOWNLOAD_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * O arquivo em pedaços (QA-05, ADR-040 D4). A Vercel recusa com 500 a resposta de uma função acima de 4,5 MB, menos a que
+ * vai em *streaming*, e a exportação pode chegar a 24 MiB. O corpo já chega aqui inteiro e conferido pelo contrato: depois
+ * do primeiro byte nada mais pode falhar, então nunca sai um arquivo pela metade.
+ */
+function chunked(body: string): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(body);
+  let sent = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (sent < bytes.length) controller.enqueue(bytes.subarray(sent, (sent += DOWNLOAD_CHUNK_BYTES)));
+      if (sent >= bytes.length) controller.close();
+    },
+  });
+}
+
 /**
  * A intenção como resposta: 303 com os cookies, 403 com corpo fixo ou o arquivo da exportação (ADR-029 D9: JSON como
  * anexo, com nome fixo). Nunca em cache. O `nosniff` vem dos cabeçalhos fixos do `next.config`, uma vez só.
@@ -66,10 +85,10 @@ export function toResponse(intent: Redirect | Forbidden | Download): Response {
     return new Response("Proibido.", { status: 403, headers });
   }
   if (intent.kind === "download") {
-    headers.set("content-type", "application/json; charset=utf-8");
+    headers.set("content-type", intent.contentType);
     headers.set("content-disposition", `attachment; filename="${intent.filename}"`);
     for (const cookie of intent.cookies) headers.append("set-cookie", serializeCookie(cookie));
-    return new Response(intent.body, { status: 200, headers });
+    return new Response(chunked(intent.body), { status: 200, headers });
   }
   headers.set("location", intent.location);
   for (const cookie of intent.cookies) headers.append("set-cookie", serializeCookie(cookie));

@@ -20,6 +20,7 @@ import {
   type AccountSettingsLookup,
   type AccountStore,
   type AnalysesPageRead,
+  type AnalysisScoresRead,
   type AnalysisHistoryChange,
 } from "../src/application/index.js";
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
@@ -75,6 +76,10 @@ class FakeAccountStore implements AccountStore {
   }
 
   // O histórico no portal tem teste próprio (account-analyses-route.test.ts).
+  analysisScores(): Promise<AnalysisScoresRead> {
+    return Promise.resolve({ found: false, unavailable: true });
+  }
+
   analysesPage(): Promise<AnalysesPageRead> {
     return Promise.resolve({ found: false, unavailable: true });
   }
@@ -165,6 +170,7 @@ describe("registro (ADR-029 D3 e D5)", () => {
       analysisHistory: "/v1/account/analysis-history",
       jobIdentity: "/v1/account/job-identity",
       analyses: "/v1/account/analyses",
+      analysesSummary: "/v1/account/analyses/summary",
     });
   });
 
@@ -308,7 +314,7 @@ describe("POST /v1/account/delete", () => {
       { delete: () => Promise.resolve("ok" as never), export: () => Promise.resolve({ ok: false } as const) },
     ]) {
       const { app } = accountApp({
-        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }) },
+        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), summary: () => Promise.resolve({ ok: false as const }), analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }) },
       });
       expectApiError(await remove(app), 503, "SERVICO_INDISPONIVEL");
       await app.close();
@@ -369,7 +375,7 @@ describe("GET /v1/account/export", () => {
   test("o serviço que rejeita: 503; documento fora do contrato não sai (o serializador barra)", async () => {
     const unused = {
       settings: () => Promise.resolve({ ok: false } as const),
-      setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const),
+      setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const), summary: () => Promise.resolve({ ok: false as const }),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" } as const),
     };
     const rejecting = accountApp({ service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.reject(new Error("x")), ...unused } });
@@ -421,7 +427,7 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
         return Promise.resolve({ ok: false });
       },
       settings: () => Promise.resolve({ ok: false }),
-      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), summary: () => Promise.resolve({ ok: false as const }),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });

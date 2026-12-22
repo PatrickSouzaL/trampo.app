@@ -109,6 +109,7 @@ export const HISTORY_NOTICES = Object.freeze({
   avaliacao_indisponivel: "Não deu para registrar a avaliação agora: o serviço está indisponível. Nada mudou. Tente de novo em instantes.",
   avaliacao_nao_confirmada: "Não conseguimos confirmar a avaliação. Veja a linha da análise: se a avaliação não aparecer, avalie de novo.",
   avaliacao_recusada: "O formulário chegou alterado. Recarregue a página e tente de novo. Nada mudou.",
+  planilha_indisponivel: "Não deu para gerar a planilha agora. Tente de novo em alguns minutos.",
 } as const);
 
 export type HistoryNotice = keyof typeof HISTORY_NOTICES;
@@ -149,6 +150,17 @@ export const HISTORY_PAGE_TEXTS = Object.freeze({
   comeco: "Voltar ao começo",
   voltarConta: "Voltar para a sua conta",
   linkHistorico: "Seu histórico de análises",
+  filtros: "Filtrar as análises",
+  filtroVeredito: "Veredito",
+  todosVereditos: "Todos",
+  filtroBusca: "Cargo ou empresa",
+  dicaBusca: "De 2 a 60 caracteres. Os acentos contam: “análise” e “analise” são buscas diferentes. Só acha as vagas com o cargo ou a empresa guardados.",
+  filtrar: "Filtrar",
+  limparFiltros: "Limpar filtros",
+  buscaInvalida: "A busca precisa ter de 2 a 60 caracteres, sem símbolos invisíveis.",
+  vaziaComFiltro: "Nenhuma análise com esses filtros.",
+  planilha: "Baixar planilha (.csv)",
+  dicaPlanilha: "Todas as análises guardadas, sem os filtros. Usa o mesmo limite de “Baixar os seus dados”.",
 } as const);
 
 /** Avisos da página de critérios (ADR-028 D5 e D6), num catálogo próprio: o `?aviso=` da `/conta/criterios` só escolhe daqui. */
@@ -194,4 +206,21 @@ export const CRITERIA_FIELD_ERRORS = Object.freeze({
   redFlagTolerance: "Sinais de alerta: escolha uma opção para cada sinal.",
   notes: "Observações: até 500 caracteres, sem links nem os sinais de menor e maior.",
   criterios: "Os critérios passaram do tamanho máximo. Encurte as listas ou as observações.",
+} as const);
+
+/** O painel da conta (ADR-040 D2): só textos fixos; os números e os critérios saem do resumo da API. */
+export const OVERVIEW_TEXTS = Object.freeze({
+  titulo: "Suas análises em resumo",
+  periodo: "As análises guardadas nos últimos 90 dias.",
+  periodoCortado: "As 1.000 análises mais recentes.",
+  desligado: "O histórico está desligado, então não há o que resumir. Você pode ligá-lo em Seus dados.",
+  vazio: "Nenhuma análise guardada ainda. O resumo aparece depois da primeira.",
+  indisponivel: "Não deu para carregar o resumo agora. O resto da conta funciona normalmente.",
+  total: "Vagas analisadas",
+  altamente: "Altamente recomendadas",
+  recomendadas: "Recomendadas",
+  media: "Nota média",
+  faltaram: "O que mais derrubou a nota",
+  naoInformados: "O que as vagas menos informam",
+  nenhum: "Nada se repete por enquanto.",
 } as const);

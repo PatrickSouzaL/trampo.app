@@ -26,9 +26,12 @@ import {
   ACCOUNT_SCHEMA_VERSION,
   AccountAnalysesCursorSchema,
   AccountAnalysesPageSchema,
+  AccountAnalysesSummarySchema,
   AccountExportSchema,
   AccountSettingsSchema,
   type AccountAnalysesPage,
+  type AccountAnalysesQuery,
+  type AccountAnalysesSummary,
   type AccountExport,
   type AccountSettings,
 } from "@trampo/contracts/account";
@@ -85,6 +88,16 @@ export type AnalysesReadResult =
 export type FeedbackFailure = "recusado" | "nao_encontrada" | "nao_recebido" | "nao_confirmado";
 export type FeedbackResult = { readonly ok: true } | { readonly ok: false; readonly reason: FeedbackFailure };
 
+/** Os filtros da página (ADR-040 D1), já conferidos pela DAL; `null` é sem filtro. */
+export interface AnalysesReadFilter {
+  readonly verdict: NonNullable<AccountAnalysesQuery["verdict"]> | null;
+  readonly search: string | null;
+}
+
+export type SummaryReadResult =
+  | { readonly ok: true; readonly summary: AccountAnalysesSummary }
+  | { readonly ok: false; readonly reason: "recusado" | "nao_recebido" };
+
 export interface ApiClient {
   /** `criteria: null` quando o usuário nunca salvou (409 `CRITERIOS_NAO_CONFIGURADOS`). */
   readCriteria(accessToken: string, signal?: AbortSignal): Promise<CriteriaReadResult>;
@@ -104,7 +117,9 @@ export interface ApiClient {
    */
   setJobIdentity(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
   /** Uma página do histórico (a primeira com `cursor: null`), revalidada pelo contrato. Uma chamada só. */
-  readAnalyses(accessToken: string, cursor: string | null, signal?: AbortSignal): Promise<AnalysesReadResult>;
+  readAnalyses(accessToken: string, cursor: string | null, signal?: AbortSignal, filter?: AnalysesReadFilter): Promise<AnalysesReadResult>;
+  /** O resumo do painel (ADR-040 D2), revalidado pelo contrato. Uma chamada só; a falha nunca vira zero. */
+  readSummary(accessToken: string, signal?: AbortSignal): Promise<SummaryReadResult>;
   /** A avaliação de uma análise do dono do token. Uma chamada só, com o corpo do contrato. */
   sendFeedback(accessToken: string, analysisId: string, request: AnalysisFeedbackRequest, signal?: AbortSignal): Promise<FeedbackResult>;
 }
@@ -157,6 +172,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const historyEndpoint = new URL(ACCOUNT_ROUTES.analysisHistory, config.apiOrigin);
   const identityEndpoint = new URL(ACCOUNT_ROUTES.jobIdentity, config.apiOrigin);
   const analysesEndpoint = new URL(ACCOUNT_ROUTES.analyses, config.apiOrigin);
+  const summaryEndpoint = new URL(ACCOUNT_ROUTES.analysesSummary, config.apiOrigin);
   const timeoutMs = config.timeoutMs ?? API_CLIENT_POLICY.timeoutMs;
   const exportTimeoutMs = config.exportTimeoutMs ?? API_CLIENT_POLICY.exportTimeoutMs;
 
@@ -309,12 +325,29 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
 
     setJobIdentity: (accessToken, enabled, signal) => putOption(identityEndpoint, accessToken, enabled, signal),
 
-    async readAnalyses(accessToken, cursor, signal) {
+    async readSummary(accessToken, signal) {
+      if (!validToken(accessToken)) return READ_NOT_RECEIVED;
+      const response = await call("GET", { authorization: `Bearer ${accessToken}`, accept: "application/json" }, null, signal, summaryEndpoint);
+      if (!(response instanceof Response)) return READ_NOT_RECEIVED;
+      if (response.status === 200) {
+        try {
+          const parsed = AccountAnalysesSummarySchema.safeParse(await readJson(response, API_CLIENT_POLICY.maxResponseBytes));
+          return parsed.success ? { ok: true, summary: parsed.data } : READ_NOT_RECEIVED;
+        } catch {
+          return READ_NOT_RECEIVED;
+        }
+      }
+      return (await apiErrorCode(response)) === "NAO_AUTENTICADO" && response.status === 401 ? READ_REFUSED : READ_NOT_RECEIVED;
+    },
+
+    async readAnalyses(accessToken, cursor, signal, filter) {
       // O cursor adulterado nunca sai do portal (PH3).
       if (cursor !== null && !AccountAnalysesCursorSchema.safeParse(cursor).success) return CURSOR_REFUSED;
       if (!validToken(accessToken)) return READ_NOT_RECEIVED;
       const target = new URL(analysesEndpoint);
       if (cursor !== null) target.searchParams.set("cursor", cursor);
+      if (filter !== undefined && filter.verdict !== null) target.searchParams.set("verdict", filter.verdict);
+      if (filter !== undefined && filter.search !== null) target.searchParams.set("q", filter.search);
       const response = await call("GET", { authorization: `Bearer ${accessToken}`, accept: "application/json" }, null, signal, target);
       // A leitura não tem efeito: prazo, aborto e socket cortado são só "não recebido".
       if (!(response instanceof Response)) return READ_NOT_RECEIVED;

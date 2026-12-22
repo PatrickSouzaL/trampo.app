@@ -1,7 +1,7 @@
 // O histórico no portal, no AccountService (ADR-031 §7.9 D9.2 e D9.3; condições H2, H4, H6 e H7). O cursor é conferido
 // antes de qualquer leitura; a opção desligada dá a lista vazia sem ler as análises; a página pede 21 linhas e devolve
 // 20 com o cursor cru da 20ª; qualquer falha, demora ou linha fora da forma dá `indisponivel`, nunca uma página parcial.
-import { AccountAnalysesPageSchema } from "@trampo/contracts/account";
+import { AccountAnalysesPageSchema, AccountAnalysesSummarySchema } from "@trampo/contracts/account";
 import { ACCOUNT_ANALYSES_PAGE_ROWS } from "@trampo/contracts/limits";
 import { describe, expect, test } from "vitest";
 
@@ -10,8 +10,10 @@ import {
   AccountService,
   decodeAnalysesCursor,
   encodeAnalysesCursor,
+  summarizeAnalyses,
   type AnalysesCursor,
   type AnalysisHistoryRow,
+  type AnalysisScoreRow,
   type AccountStore,
   type AccountSubject,
 } from "../../src/application/index.js";
@@ -34,7 +36,7 @@ const rows = (n: number) => Array.from({ length: n }, (_, i) => row(i + 1));
 
 type Behavior = { readonly kind: "valor"; readonly value: unknown; readonly latencyMs?: number } | { readonly kind: "lanca" | "rejeita" | "trava" };
 
-function harness(options: { readonly settings?: Behavior; readonly page?: Behavior } = {}) {
+function harness(options: { readonly settings?: Behavior; readonly page?: Behavior; readonly scores?: Behavior } = {}) {
   const clock = new FakeClock();
   const calls: { readonly op: string; readonly cursor?: AnalysesCursor | null; readonly limit?: number; readonly signal: AbortSignal | undefined }[] = [];
   const respond = (behavior: Behavior, signal: AbortSignal | undefined): Promise<never> => {
@@ -60,6 +62,10 @@ function harness(options: { readonly settings?: Behavior; readonly page?: Behavi
     settings: (_subject, signal) => {
       calls.push({ op: "settings", signal });
       return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true, jobIdentity: false } } }, signal);
+    },
+    analysisScores: (_subject, signal) => {
+      calls.push({ op: "analysisScores", signal });
+      return respond(options.scores ?? { kind: "valor", value: { found: true, rows: [], truncated: false } }, signal);
     },
     analysesPage: (_subject, cursor, limit, signal) => {
       calls.push({ op: "analysesPage", cursor, limit, signal });
@@ -221,5 +227,74 @@ describe("AccountService.analyses (D9.3)", () => {
     expect(await analyses(SUBJECT, undefined)).toEqual({ ok: false, reason: "indisponivel" });
     expect(clock.nowMs() - start).toBe(ACCOUNT_SERVICE_POLICY.settingsTimeoutMs);
     expect(calls.map((c) => c.op)).toEqual(["settings"]);
+  });
+});
+
+describe("o painel (ADR-040 D2)", () => {
+  const ROWS: readonly AnalysisScoreRow[] = [
+    { verdict: "altamente_recomendado", score: 91, scoreDetail: [{ dimension: "stack", outcome: "atende", importance: "obrigatorio" }] },
+    {
+      verdict: "foge",
+      score: 0,
+      scoreDetail: [
+        { dimension: "salario", outcome: "nao_informado", importance: "ponderado" },
+        { dimension: "modelo_trabalho", outcome: "nao_atende", importance: "eliminatorio" },
+        { dimension: "idiomas", outcome: "nao_atende", importance: "ignorar" },
+      ],
+    },
+    {
+      verdict: "foge",
+      score: 10,
+      scoreDetail: [
+        { dimension: "modelo_trabalho", outcome: "nao_atende", importance: "obrigatorio" },
+        { dimension: "salario", outcome: "nao_atende", importance: "ponderado" },
+        { dimension: "beneficios", outcome: "conflito", importance: "ponderado" },
+      ],
+    },
+    { verdict: "recomendado", score: 70, scoreDetail: null },
+  ];
+
+  test("conta por veredito, arredonda a média e soma os critérios que faltaram, sem os ignorados", () => {
+    const summary = summarizeAnalyses(true, ROWS, true);
+    expect(summary).toEqual({
+      schemaVersion: 1,
+      analysisHistory: true,
+      total: 4,
+      truncated: true,
+      averageScore: 43,
+      verdicts: { altamente_recomendado: 1, recomendado: 1, neutro: 0, baixo_alinhamento: 0, foge: 2 },
+      dimensions: [
+        { dimension: "salario", missed: 1, notInformed: 1 },
+        { dimension: "modelo_trabalho", missed: 2, notInformed: 0 },
+      ],
+    });
+    expect(AccountAnalysesSummarySchema.safeParse(summary).success).toBe(true);
+  });
+
+  test("ligado e sem análises: zero e sem média; desligado, nem lê", async () => {
+    const on = harness();
+    expect(await on.clock.run(on.service.summary(SUBJECT))).toEqual({ ok: true, summary: summarizeAnalyses(true, [], false) });
+    expect(summarizeAnalyses(true, [], false).averageScore).toBeNull();
+    const off = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory: false, jobIdentity: false } } } });
+    expect(await off.clock.run(off.service.summary(SUBJECT))).toEqual({ ok: true, summary: summarizeAnalyses(false, [], false) });
+    expect(off.calls.map((call) => call.op)).toEqual(["settings"]);
+  });
+
+  test.each<[string, Parameters<typeof harness>[0]]>([
+    ["a opção não lida", { settings: { kind: "rejeita" } }],
+    ["a leitura que rejeita", { scores: { kind: "rejeita" } }],
+    ["a leitura que lança", { scores: { kind: "lanca" } }],
+    ["a leitura presa", { scores: { kind: "trava" } }],
+    ["a linha com campo a mais", { scores: { kind: "valor", value: { found: true, rows: [{ ...ROWS[0], jobTitle: "x" }], truncated: false } } }],
+    ["a nota fora da faixa", { scores: { kind: "valor", value: { found: true, rows: [{ ...ROWS[0], score: 101 }], truncated: false } } }],
+  ])("%s: indisponível, nunca zero", async (_caso, options) => {
+    const { clock, service } = harness(options);
+    expect(await clock.run(service.summary(SUBJECT))).toEqual({ ok: false });
+  });
+
+  test("o dono fora da forma: nada é lido", async () => {
+    const { service, calls } = harness();
+    expect(await service.summary({ userId: "x", accessToken: TEST_TOKEN })).toEqual({ ok: false });
+    expect(calls).toEqual([]);
   });
 });
