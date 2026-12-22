@@ -10,7 +10,7 @@ import {
   ANALYSES_SELECT,
   HISTORY_FEEDBACK_SELECT,
   SCORES_SELECT,
-  containsPattern,
+  searchPattern,
   createSupabaseAccountStore,
 } from "../../src/infrastructure/persistence/supabase-account-store.js";
 import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
@@ -188,29 +188,47 @@ describe("os filtros (ADR-040 D1)", () => {
   const EDGE = `(created_at.lt."${CURSOR.key}",and(created_at.eq."${CURSOR.key}",id.lt.${CURSOR.id}))`;
 
   test.each([
-    ["dev", String.raw`"%dev%"`],
-    ["100%", String.raw`"%100\\%%"`],
-    ["a_b", String.raw`"%a\\_b%"`],
-    [String.raw`a\b`, String.raw`"%a\\\\b%"`],
-    ['"x"', String.raw`"%\"x\"%"`],
-    ["C*", String.raw`"%C_%"`],
-    ["x),id.gt.(0", String.raw`"%x),id.gt.(0%"`],
-    [String.raw`\"),or(id.gt.0`, String.raw`"%\\\\\"),or(id.gt.0%"`],
+    ["dev", '"d[eéê]v"'],
+    ["Dev", '"D[eéê]v"'],
+    ["100%", '"100%"'],
+    ["x_b", '"x_b"'],
+    [String.raw`x\b`, String.raw`"x\\\\b"`],
+    ['"x"', String.raw`"\"x\""`],
+    ["C*", String.raw`"[cç]\\*"`],
+    ["x),b.gt.(0", String.raw`"x\\),b\\.gt\\.\\(0"`],
+    [String.raw`\"),b`, String.raw`"\\\\\"\\),b"`],
+    ["(?=x){2}|[^x]$+", String.raw`"\\(\\?=x\\)\\{2\\}\\|\\[\\^x\\]\\$\\+"`],
   ])("o texto %s vira o padrão literal %s", (text, pattern) => {
-    expect(containsPattern(text)).toBe(pattern);
+    expect(searchPattern(text)).toBe(pattern);
   });
 
-  /** Lê a citação do PostgREST de volta: só a aspa sem barra antes fecha o valor. */
-  test("nenhum texto fecha a citação antes do fim (todo par de caracteres especiais)", () => {
-    const special = ['"', "\\", "%", "_", "*", ",", "(", ")", ".", "a"];
+  test.each(["analise", "análise", "ANALISE", "ANÁLISE", "Anàlisê"])("%s: com ou sem acento, em maiúscula ou não, o padrão é o mesmo", (text) => {
+    expect(searchPattern(text).toLowerCase()).toBe('"[aáàâã]n[aáàâã]l[ií]s[eéê]"');
+  });
+
+  /**
+   * Lê o padrão de volta, camada por camada: só a aspa sem barra antes fecha a citação, e na regex só existem as classes da
+   * lista fechada, um caractere comum ou um metacaractere com a barra. Nenhum quantificador, grupo nem alternativa sobra.
+   */
+  test("nenhum texto fecha a citação nem deixa um metacaractere vivo (todo trio de caracteres especiais)", () => {
+    const special = [..."\"\\%_*,().[]{}^$|?+-:", "a", "ç", "1"];
+    const token = /\[(?:aáàâã|eéê|ií|oóôõ|uúü|cç)\]|\\([\\^$.|?*+()[\]{}])|([^\\^$.|?*+()[\]{}])/gu;
     for (const first of special) for (const second of special) for (const third of special) {
       const text = first + second + third;
-      const quoted = containsPattern(text);
-      expect(/^"(?:[^"\\]|\\.)*"$/.test(quoted), text).toBe(true);
-      const like = quoted.slice(1, -1).replace(/\\(.)/g, "$1");
-      expect(like.slice(1, -1).replace(/\\(.)/g, "$1"), text).toBe(text.replaceAll("*", "_"));
-      // Fora das pontas, nenhum `%` solto: a barra antes dele é ímpar.
-      expect(/(?<!\\)(?:\\\\)*%/.test(like.slice(1, -1)), text).toBe(false);
+      const quoted = searchPattern(text);
+      expect(/^"(?:[^"\\]|\\.)*"$/u.test(quoted), text).toBe(true);
+      const regex = quoted.slice(1, -1).replace(/\\(.)/gu, "$1");
+      const tokens = [...regex.matchAll(token)];
+      expect(tokens.map(([whole]) => whole).join(""), text).toBe(regex);
+      expect(tokens, text).toHaveLength(3);
+      expect(tokens.map(([whole, escaped, plain]) => escaped ?? plain ?? whole).map((one, index) => one === text[index] || one.includes(text[index] as string)), text).toEqual([true, true, true]);
+    }
+  });
+
+  test("a busca mais longa que o contrato aceita cabe na linha do pedido (8 KiB)", async () => {
+    for (const letter of ["a", "õ", "\\", "ß"]) {
+      await store.analysesPage(SUBJECT, CURSOR, LIMIT, undefined, { verdict: "altamente_recomendado", search: letter.repeat(60) });
+      expect(query(postgrest.requests.length - 1).toString().length).toBeLessThan(6_144);
     }
   });
 
@@ -222,14 +240,14 @@ describe("os filtros (ADR-040 D1)", () => {
       order: "created_at.desc,id.desc",
       limit: String(LIMIT),
       verdict: "eq.foge",
-      or: '(job_title.ilike."%dev%",job_company.ilike."%dev%")',
+      or: '(job_title.imatch."d[eéê]v",job_company.imatch."d[eéê]v")',
     });
   });
 
   test("a busca com o cursor: as duas condições num `and`, sem um `or` solto", async () => {
     await store.analysesPage(SUBJECT, CURSOR, LIMIT, undefined, { verdict: null, search: "dev" });
     const sent = query(0);
-    expect(sent.get("and")).toBe(`(or${EDGE},or(job_title.ilike."%dev%",job_company.ilike."%dev%"))`);
+    expect(sent.get("and")).toBe(`(or${EDGE},or(job_title.imatch."d[eéê]v",job_company.imatch."d[eéê]v"))`);
     expect([sent.has("or"), sent.has("verdict"), sent.get("user_id")]).toEqual([false, false, `eq.${USER}`]);
   });
 });

@@ -154,7 +154,7 @@ export const HISTORY_PAGE_TEXTS = Object.freeze({
   filtroVeredito: "Veredito",
   todosVereditos: "Todos",
   filtroBusca: "Cargo ou empresa",
-  dicaBusca: "De 2 a 60 caracteres. Os acentos contam: “análise” e “analise” são buscas diferentes. Só acha as vagas com o cargo ou a empresa guardados.",
+  dicaBusca: "De 2 a 60 caracteres. Com ou sem acento, tanto faz. Só acha as vagas com o cargo ou a empresa guardados.",
   filtrar: "Filtrar",
   limparFiltros: "Limpar filtros",
   buscaInvalida: "A busca precisa ter de 2 a 60 caracteres, sem símbolos invisíveis.",

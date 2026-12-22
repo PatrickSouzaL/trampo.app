@@ -162,14 +162,19 @@ const PAGE_UNAVAILABLE: AnalysesPageRead = { found: false, unavailable: true };
 const SCORES_UNAVAILABLE: AnalysisScoresRead = { found: false, unavailable: true };
 const NO_FILTER: AnalysesFilter = Object.freeze({ verdict: null, search: null });
 
+/** As letras que o português acentua, uma família por linha: a lista fechada da busca sem acento (ADR-040 D5). */
+const LETTER_FAMILIES = ["aáàâã", "eéê", "ií", "oóôõ", "uúü", "cç"] as const;
+const LETTER_CLASS: ReadonlyMap<string, string> = new Map(LETTER_FAMILIES.flatMap((family) => [...family].map((letter) => [letter, `[${family}]`] as const)));
+
 /**
- * O texto da pessoa como um "contém" do `ilike`, já entre aspas para a árvore lógica do PostgREST (ADR-040 D1). São duas
- * camadas, nesta ordem: o LIKE (a barra invertida, `%` e `_` viram literais) e a citação do PostgREST (a barra e as aspas). O `*` é o único sem
- * literal possível, porque o PostgREST o troca por `%` depois de ler as aspas: vira `_`, um caractere qualquer.
+ * O texto da pessoa como um "contém" do `imatch` (o `~*` do Postgres), já entre aspas para a árvore lógica do PostgREST
+ * (ADR-040 D5). Três camadas, nesta ordem: a letra acentuável vira a classe da família dela, só da lista acima; todo
+ * metacaractere de regex ganha a barra; e a citação do PostgREST (a barra e as aspas). Nenhum quantificador, grupo nem
+ * alternativa sai do texto, então o custo é o de uma varredura.
  */
-export function containsPattern(search: string): string {
-  const like = search.replace(/[\\%_]/g, "\\$&").replaceAll("*", "_");
-  return `"%${like.replace(/[\\"]/g, "\\$&")}%"`;
+export function searchPattern(search: string): string {
+  const regex = [...search].map((char) => LETTER_CLASS.get(char.toLowerCase()) ?? char.replace(/[\\^$.|?*+()[\]{}]/, "\\$&")).join("");
+  return `"${regex.replace(/[\\"]/g, "\\$&")}"`;
 }
 
 function utc(timestamp: string): string {
@@ -194,8 +199,8 @@ export function createSupabaseAccountStore(deps: SupabaseAccountStoreDeps): Acco
     };
     // A borda exata da chave composta, do mais novo para o mais velho. O valor da chave é citado (tem `.`, `:` e `+`).
     const edge = cursor === null ? null : `(${spec.keyColumn}.lt."${cursor.key}",and(${spec.keyColumn}.eq."${cursor.key}",${spec.idColumn}.lt.${cursor.id}))`;
-    const pattern = filter.search === null ? null : containsPattern(filter.search);
-    const match = pattern === null ? null : `(job_title.ilike.${pattern},job_company.ilike.${pattern})`;
+    const pattern = filter.search === null ? null : searchPattern(filter.search);
+    const match = pattern === null ? null : `(job_title.imatch.${pattern},job_company.imatch.${pattern})`;
     if (filter.verdict !== null) query["verdict"] = `eq.${filter.verdict}`;
     // As duas alternativas juntas vão num `and` explícito: a posição na lista e a busca valem ao mesmo tempo.
     if (edge !== null && match !== null) query["and"] = `(or${edge},or${match})`;

@@ -168,8 +168,9 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
       const byKey = microsOf(keyOf(b)) - microsOf(keyOf(a));
       return byKey === 0n ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : byKey > 0n ? 1 : -1;
     };
-    // O "contém" sem diferença de maiúsculas do `ilike` (o escape de verdade se prova na API e no job `db`).
-    const holds = (text: string | null): boolean => text !== null && filter.q !== undefined && text.toLowerCase().includes(filter.q.toLowerCase());
+    // O "contém" sem diferença de maiúsculas nem de acento (o escape de verdade se prova na API e no job `db`).
+    const folded = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const holds = (text: string | null): boolean => text !== null && filter.q !== undefined && folded(text).includes(folded(filter.q));
     const wanted = analyses.filter((row) => (filter.verdict === undefined || row.verdict === filter.verdict) && (filter.q === undefined || holds(row.jobTitle) || holds(row.jobCompany)));
     const ordered = [...wanted].sort(newerFirst);
     // A borda exata da chave composta: só o que vem depois do par, na mesma ordem (o `or` cru da API).
