@@ -23,6 +23,7 @@ const repoFile = (relative: string): string => readFileSync(new URL(`../../../..
 const apiSource = (relative: string): string => repoFile(`apps/api/src/${relative}`);
 const listing = JSON.parse(repoFile("apps/extension/store/listing.json")) as {
   permissoes: Record<string, string>;
+  sitesOpcionais: Record<string, string>;
   usoLimitado: string;
 };
 const allTexts = (): string[] => [
@@ -81,6 +82,7 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(PRIVACY_PAGE.secoes.map((section) => section.id)).toEqual([
       "proposito",
       "coleta",
+      "aviso-de-vaga",
       "guarda",
       "operadores",
       "transferencia",
@@ -93,6 +95,7 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(privacySections(null).map((section) => section.id)).toEqual([
       "proposito",
       "coleta",
+      "aviso-de-vaga",
       "guarda",
       "operadores",
       "transferencia",
@@ -170,9 +173,23 @@ describe("o texto diz os números e os fatos certos, na seção certa", () => {
     expect(allTexts().filter((text) => /cláusulas-padrão|consentimento específico|adequação/i.test(text))).toEqual([]);
   });
 
+  it("o aviso de vaga aberta (ADR-039): desligado, por site, só o endereço, nada sai do navegador e o que apaga", () => {
+    const aviso = sectionText("aviso-de-vaga");
+    expect(aviso).toMatch(/^Vem desligado\./);
+    expect(aviso).toMatch(/LinkedIn, Gupy ou Sólides/);
+    expect(aviso).toMatch(/vê o endereço das páginas que você abre nele/);
+    expect(aviso).toMatch(/O texto da página continua sendo lido só quando você clica/);
+    expect(aviso).toMatch(/Nada disso sai do navegador.*ao fechar o navegador, ao sair da conta e ao desligar o site/);
+    // A promessa geral não pode mais dizer que a extensão não vê nada sem o clique.
+    expect(sectionText("nunca")).toContain("Leitura do conteúdo de páginas sem o seu clique.");
+  });
+
   it("as permissões e o Uso Limitado: iguais à listagem da loja, na mesma ordem (P-2)", () => {
-    expect(items("permissoes")).toEqual(Object.entries(listing.permissoes).map(([name, why]) => `${name}: ${why}`));
-    expect(items("permissoes").map((item) => /^([A-Za-z]+)/.exec(item)?.[1])).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
+    // ADR-039: os sites opcionais, com o nome no lugar do endereço (a página não tem URL).
+    const sites = Object.values(listing.sitesOpcionais).map((why, i) => `Site ${["LinkedIn", "Gupy", "Sólides"][i]}: ${why}`);
+    expect(sites).toHaveLength(3);
+    expect(items("permissoes")).toEqual([...Object.entries(listing.permissoes).map(([name, why]) => `${name}: ${why}`), ...sites]);
+    expect(items("permissoes").slice(0, 5).map((item) => /^([A-Za-z]+)/.exec(item)?.[1])).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
     expect(items("uso-limitado")).toEqual([listing.usoLimitado]);
   });
 

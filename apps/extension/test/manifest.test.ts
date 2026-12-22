@@ -188,7 +188,8 @@ describe.each(["fechado", "completo"] as const)("manifest.json de produção (bu
 
   test("sem acesso amplo a sites", () => {
     expect(manifest()).not.toHaveProperty("host_permissions");
-    expect(manifest()).not.toHaveProperty("optional_host_permissions");
+    // ADR-039 D1: as três do radar, opcionais e exatas.
+    expect(manifest()["optional_host_permissions"]).toEqual(["https://www.linkedin.com/*", "https://*.gupy.io/*", "https://*.solides.com.br/*"]);
     expect(manifest()).not.toHaveProperty("content_scripts");
     expect(JSON.stringify(manifest())).not.toContain("<all_urls>");
   });
@@ -474,7 +475,7 @@ describe("pacote da loja (store/store-package.ts) sobre o build de produção", 
     const first = pack("completo", "loja-1.zip");
     const second = pack("completo", "loja-2.zip");
     expect(first).toMatchObject({ code: 0 });
-    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}, listagem l2$/)]);
+    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}, listagem l3$/)]);
     expect(second.lines).toEqual(first.lines);
     expect(readFileSync(join(work, "loja-1.zip")).equals(readFileSync(join(work, "loja-2.zip")))).toBe(true);
     // O manifesto de origem tem a key (o ID de dev); o da loja não.

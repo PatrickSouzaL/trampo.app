@@ -70,6 +70,7 @@ const API_CLIENT_FILE = "src/api/api-client.ts";
 const IDENTITY_FILE = "src/auth/web-auth-flow-source.ts";
 const CAPTURE_FILE = "src/capture/capture.ts";
 const BACKGROUND_FILE = "src/entrypoints/background.ts";
+const RADAR_BUTTONS_FILE = "src/entrypoints/sidepanel/Radar.tsx";
 const EGRESS = "Canal de rede proibido na extensão: tudo sai pelo api-client (ADR-004 D10 B2).";
 const NO_SIDE_CHANNEL = "Canal proibido em toda a extensão: o único canal é a porta do painel (ADR-004 D10 B2; SR-10).";
 const FORBIDDEN_GLOBALS = [
@@ -99,6 +100,7 @@ const SCOPED_PROPERTIES = {
   identity: "browser.identity só em src/auth/web-auth-flow-source.ts, o adapter do login (ADR-004 D3 e D10 B2).",
   // Pega storage.onChanged e storage.session.onChanged: a mudança da sessão só é ouvida em src/auth.
   onChanged: "storage.onChanged só em src/auth: quem ouve a mudança da sessão vê o token (ADR-004 D10 B2).",
+  permissions: "browser.permissions só nos botões do radar (o pedido, no clique) e no background.ts (a consulta e os eventos) (ADR-039 D1).",
   executeScript: "executeScript só em src/capture/capture.ts, com o extrator e os args travados (ADR-004 D10 B2 e B7).",
 };
 /** `allow` lista as propriedades de SCOPED_PROPERTIES liberadas no arquivo. */
@@ -138,8 +140,8 @@ const PANEL_NO_NAVIGATION = "O painel não navega, não abre janela nem aba e n�
 const PANEL_NO_WORKER_MODULES = "O painel nunca importa src/auth, src/api nem o session-store: só a SessaoView, pela porta (ADR-004 D10 B1 e B3).";
 const PANEL_STORAGE = ["indexedDB", "caches", "localStorage", "sessionStorage"];
 const PANEL_NAVIGATION = ["location", "RTCPeerConnection", "webkitRTCPeerConnection"];
-const panelRules = () => {
-  const worker = workerRules();
+const panelRules = (...allow) => {
+  const worker = workerRules(...allow);
   return {
     // Só importação relativa (os aliases já são proibidos): um segmento auth ou api, ou o session-store. O subpath
     // @trampo/contracts/api segue liberado, e o /auth já cai na regra dos contratos.
@@ -241,6 +243,11 @@ export default defineConfig([
     },
   },
   {
+    name: "@trampo/extension/panel-radar",
+    files: [RADAR_BUTTONS_FILE],
+    rules: panelRules("permissions"),
+  },
+  {
     name: "@trampo/extension/worker-modules-auth",
     files: ["src/auth/**/*.ts"],
     rules: workerRules("onChanged"),
@@ -264,6 +271,7 @@ export default defineConfig([
     name: "@trampo/extension/worker-modules-background",
     files: [BACKGROUND_FILE],
     rules: {
+      ...workerRules("permissions"),
       "no-restricted-syntax": ["error", ...htmlSinkSelectors, ...storageSelectors, ...noLinkSelectors, ...workerSelectors(true)],
     },
   },

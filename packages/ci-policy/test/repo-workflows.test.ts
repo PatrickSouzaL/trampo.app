@@ -42,7 +42,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
     expect(Object.keys(jobs).sort()).toEqual(["db", "deploy", "e2e-csp", "image", "quality", "secrets", "test"]);
   });
 
-  it("e2e-csp (ADR-019, emendas das sessões 50, 56 e 59): a versão do Edge antes, o build das dependências, os tipos do WXT e só os cinco arquivos declarados; no portão do deploy (sessão 53)", () => {
+  it("e2e-csp (ADR-019, emendas das sessões 50, 56 e 59): a versão do Edge antes, o build das dependências, os tipos do WXT e só os seis arquivos declarados; no portão do deploy (sessão 53)", () => {
     const e2e = jobs[E2E_CSP_POLICY.job] as { steps: Array<{ run?: string }>; needs?: unknown; permissions?: unknown; env?: unknown };
     const scripts = e2e.steps.map((step) => step.run?.trim() ?? "").filter((run) => run !== "");
     // O `wxt prepare` gera o .wxt/tsconfig.json que o tsconfig da extensão estende: sem ele, o Vite do runner não
@@ -54,7 +54,7 @@ describe("ci.yml: o que o ADR-019 D5 exige", () => {
       "pnpm --filter @trampo/extension exec wxt prepare",
       E2E_CSP_POLICY.testCommand,
     ]);
-    expect(E2E_CSP_POLICY.testCommand.endsWith(" test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts")).toBe(true);
+    expect(E2E_CSP_POLICY.testCommand.endsWith(" test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts test/e2e/radar.e2e.test.ts")).toBe(true);
     expect([e2e.needs, e2e.permissions, e2e.env]).toEqual([undefined, undefined, undefined]);
     expect((jobs["deploy"] as { needs: string[] }).needs).toContain(E2E_CSP_POLICY.job);
   });

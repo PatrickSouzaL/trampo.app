@@ -51,6 +51,12 @@ const PERMISSIONS: readonly (readonly [string, string])[] = [
   ["storage", "guardar a sessão de login na memória de sessão e o seu aceite do aviso de uso."],
   ["identity", "abrir a janela de login do provedor."],
 ];
+/** Os sites opcionais do aviso de vaga aberta (ADR-039), com a mesma justificativa da listagem; o endereço vira o nome. */
+const OPTIONAL_SITES: readonly (readonly [string, string])[] = [
+  ["LinkedIn", "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta no LinkedIn. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada."],
+  ["Gupy", "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta na Gupy. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada."],
+  ["Sólides", "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta na Sólides. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada."],
+];
 const LIMITED_USE =
   "O uso das informações recebidas pela extensão segue a Política de Dados do Usuário da Chrome Web Store, incluindo os requisitos de Uso Limitado: os dados servem só ao propósito único da extensão, só vão aos operadores necessários para a análise, ninguém os lê fora das exceções da política e eles nunca são usados para publicidade, vendidos ou usados para avaliar crédito.";
 
@@ -69,6 +75,11 @@ export const PRIVACY_PAGE = Object.freeze({
       "Esse texto vai para a API do Trampo, hospedada no Google Cloud Run nos Estados Unidos, por conexão segura.",
       `Na API, e-mails, telefones, CPF, CNPJ e links do texto são mascarados antes de qualquer outra etapa. O texto mascarado e cortado vai a um modelo de linguagem (${primary} e, como reserva, ${fallback}) só para extrair os fatos da vaga.`,
       "Seus critérios, seu perfil, o nome da empresa enviado à parte e o endereço da vaga nunca vão ao modelo de linguagem: a nota é calculada pela API, não pelo modelo.",
+    ]),
+    section("aviso-de-vaga", "O aviso de vaga aberta, só se você ligar", [
+      "Vem desligado. Você liga cada site (LinkedIn, Gupy ou Sólides) num botão do painel da extensão, e o navegador pede a sua permissão. O texto do navegador fala em ler e alterar os dados do site: a extensão não faz isso com o aviso ligado.",
+      "Com um site ligado, a extensão vê o endereço das páginas que você abre nele, para reconhecer uma vaga e mostrar um ponto no ícone, ou a nota se você já a analisou. O texto da página continua sendo lido só quando você clica.",
+      "Nada disso sai do navegador. O endereço reduzido da vaga, um código calculado do texto que você mandou analisar e a nota ficam só na memória de sessão, que some ao fechar o navegador, ao sair da conta e ao desligar o site.",
     ]),
     section("guarda", "O que fica guardado, e por quanto tempo", [
       `Os fatos extraídos da vaga, sem dado seu, num cache por até ${PRIVACY_FACTS.cacheDias} dias, para a mesma vaga não ser processada de novo.`,
@@ -98,7 +109,7 @@ export const PRIVACY_PAGE = Object.freeze({
     ]),
     section("nunca", "O que nunca acontece", [
       "Venda ou compartilhamento de dados para publicidade.",
-      "Leitura de páginas sem o seu clique, ou acesso a outras abas.",
+      "Leitura do conteúdo de páginas sem o seu clique.",
       "Código remoto: tudo o que a extensão roda está no pacote publicado.",
     ]),
     section("direitos", "Seus direitos (LGPD)", [
@@ -109,7 +120,7 @@ export const PRIVACY_PAGE = Object.freeze({
     section(
       "permissoes",
       "Por que a extensão pede cada permissão",
-      PERMISSIONS.map(([permission, why]) => `${permission}: ${why}`),
+      [...PERMISSIONS.map(([permission, why]) => `${permission}: ${why}`), ...OPTIONAL_SITES.map(([site, why]) => `Site ${site}: ${why}`)],
     ),
   ]),
   voltar: "Voltar ao início",

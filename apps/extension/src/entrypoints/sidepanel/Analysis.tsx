@@ -51,9 +51,10 @@ export function Consent({ onAccept }: { onAccept: () => void }) {
  * "Analisar vaga" e "Reanalisar com IA", pelo portão do analyzeBlock (ADR-004 D12): desabilitados, com o motivo, sem a
  * API, o consentimento ou a sessão. O clique só avisa o App, que despacha a ação e posta o `analisar` (ADR-025 §6.4).
  */
-export function AnalyzeButton({ label, bloqueio, onClick }: { label: string; bloqueio: BloqueioAnalise | null; onClick: () => void }) {
+export function AnalyzeButton({ label, aviso, bloqueio, onClick }: { label: string; aviso: string | null; bloqueio: BloqueioAnalise | null; onClick: () => void }) {
   return (
     <div data-acao={label}>
+      {aviso !== null && <p data-nota-conhecida="">{aviso}</p>}
       <button type="button" disabled={bloqueio !== null} aria-describedby={bloqueio === null ? undefined : "analise-bloqueada"} onClick={onClick}>
         {label}
       </button>

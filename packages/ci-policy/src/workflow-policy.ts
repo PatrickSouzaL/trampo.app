@@ -91,13 +91,13 @@ export const DEPLOY_POLICY = Object.freeze({
  * imagem. O `xvfb-run` só nele e só com o comando exato do teste, e a versão do navegador conferida antes. Todo o resto
  * da política continua valendo nele. Desde a sessão 53 (HITL-063) ele é obrigatório no ruleset e o `deploy` o espera.
  * Desde a sessão 56, o mesmo passo roda também a prova da ociosidade do painel (o driver por pipe, sem depurador no SW).
- * Desde a sessão 59, também o popup, a captura e o painel: a regressão da extensão que antes só rodava na estação.
+ * Desde a sessão 59, também o popup, a captura, o painel e o radar: a regressão da extensão que antes só rodava na estação.
  */
 export const E2E_CSP_POLICY = Object.freeze({
   job: "e2e-csp",
   versionCheck: 'node packages/ci-policy/src/check-browser.ts "$(/usr/bin/microsoft-edge --version)"',
   testCommand:
-    "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts",
+    "xvfb-run --auto-servernum pnpm --filter @trampo/extension test:e2e test/e2e/csp.e2e.test.ts test/e2e/idle.e2e.test.ts test/e2e/popup.e2e.test.ts test/e2e/capture.e2e.test.ts test/e2e/panel.e2e.test.ts test/e2e/radar.e2e.test.ts",
 });
 
 type Doc = Readonly<Record<string, unknown>>;

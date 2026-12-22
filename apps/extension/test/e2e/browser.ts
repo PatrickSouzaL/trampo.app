@@ -1,7 +1,7 @@
 // Carrega o build de produção da extensão no Edge/Chrome instalado, num perfil descartável.
 // Edge e Chrome de marca não aceitam mais --load-extension (Chrome 137+): a extensão entra por CDP
 // Extensions.loadUnpacked. As flags abaixo valem só neste perfil de teste.
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type BrowserContext, type CDPSession, type Page, type Worker } from "playwright-core";
@@ -38,13 +38,25 @@ export interface LoadOptions {
    * loadUnpacked, para o SW e o painel nascerem já observados.
    */
   readonly tap?: boolean;
+  /** Porta HTTPS local que responde pelos sites do radar (ADR-039): nada sai da máquina, e o teste conta os pedidos. */
+  readonly sitesPort?: number;
+  /**
+   * Começa com as permissões opcionais de site já concedidas (ADR-039). O diálogo do navegador não é alcançável pelo CDP:
+   * a mesma extensão (o mesmo ID, pela `key`) entra antes com os sites obrigatórios, e o navegador lembra a concessão.
+   * Desligado um site, ligar de novo volta a abrir o diálogo (sondado na sessão 59, Edge 158).
+   */
+  readonly sitesGranted?: boolean;
   /** Roda na página do painel antes do `goto` (o espião do §4.5 item 1 entra por `addInitScript`). */
   readonly beforePanel?: (panel: Page) => Promise<void>;
 }
 
 async function launch(profile: string, options: LoadOptions): Promise<{ ctx: BrowserContext; cdp: CDPSession }> {
   if (browserPath === undefined) throw new Error("Defina TRAMPO_E2E_BROWSER com o caminho do Edge ou do Chrome.");
-  const rules = options.chromiumappPort === undefined ? [] : [`--host-resolver-rules=MAP *.chromiumapp.org 127.0.0.1:${options.chromiumappPort}`];
+  const maps = [
+    ...(options.chromiumappPort === undefined ? [] : [`MAP *.chromiumapp.org 127.0.0.1:${options.chromiumappPort}`]),
+    ...(options.sitesPort === undefined ? [] : ["www.linkedin.com", "*.gupy.io", "*.solides.com.br"].map((host) => `MAP ${host} 127.0.0.1:${options.sitesPort}`)),
+  ];
+  const rules = maps.length === 0 ? [] : [`--host-resolver-rules=${maps.join(",")}`];
   if (options.tap === true) rules.push(REMOTE_DEBUGGING_ARG);
   const ctx = await chromium.launchPersistentContext(profile, {
     executablePath: browserPath,
@@ -60,6 +72,25 @@ async function launch(profile: string, options: LoadOptions): Promise<{ ctx: Bro
 const loadUnpacked = async (cdp: CDPSession, extDir: string): Promise<string> =>
   ((await cdp.send("Extensions.loadUnpacked" as never, { path: extDir } as never)) as { id: string }).id;
 
+/** Ver `sitesGranted`: a cópia do build fica no perfil descartável, e o build do E2E não muda. */
+async function loadWithSites(ctx: BrowserContext, cdp: CDPSession, extDir: string, profile: string): Promise<{ id: string; worker: Worker }> {
+  const dir = join(profile, "extensao");
+  cpSync(extDir, dir, { recursive: true });
+  const file = join(dir, "manifest.json");
+  const original = readFileSync(file, "utf8");
+  const { optional_host_permissions: sites, ...rest } = JSON.parse(original) as Record<string, unknown>;
+  writeFileSync(file, JSON.stringify({ ...rest, host_permissions: sites }));
+  const id = await loadUnpacked(cdp, dir);
+  // O 1º SW responde antes da troca: trocado no meio da partida, o `close` dele nunca chega ao Playwright.
+  const first = await ourWorker(ctx, id);
+  await first.evaluate(() => 1);
+  const gone = closed(first);
+  writeFileSync(file, original);
+  await loadUnpacked(cdp, dir);
+  await gone;
+  return { id, worker: await ourWorker(ctx, id, first) };
+}
+
 /** O SW da extensão que ainda não é o `previous` (depois de uma recarga, o SW novo). */
 async function ourWorker(ctx: BrowserContext, id: string, previous?: Worker): Promise<Worker> {
   const isOurs = (w: Worker) => w.url().startsWith(`chrome-extension://${id}/`) && w !== previous;
@@ -70,8 +101,7 @@ export async function loadExtension(extDir: string, options: LoadOptions = {}): 
   const profile = mkdtempSync(join(tmpdir(), "trampo-e2e-profile-"));
   const { ctx, cdp } = await launch(profile, options);
   const tap = options.tap === true ? await openTap(profile) : undefined;
-  const id = await loadUnpacked(cdp, extDir);
-  const worker = await ourWorker(ctx, id);
+  const { id, worker } = options.sitesGranted === true ? await loadWithSites(ctx, cdp, extDir, profile) : await loadUnpacked(cdp, extDir).then(async (id) => ({ id, worker: await ourWorker(ctx, id) }));
 
   const panel = await ctx.newPage();
   await options.beforePanel?.(panel);

@@ -112,6 +112,7 @@ li {
 [data-analise],
 [data-avaliacao],
 [data-acao],
+[data-radar],
 form {
   background: var(--cartao);
   border: 1px solid var(--borda);
@@ -361,6 +362,33 @@ details > summary {
 
 details[open] > summary {
   margin-bottom: 6px;
+}
+
+/* O radar de vagas (ADR-039): um site por linha, com o botão ao lado. */
+.sites {
+  list-style: none;
+  padding: 0;
+}
+
+.sites li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.sites button {
+  margin-top: 0;
+}
+
+.sites [data-ligado="true"] button {
+  background: var(--cartao);
+  color: var(--marca-forte);
+}
+
+.sites [data-ligado="true"] button:hover {
+  background: var(--marca-suave);
 }
 
 .nota {

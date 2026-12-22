@@ -67,6 +67,7 @@ describe("reducePanel", () => {
       enviandoDesde: null,
       analise: { estado: "nenhuma" },
       avaliacao: { estado: "livre" },
+      radar: null,
     });
   });
 

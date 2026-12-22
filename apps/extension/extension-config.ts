@@ -5,6 +5,7 @@ import type { UserConfig } from "wxt";
 
 import type { BuildEnv } from "./build-env";
 import { panelCspPlugin } from "./panel-csp";
+import { RADAR_ORIGINS } from "./src/radar/platforms";
 
 // Manifesto endurecido: ADR-001 §5.0 e §5.0.1; threat-model SR-02; ADR-004 D13.
 export function extensionConfig(env: BuildEnv): UserConfig {
@@ -29,6 +30,8 @@ export function extensionConfig(env: BuildEnv): UserConfig {
       // activeTab + scripting só sob clique; sem host_permissions e sem <all_urls> (AGENTS §1.3).
       // identity: launchWebAuthFlow e getRedirectURL, sem aviso ao usuário e sem identity.email (ADR-004 D13).
       permissions: ["activeTab", "identity", "scripting", "sidePanel", "storage"],
+      // O radar de vagas (ADR-039 D1): opcionais, pedidas ao navegador só no clique da pessoa. A instalação não pede site algum.
+      optional_host_permissions: Object.values(RADAR_ORIGINS),
       // ID fixo só com a chave: Redirect URL exata no Supabase e origem exata no CORS (ADR-004 D13 e D15).
       ...(env.extensionKey === undefined ? {} : { key: env.extensionKey.key }),
       // O clique abre o popup (o `default_popup` sai do src/entrypoints/popup), que concede o activeTab como o clique sem

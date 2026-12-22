@@ -6,6 +6,7 @@ import type { AnalysisWarning, DecisionPath, DimensionOutcome, ScoreDimension, V
 import type { ApiErrorCode } from "@trampo/contracts/api";
 
 import type { AnalysisMode, AuthProvider, CaptureView, FeedbackReason, FeedbackResult, SessaoErro, SessaoView } from "../messaging/protocol";
+import type { RadarPlatform } from "../radar/platforms";
 import { logoutUnconfirmed, type AcaoSessao, type AnaliseView, type BloqueioAnalise, type PanelState } from "./panel-state";
 
 export type Stage = Extract<AnaliseView, { estado: "andamento" }>["etapa"];
@@ -212,6 +213,33 @@ export function describeWarningCount(total: number): string {
 export function describeExpand(state: Pick<PanelState, "analise" | "captura">): string {
   if (state.analise.estado === "concluida") return POPUP_TEXTS.detalhes;
   return state.captura.estado === "falhou" ? POPUP_TEXTS.colar : POPUP_TEXTS.painel;
+}
+
+/** A vaga que já tem nota nesta sessão do navegador (ADR-039 D2): o aviso vem antes de gastar outra análise. */
+export const ANALYZE_AGAIN_LABEL = "Analisar de novo";
+export function describeKnownScore(nota: number): string {
+  return `Você já analisou esta vaga nesta sessão do navegador: nota ${nota}. Analisar de novo usa mais uma análise da sua cota de hoje.`;
+}
+
+/** O radar de vagas (ADR-039 D1): o que faz, o que o navegador vai pedir e o que nunca acontece. */
+export const RADAR_NAMES: Record<RadarPlatform, string> = { linkedin: "LinkedIn", gupy: "Gupy", solides: "Sólides" };
+export const RADAR_TEXTS = Object.freeze({
+  oQue: "Com um site ligado, o ícone do Trampo mostra um ponto quando você abre uma vaga nele, e a nota se ela já foi analisada. Nada é enviado, e a sua cota não é gasta: a análise continua só no seu clique.",
+  permissao:
+    "O navegador vai pedir a permissão de ler e alterar os seus dados no site. O Trampo usa só o endereço da página, para reconhecer a vaga, e nunca altera nada. Você pode desligar quando quiser.",
+  ligado: "ligado",
+  desligado: "desligado",
+} as const);
+export function describeRadar(ligados: number): string {
+  return ligados === 0 ? "Avisar quando houver vaga aberta (desligado)" : `Avisar quando houver vaga aberta (${plural(ligados, "site ligado", "sites ligados")})`;
+}
+export function describeRadarToggle(platform: RadarPlatform, ligada: boolean): string {
+  return `${ligada ? "Desligar" : "Ligar"} ${platform === "linkedin" ? "o" : "a"} ${RADAR_NAMES[platform]}`;
+}
+/** O título do ícone acompanha o aviso, para quem não vê o ponto. */
+export const ICON_TITLES = Object.freeze({ padrao: "Analisar esta vaga com o Trampo", vaga: "Trampo: vaga pronta para analisar" } as const);
+export function describeIconScore(nota: number): string {
+  return `Trampo: esta vaga já tem nota ${nota}`;
 }
 
 /** A avaliação do relatório (F1-EXT-10; ADR-025 §6.7 D33). Nenhum link: o convite do 404 cita o portal em texto. */

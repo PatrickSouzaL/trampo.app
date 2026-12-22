@@ -1,5 +1,5 @@
 {
-  "versao": "l2",
+  "versao": "l3",
   "propositoUnico": "Analisar a vaga de emprego aberta na aba ativa, quando o usuário clica no ícone da extensão, contra os critérios que ele salvou no portal, e mostrar uma nota com os motivos no painel lateral.",
   "permissoes": {
     "activeTab": "ler o texto do anúncio só na aba ativa, e só depois do clique.",
@@ -7,6 +7,11 @@
     "sidePanel": "mostrar o relatório ao lado da página.",
     "storage": "guardar a sessão de login na memória de sessão e o seu aceite do aviso de uso.",
     "identity": "abrir a janela de login do provedor."
+  },
+  "sitesOpcionais": {
+    "https://www.linkedin.com/*": "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta no LinkedIn. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada.",
+    "https://*.gupy.io/*": "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta na Gupy. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada.",
+    "https://*.solides.com.br/*": "opcional e desligado na instalação: só se o usuário ligar o aviso de vaga aberta na Sólides. A extensão usa apenas o endereço da página, no próprio navegador, para mostrar no ícone que há uma vaga; não lê nem altera a página e não envia nada."
   },
   "dadosDaVaga": "Só se o usuário ligar, no portal, o histórico e também a guarda da empresa e do link: o nome da empresa do anúncio e o endereço da página da vaga analisada, reduzido ao site e ao número da vaga, sem parâmetros de rastreamento. Nenhuma outra página visitada é registrada. Esses dados servem só para o usuário reencontrar a vaga no próprio histórico, ficam guardados por 90 dias e são apagados na hora quando ele desliga a opção.",
   "codigoRemoto": "Não. Todo o código que a extensão executa está no pacote publicado; ela não carrega nem avalia código de fora.",

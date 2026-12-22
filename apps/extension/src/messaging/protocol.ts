@@ -6,6 +6,8 @@ import { AnalysisReportSchema } from "@trampo/contracts/analysis-report";
 import { JOB_TEXT_MAX_CHARS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
+import { RADAR_PLATFORMS } from "../radar/platforms";
+
 /** Nome fixo da única porta aceita pelo Service Worker. */
 export const PANEL_PORT_NAME = "trampo/sidepanel/v1";
 
@@ -149,6 +151,9 @@ export const WorkerToPanelSchema = z.discriminatedUnion("kind", [
   // O último relatório da vaga capturada, para a porta que abriu depois dele (ADR-025 §6.10): o popup reaberto e o painel
   // aberto pelo "Ver detalhes completos" mostram o mesmo resultado, sem outra análise.
   z.strictObject({ kind: z.literal("relatorio"), report: AnalysisReportSchema }),
+  // O radar de vagas (ADR-039): os sites ligados e a nota da vaga na tela, se ela já foi analisada nesta sessão do navegador.
+  // Nunca o endereço. Vem depois do handshake e a cada mudança.
+  z.strictObject({ kind: z.literal("radar"), ligadas: z.array(z.enum(RADAR_PLATFORMS)).max(RADAR_PLATFORMS.length), nota: AnalysisReportSchema.shape.score.nullable() }),
   // A resposta da avaliação (D28): só o código do resultado e o `requestId` do servidor (cuidado 40), nunca o texto dele.
   z.strictObject({ kind: z.literal("avaliacao"), analysisId: z.uuid(), resultado: FeedbackResultSchema, requestId: z.uuid().nullable() }),
 ]);

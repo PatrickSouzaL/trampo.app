@@ -98,6 +98,7 @@ function setup(scripts: Script[] = [{ sse: [frame(STAGE), frame(RESULT)] }], ove
     consent: { isGranted: vi.fn(async () => true) },
     job: vi.fn(async () => JOB),
     randomUUID: vi.fn(() => ID),
+    onScored: vi.fn(),
     log: (motivo) => void logs.push(motivo),
     ...over,
   };
@@ -1026,5 +1027,45 @@ describe("o relatório entregue a cada porta (F1-EXT-10; ADR-025 §6.7 D29)", ()
     gate.resolve();
     await running;
     expect(service.deliveredReport(panel.port)).toBeUndefined();
+  });
+});
+
+describe("a nota para o radar (ADR-039 D2)", () => {
+  test("só o resultado da análise vigente avisa, uma vez, com a vaga lida e a nota", async () => {
+    const { service, deps } = setup();
+    await service.analyze("auto");
+    expect(deps.onScored).toHaveBeenCalledExactlyOnceWith(JOB, REPORT.score);
+  });
+
+  test("o resultado do reenvio depois da renovação também avisa", async () => {
+    const { service, deps } = setup([{ ok: true, stream: false, status: 401, body: JSON.stringify(apiError("NAO_AUTENTICADO")) } as AnalyzeResult, { sse: [frame(RESULT)] }]);
+    await service.analyze("auto");
+    expect(deps.onScored).toHaveBeenCalledExactlyOnceWith(JOB, REPORT.score);
+  });
+
+  test("sair ou entrar no meio da análise: o resultado chega à tela aberta, mas nem o relatório nem a nota ficam guardados", async () => {
+    const { service, deps, events, reports } = setup([{ sse: [frame(RESULT)] }, { sse: [frame(RESULT)] }]);
+    const running = service.analyze("auto");
+    service.forget();
+    await running;
+    await vi.waitFor(() => expect(events()).toContainEqual(RESULT));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(deps.onScored).not.toHaveBeenCalled();
+    expect(reports.memory.writes).not.toContain("set");
+    // A conta nova analisa normalmente.
+    await service.analyze("auto");
+    await vi.waitFor(() => expect(reports.memory.writes.at(-1)).toBe("set"));
+    expect(deps.onScored).toHaveBeenCalledTimes(1);
+  });
+
+  test("erro, recusa e análise cancelada não avisam", async () => {
+    const failed = setup([{ sse: [frame(STAGE)], fim: "queda" }]);
+    await failed.service.analyze("auto");
+    expect(failed.deps.onScored).not.toHaveBeenCalled();
+    const cancelled = setup();
+    const running = cancelled.service.analyze("auto");
+    cancelled.service.cancel();
+    await running;
+    expect(cancelled.deps.onScored).not.toHaveBeenCalled();
   });
 });

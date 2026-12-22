@@ -10,6 +10,9 @@ import { crc32, deflateRawSync } from "node:zlib";
 /** As permissões do manifesto de loja, exatas (AGENTS §1.3; ADR-004 D13): nenhuma a mais, nenhuma a menos. */
 export const STORE_PERMISSIONS: readonly string[] = ["activeTab", "identity", "scripting", "sidePanel", "storage"];
 
+/** Os sites opcionais do radar (ADR-039 D1), exatos: os mesmos de src/radar/platforms.ts, repetidos aqui porque este arquivo roda sem build. */
+export const STORE_OPTIONAL_HOSTS: readonly string[] = ["https://www.linkedin.com/*", "https://*.gupy.io/*", "https://*.solides.com.br/*"];
+
 /** Os ícones do manifesto de loja, exatos (sessão 43): os quatro tamanhos, nos PNGs versionados em public/icon. */
 export const STORE_ICONS: Readonly<Record<string, string>> = Object.freeze({ "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" });
 
@@ -17,7 +20,6 @@ export const STORE_ICONS: Readonly<Record<string, string>> = Object.freeze({ "16
 export const FORBIDDEN_MANIFEST_KEYS: readonly string[] = [
   "host_permissions",
   "optional_permissions",
-  "optional_host_permissions",
   "content_scripts",
   "web_accessible_resources",
   "key",
@@ -30,10 +32,10 @@ export const FORBIDDEN_MANIFEST_KEYS: readonly string[] = [
 
 /**
  * A listagem da loja (ADR-031 §7.12 D1 e P-1; SR-29): o texto versionado em `store/listing.json` que vai aos painéis da
- * Chrome Web Store e do Edge Add-ons (o propósito único, uma justificativa por permissão, o que se guarda da vaga com o
+ * Chrome Web Store e do Edge Add-ons (o propósito único, uma justificativa por permissão e por site opcional, o que se guarda da vaga com o
  * aceite do ADR-037, o código remoto e a declaração de Uso Limitado) e à página de privacidade do portal. Lista fechada de chaves, nesta ordem.
  */
-export const LISTING_KEYS: readonly string[] = Object.freeze(["versao", "propositoUnico", "permissoes", "dadosDaVaga", "codigoRemoto", "usoLimitado"]);
+export const LISTING_KEYS: readonly string[] = Object.freeze(["versao", "propositoUnico", "permissoes", "sitesOpcionais", "dadosDaVaga", "codigoRemoto", "usoLimitado"]);
 /** O teto de cada texto da listagem (a caixa de justificativa dos painéis). */
 export const LISTING_TEXT_MAX = 1_000;
 const LISTING_VERSION = /^l\d+$/;
@@ -69,21 +71,23 @@ const listingTextOk = (text: unknown): boolean =>
  */
 export function auditStoreListing(listing: unknown, manifest: unknown): string[] {
   if (!isRecord(listing) || JSON.stringify(Object.keys(listing)) !== JSON.stringify(LISTING_KEYS)) return ["listagem_invalida"];
-  const justifications = listing["permissoes"];
-  if (typeof listing["versao"] !== "string" || !LISTING_VERSION.test(listing["versao"]) || !isRecord(justifications)) {
+  if (typeof listing["versao"] !== "string" || !LISTING_VERSION.test(listing["versao"]) || !isRecord(listing["permissoes"]) || !isRecord(listing["sitesOpcionais"])) {
     return ["listagem_invalida"];
   }
   const out: string[] = [];
   for (const field of ["propositoUnico", "dadosDaVaga", "codigoRemoto", "usoLimitado"]) {
     if (!listingTextOk(listing[field])) out.push(`listagem_texto:${field}`);
   }
-  const permissions = isRecord(manifest) && Array.isArray(manifest["permissions"]) ? manifest["permissions"].map(String) : [];
-  for (const [permission, text] of Object.entries(justifications)) {
-    if (!permissions.includes(permission)) out.push(`listagem_justificativa_sobrando:${permission}`);
-    else if (!listingTextOk(text)) out.push(`listagem_texto:permissoes.${permission}`);
-  }
-  for (const permission of permissions) {
-    if (!(permission in justifications)) out.push(`listagem_justificativa_ausente:${permission}`);
+  for (const [field, key] of [["permissoes", "permissions"], ["sitesOpcionais", "optional_host_permissions"]] as const) {
+    const justifications = listing[field] as Doc;
+    const declared = isRecord(manifest) && Array.isArray(manifest[key]) ? manifest[key].map(String) : [];
+    for (const [permission, text] of Object.entries(justifications)) {
+      if (!declared.includes(permission)) out.push(`listagem_justificativa_sobrando:${permission}`);
+      else if (!listingTextOk(text)) out.push(`listagem_texto:${field}.${permission}`);
+    }
+    for (const permission of declared) {
+      if (!Object.hasOwn(justifications, permission)) out.push(`listagem_justificativa_ausente:${permission}`);
+    }
   }
   return out;
 }
@@ -107,6 +111,7 @@ export function auditStoreManifest(manifest: unknown): string[] {
   const permissions = manifest["permissions"];
   const sorted = Array.isArray(permissions) ? permissions.map(String).sort() : [];
   if (JSON.stringify(sorted) !== JSON.stringify([...STORE_PERMISSIONS].sort())) out.push("permissoes");
+  if (JSON.stringify(manifest["optional_host_permissions"]) !== JSON.stringify(STORE_OPTIONAL_HOSTS)) out.push("sites_opcionais");
   for (const key of FORBIDDEN_MANIFEST_KEYS) if (key in manifest) out.push(`chave_proibida:${key}`);
   if (JSON.stringify(manifest["externally_connectable"]) !== JSON.stringify({ ids: [], matches: [] })) out.push("externally_connectable");
   if (apiOriginOf(manifest) === null) out.push("csp");
