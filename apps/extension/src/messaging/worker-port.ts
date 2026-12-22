@@ -1,6 +1,6 @@
 // Lado do Service Worker da porta com o Side Panel (ADR-001 §5.0.1, "Mensagens internas"; SR-10).
 // Funções puras sobre uma porta mínima, para testar sem navegador; o background só faz a ligação.
-import { type AnalysisMode, type AuthProvider, type FeedbackRating, PANEL_PAGE_PATH, PANEL_PORT_NAME, PROTOCOL_VERSION, PanelToWorkerSchema, type WorkerToPanel } from "./protocol";
+import { type AnalysisMode, type AuthProvider, type FeedbackRating, PANEL_PAGES, type PanelPage, PANEL_PORT_NAME, PROTOCOL_VERSION, PanelToWorkerSchema, type WorkerToPanel } from "./protocol";
 
 /** O mínimo de `runtime.Port` que usamos. */
 export interface PanelPort {
@@ -20,11 +20,11 @@ export type RejectReason =
   | "pagina_diferente"
   | "forma_invalida";
 
-export type PortVerdict = { readonly trusted: true } | { readonly trusted: false; readonly reason: RejectReason };
+export type PortVerdict = { readonly trusted: true; readonly page: PanelPage } | { readonly trusted: false; readonly reason: RejectReason };
 
 /**
- * A porta só é confiável se vier da NOSSA página de painel: nome fixo, mesmo id de extensão e
- * `sender.url` na origem da extensão com o caminho do painel. Um content script tem `sender.url` da
+ * A porta só é confiável se vier de uma das NOSSAS duas páginas (o painel e o popup): nome fixo, mesmo id de extensão e
+ * `sender.url` na origem da extensão com o caminho exato de uma delas. Um content script tem `sender.url` da
  * página web e cai aqui (é dado de página, não comando). `sender.tab` não é critério: o próprio
  * painel aberto numa aba continua sendo código da extensão.
  *
@@ -47,9 +47,11 @@ export function checkPanelPort(port: Pick<PanelPort, "name" | "sender">, runtime
   if (actual.protocol !== expected.protocol || actual.host !== expected.host || actual.host === "") {
     return { trusted: false, reason: "origem_diferente" };
   }
-  if (actual.pathname !== PANEL_PAGE_PATH) return { trusted: false, reason: "pagina_diferente" };
-  return { trusted: true };
+  if (!isPanelPage(actual.pathname)) return { trusted: false, reason: "pagina_diferente" };
+  return { trusted: true, page: PANEL_PAGES[actual.pathname] };
 }
+
+const isPanelPage = (path: string): path is keyof typeof PANEL_PAGES => Object.hasOwn(PANEL_PAGES, path);
 
 export interface PortContext {
   readonly runtimeId: string;
@@ -63,8 +65,8 @@ export interface PortContext {
    * antes do `onReady`, e só aqui: a porta recusada e a confiável sem `hello` nunca armam o keepalive.
    */
   readonly keepAlive: (port: PanelPort) => void;
-  /** Porta confiável depois do `hello`: passa a receber o estado da captura (ADR-024 D4). */
-  readonly onReady: (port: PanelPort) => void;
+  /** Porta confiável depois do `hello`: passa a receber o estado da captura (ADR-024 D4). A do popup lê a aba antes. */
+  readonly onReady: (port: PanelPort, page: PanelPage) => void;
   /** Texto colado no painel, já com a forma validada (ADR-024 D5). */
   readonly onPaste: (texto: string) => void;
   /** Aceite do aviso de envio, já com a versão vigente conferida pelo schema (ADR-025 D2). */
@@ -104,7 +106,7 @@ export function handlePanelConnection(port: PanelPort, ctx: PortContext): void {
       case "hello":
         port.postMessage({ kind: "ready", protocolVersion: PROTOCOL_VERSION, envio: ctx.envio });
         ctx.keepAlive(port);
-        ctx.onReady(port);
+        ctx.onReady(port, verdict.page);
         break;
       case "colar":
         ctx.onPaste(parsed.data.texto);

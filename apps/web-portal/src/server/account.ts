@@ -28,9 +28,10 @@ export const ACCOUNT_POLICY = Object.freeze({
   /** O corpo do formulário de confirmação é um campo só. */
   confirmationBodyMaxBytes: 1_024,
   confirmationField: "confirmacao",
-  /** O formulário da opção do histórico: um campo só, com uma de duas palavras. */
+  /** O formulário das duas opções do histórico: um campo só (o nome diz qual opção), com uma de duas palavras. */
   historyBodyMaxBytes: 256,
   historyField: "historico",
+  identityField: "identificacao",
   exportFilename: "trampo-meus-dados.json",
 });
 
@@ -42,10 +43,10 @@ export interface Download {
   readonly cookies: readonly CookieWrite[];
 }
 
-/** `history: null` é a opção que não deu para ler (nunca "desligada"). */
+/** `history` e `identity` em `null`: as opções que não deu para ler (nunca "desligadas"). `identity` é o aceite do ADR-037. */
 export type AccountPageView =
   | { readonly kind: "sem_sessao" }
-  | { readonly kind: "pagina"; readonly notice: AccountNotice | null; readonly history: boolean | null };
+  | { readonly kind: "pagina"; readonly notice: AccountNotice | null; readonly history: boolean | null; readonly identity: boolean | null };
 
 export type AccountConfirmView =
   | { readonly kind: "sem_sessao" }
@@ -74,12 +75,19 @@ export interface AccountDal {
   confirmPage(input: AccountPageInput): Promise<AccountConfirmView>;
   exportData(input: AccountExportInput): Promise<Download | Redirect | Forbidden>;
   deleteAccount(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
-  /** O formulário da opção do histórico (o mesmo corpo de formulário da exclusão). */
+  /** O formulário de uma das opções, o histórico ou a identificação da vaga (o mesmo corpo de formulário da exclusão). */
   setHistory(input: AccountDeleteInput): Promise<Redirect | Forbidden>;
 }
 
 /** As duas palavras do formulário e o booleano de cada uma. */
 const HISTORY_CHOICES: Readonly<Record<string, boolean>> = Object.freeze({ ligar: true, desligar: false });
+
+/** O campo do formulário escolhe a opção: a chamada à API e o aviso de cada 204. */
+const OPTIONS = Object.freeze({
+  [ACCOUNT_POLICY.historyField]: { call: "setAnalysisHistory", on: "historico_ligado", off: "historico_apagado" },
+  [ACCOUNT_POLICY.identityField]: { call: "setJobIdentity", on: "identificacao_ligada", off: "identificacao_apagada" },
+} as const satisfies Record<string, { call: "setAnalysisHistory" | "setJobIdentity"; on: AccountNotice; off: AccountNotice }>);
+const isOption = (field: string): field is keyof typeof OPTIONS => Object.hasOwn(OPTIONS, field);
 
 export interface AccountDalDeps {
   readonly config: PortalConfig;
@@ -123,7 +131,7 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
       if (!access.ok) return { kind: "sem_sessao" };
       // O 401 da leitura também é "não lida": a página não grava cookie, e a sessão morta é o proxy que pega.
       const read = await api.readSettings(access.accessToken);
-      return { kind: "pagina", notice: parseAccountNotice(aviso), history: read.ok ? read.settings.analysisHistory : null };
+      return { kind: "pagina", notice: parseAccountNotice(aviso), history: read.ok ? read.settings.analysisHistory : null, identity: read.ok ? read.settings.jobIdentity : null };
     },
 
     async confirmPage({ sessionCookie, aviso }) {
@@ -173,15 +181,16 @@ export function createAccountDal(deps: AccountDalDeps): AccountDal {
     async setHistory({ origin, secFetchSite, contentType, body, sessionCookie }) {
       if (origin !== config.portalOrigin || secFetchSite !== "same-origin") return { kind: "forbidden" };
       const pairs = await readFormBody(contentType, body, ACCOUNT_POLICY.historyBodyMaxBytes);
-      // Exatamente o campo da opção, uma vez, com uma das duas palavras.
-      const word = pairs?.length === 1 && pairs[0]?.[0] === ACCOUNT_POLICY.historyField ? pairs[0][1] : null;
-      const enabled = word !== null && Object.hasOwn(HISTORY_CHOICES, word) ? HISTORY_CHOICES[word] : undefined;
-      if (enabled === undefined) return redirect(dataPage("historico_formulario_recusado"), []);
+      // Exatamente o campo de uma das opções, uma vez, com uma das duas palavras.
+      const [field, word] = pairs?.length === 1 ? (pairs[0] as readonly [string, string]) : ["", ""];
+      const option = isOption(field) ? OPTIONS[field] : undefined;
+      const enabled = Object.hasOwn(HISTORY_CHOICES, word) ? HISTORY_CHOICES[word] : undefined;
+      if (option === undefined || enabled === undefined) return redirect(dataPage("historico_formulario_recusado"), []);
 
       const access = await auth.apiAccess(sessionCookie, "gravacao");
       if (!access.ok) return access.state === "indisponivel" ? redirect(dataPage("historico_indisponivel"), [access.cookie]) : home(access);
-      const switched = await api.setAnalysisHistory(access.accessToken, enabled);
-      if (switched.ok) return redirect(dataPage(enabled ? "historico_ligado" : "historico_apagado"), [access.cookie]);
+      const switched = await api[option.call](access.accessToken, enabled);
+      if (switched.ok) return redirect(dataPage(enabled ? option.on : option.off), [access.cookie]);
       if (switched.reason === "recusado") return afterRefusal(access, sessionCookie, "historico_indisponivel");
       if (switched.reason === "nao_recebido") return redirect(dataPage("historico_indisponivel"), [access.cookie]);
       // Prazo, 5xx ou resposta cortada: desligar pode ter apagado. A página relida mostra o estado.

@@ -138,6 +138,8 @@ describe("avisos e textos da conta (ADR-029 D9)", () => {
       "historico_indisponivel",
       "historico_ligado",
       "historico_nao_confirmado",
+      "identificacao_apagada",
+      "identificacao_ligada",
     ]);
     expect(parseAccountNotice("exclusao_pede_login")).toBe("exclusao_pede_login");
     for (const value of ["conta_excluida", "saiu", "criterios_salvos", "toString", "<script>", undefined, ["exclusao_indisponivel"]]) expect(parseAccountNotice(value)).toBeNull();
@@ -163,6 +165,7 @@ describe("avisos e textos da conta (ADR-029 D9)", () => {
     expect(Object.keys(ACCOUNT_PAGE_TEXTS)).toEqual([
       "titulo", "exportar", "exportarFora", "baixar", "excluirLink", "excluirTitulo", "excluirEfeito", "excluirSemVolta", "excluirPrazo", "excluirInstrucao", "excluirBotao", "loginAntigo", "voltarDados", "voltarConta",
       "historicoTitulo", "historicoGuarda", "historicoLigado", "historicoDesligado", "historicoNaoLido", "historicoLigar", "historicoAvisoDesligar", "historicoDesligar",
+      "identificacaoTitulo", "identificacaoConvite", "identificacaoGuarda", "identificacaoLigar", "identificacaoLigada", "identificacaoAvisoDesligar", "identificacaoDesligar",
     ]);
     expect(ACCOUNT_PAGE_TEXTS.excluirInstrucao).toBe("Para confirmar, digite a frase: excluir minha conta");
     expect(ACCOUNT_PAGE_TEXTS.excluirSemVolta).toBe("Não há como desfazer. Se você entrar de novo depois, será uma conta nova e vazia.");
@@ -221,6 +224,14 @@ describe("avisos e textos da opção do histórico (ADR-031 §7.2 D6.5; condiç�
     expect(ACCOUNT_PAGE_TEXTS.historicoDesligar).toBe("Desligar e apagar o histórico");
     expect(ACCOUNT_PAGE_TEXTS.historicoGuarda).toMatch(/90 dias/);
     expect(ACCOUNT_PAGE_TEXTS.historicoGuarda).toMatch(/nunca o texto da vaga/);
+  });
+
+  it("o segundo aceite (ADR-037, D-37-3 A): diz o que guarda, por quanto tempo e que sem ele nada sai, antes do clique", () => {
+    expect(ACCOUNT_PAGE_TEXTS.identificacaoConvite).toMatch(/cargo, a empresa e o link.*Sem este aceite, nada disso é enviado nem guardado/);
+    expect(ACCOUNT_PAGE_TEXTS.identificacaoGuarda).toMatch(/90 dias.*LinkedIn, da Gupy e da Sólides, sem parâmetros de rastreamento/);
+    expect(ACCOUNT_PAGE_TEXTS.identificacaoAvisoDesligar).toMatch(/somem na hora.*Não há como desfazer/);
+    expect(ACCOUNT_NOTICES.identificacao_apagada).toMatch(/foram apagados de todas as análises/);
+    expect(ACCOUNT_NOTICES.identificacao_ligada).not.toMatch(/apagad/);
   });
 
   it("`historico_apagado` é a única promessa de apagar; o não confirmado não promete nem nega; o indisponível diz que nada mudou", () => {

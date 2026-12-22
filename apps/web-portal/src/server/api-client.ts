@@ -98,6 +98,11 @@ export interface ApiClient {
   readSettings(accessToken: string, signal?: AbortSignal): Promise<AccountSettingsResult>;
   /** Liga (`true`) ou desliga e apaga (`false`) o histórico. Uma chamada só, só com o booleano exato. */
   setAnalysisHistory(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
+  /**
+   * Liga (`true`) ou desliga e apaga (`false`) a guarda do cargo, da empresa e do link (ADR-037, o aceite novo). As mesmas
+   * regras do `setAnalysisHistory`; com o histórico desligado, a API não confirma.
+   */
+  setJobIdentity(accessToken: string, enabled: boolean, signal?: AbortSignal): Promise<AnalysisHistoryResult>;
   /** Uma página do histórico (a primeira com `cursor: null`), revalidada pelo contrato. Uma chamada só. */
   readAnalyses(accessToken: string, cursor: string | null, signal?: AbortSignal): Promise<AnalysesReadResult>;
   /** A avaliação de uma análise do dono do token. Uma chamada só, com o corpo do contrato. */
@@ -107,8 +112,10 @@ export interface ApiClient {
 export const API_CLIENT_POLICY = Object.freeze({
   timeoutMs: 5_000,
   maxResponseBytes: 32 * 1024,
-  /** A exportação: os critérios e duas listas de até 10.000 linhas (ADR-029 D4; ADR-031 D5), cerca de 3 MiB no pior caso. */
-  exportMaxResponseBytes: 4 * 1024 * 1024,
+  /** A página do histórico: 20 análises com o resumo da nota, o cargo, a empresa e o link (ADR-037), cerca de 46 KiB no pior caso. */
+  analysesMaxResponseBytes: 64 * 1024,
+  /** A exportação: os critérios e duas listas de até 10.000 linhas (ADR-029 D4; ADR-031 D5), com os campos do ADR-037. */
+  exportMaxResponseBytes: 24 * 1024 * 1024,
   /** A API lê as duas listas em até 10 páginas cada, com 10 s de prazo próprio (ADR-031 D5): a exportação espera mais. */
   exportTimeoutMs: 15_000,
 });
@@ -148,6 +155,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   const deleteEndpoint = new URL(ACCOUNT_ROUTES.delete, config.apiOrigin);
   const settingsEndpoint = new URL(ACCOUNT_ROUTES.settings, config.apiOrigin);
   const historyEndpoint = new URL(ACCOUNT_ROUTES.analysisHistory, config.apiOrigin);
+  const identityEndpoint = new URL(ACCOUNT_ROUTES.jobIdentity, config.apiOrigin);
   const analysesEndpoint = new URL(ACCOUNT_ROUTES.analyses, config.apiOrigin);
   const timeoutMs = config.timeoutMs ?? API_CLIENT_POLICY.timeoutMs;
   const exportTimeoutMs = config.exportTimeoutMs ?? API_CLIENT_POLICY.exportTimeoutMs;
@@ -185,6 +193,25 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
     } catch {
       return undefined;
     }
+  };
+
+  /** O `PUT` de uma das duas opções da conta: uma chamada só, só com o booleano exato. */
+  const putOption = async (target: URL, accessToken: string, enabled: boolean, signal: AbortSignal | undefined): Promise<AnalysisHistoryResult> => {
+    if (typeof enabled !== "boolean" || !validToken(accessToken)) return historyFailure("nao_recebido");
+    const headers = { authorization: `Bearer ${accessToken}`, accept: "application/json", "content-type": "application/json" } as const;
+    const response = await call("PUT", headers, JSON.stringify({ enabled }), signal, target);
+    if (!(response instanceof Response)) return historyFailure(response === "nao_conectou" ? "nao_recebido" : "nao_confirmado");
+    if (response.status === 204) {
+      await discard(response);
+      return SWITCHED;
+    }
+    const code = await apiErrorCode(response);
+    // A borda da API responde estes antes de chegar ao banco: nada mudou.
+    if (response.status === 401 && code === "NAO_AUTENTICADO") return historyFailure("recusado");
+    if ((response.status === 400 || response.status === 415) && code === "PAYLOAD_INVALIDO") return historyFailure("nao_recebido");
+    if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return historyFailure("nao_recebido");
+    if (response.status === 429 && code === "LIMITE_DE_TAXA") return historyFailure("nao_recebido");
+    return historyFailure("nao_confirmado");
   };
 
   return {
@@ -278,23 +305,9 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       return response.status === 401 && (await apiErrorCode(response)) === "NAO_AUTENTICADO" ? READ_REFUSED : READ_NOT_RECEIVED;
     },
 
-    async setAnalysisHistory(accessToken, enabled, signal) {
-      if (typeof enabled !== "boolean" || !validToken(accessToken)) return historyFailure("nao_recebido");
-      const headers = { authorization: `Bearer ${accessToken}`, accept: "application/json", "content-type": "application/json" } as const;
-      const response = await call("PUT", headers, JSON.stringify({ enabled }), signal, historyEndpoint);
-      if (!(response instanceof Response)) return historyFailure(response === "nao_conectou" ? "nao_recebido" : "nao_confirmado");
-      if (response.status === 204) {
-        await discard(response);
-        return SWITCHED;
-      }
-      const code = await apiErrorCode(response);
-      // A borda da API responde estes antes de chegar ao banco: nada mudou.
-      if (response.status === 401 && code === "NAO_AUTENTICADO") return historyFailure("recusado");
-      if ((response.status === 400 || response.status === 415) && code === "PAYLOAD_INVALIDO") return historyFailure("nao_recebido");
-      if (response.status === 413 && code === "PAYLOAD_GRANDE_DEMAIS") return historyFailure("nao_recebido");
-      if (response.status === 429 && code === "LIMITE_DE_TAXA") return historyFailure("nao_recebido");
-      return historyFailure("nao_confirmado");
-    },
+    setAnalysisHistory: (accessToken, enabled, signal) => putOption(historyEndpoint, accessToken, enabled, signal),
+
+    setJobIdentity: (accessToken, enabled, signal) => putOption(identityEndpoint, accessToken, enabled, signal),
 
     async readAnalyses(accessToken, cursor, signal) {
       // O cursor adulterado nunca sai do portal (PH3).
@@ -307,7 +320,7 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       if (!(response instanceof Response)) return READ_NOT_RECEIVED;
       if (response.status === 200) {
         try {
-          const parsed = AccountAnalysesPageSchema.safeParse(await readJson(response, API_CLIENT_POLICY.maxResponseBytes));
+          const parsed = AccountAnalysesPageSchema.safeParse(await readJson(response, API_CLIENT_POLICY.analysesMaxResponseBytes));
           return parsed.success ? { ok: true, page: parsed.data } : READ_NOT_RECEIVED;
         } catch {
           return READ_NOT_RECEIVED;

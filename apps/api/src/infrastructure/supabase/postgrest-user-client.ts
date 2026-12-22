@@ -69,9 +69,9 @@ export const POSTGREST_CLIENT_POLICY = {
 export type PostgrestTable = "user_criteria" | "analyses" | "analysis_feedback" | "user_settings";
 
 /**
- * Funções que o cliente de usuário pode chamar por RPC (ADR-029 D3; ADR-031 §7.2 D6.2): lista fechada, sem argumento.
+ * Funções que o cliente de usuário pode chamar por RPC (ADR-029 D3; ADR-031 §7.2 D6.2; ADR-037 §8): lista fechada, sem argumento.
  */
-export const POSTGREST_FUNCTIONS = Object.freeze(["delete_own_account", "enable_analysis_history", "disable_analysis_history"] as const);
+export const POSTGREST_FUNCTIONS = Object.freeze(["delete_own_account", "enable_analysis_history", "disable_analysis_history", "enable_job_identity", "disable_job_identity"] as const);
 export type PostgrestFunction = (typeof POSTGREST_FUNCTIONS)[number];
 
 /** Colunas que o cliente pode gravar em cada tabela (ADR-021 D4): a lista vai na URL (`columns=`) e no corpo. */
@@ -86,9 +86,9 @@ export type PostgrestWrite = { readonly ok: true } | { readonly ok: false };
 
 export type PostgrestWritableTable = keyof PostgrestWritableColumns;
 
-/** Colunas que o cliente pode inserir em cada tabela (ADR-031 D1): só a linha mínima da análise. */
+/** Colunas que o cliente pode inserir em cada tabela (ADR-031 D1): a linha mínima da análise e os campos do ADR-037. */
 export interface PostgrestInsertColumns {
-  readonly analyses: "id" | "user_id" | "decision_path" | "verdict" | "score";
+  readonly analyses: "id" | "user_id" | "decision_path" | "verdict" | "score" | "score_detail" | "job_company" | "job_title" | "job_url";
 }
 
 export type PostgrestInsertTable = keyof PostgrestInsertColumns;

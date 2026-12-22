@@ -3,6 +3,7 @@
 // o texto. O texto colado pelo usuário passa pela mesma limpeza.
 import type { AnalyzeJobRequest } from "@trampo/contracts/api";
 import { JOB_TEXT_MAX_CHARS, JOB_TEXT_MIN_CHARS } from "@trampo/contracts/limits";
+import { JobCompanySchema, JobUrlSchema } from "@trampo/contracts/job-identity";
 import { VersionTagSchema } from "@trampo/contracts/primitives";
 import { z } from "zod";
 
@@ -13,6 +14,7 @@ import {
   type ExtractorPlatform,
   type ExtractorVersion,
 } from "../extraction/job-extractor";
+import { cleanCompany } from "./job-identity";
 import { cleanJobText, countCodePoints } from "./job-text";
 
 type Platform = AnalyzeJobRequest["source"]["platform"];
@@ -30,14 +32,14 @@ export const EXTRACTION_LIMITS = {
 
 /** Versões que cada extrator de plataforma devolve quando acha uma raiz dela (ADR-023 D11 e D12). */
 const PLATFORM_VERSIONS = {
-  linkedin: ["li2", "li1"],
-  gupy: ["gu1"],
-  solides: ["so1"],
+  linkedin: ["li3", "li4"],
+  gupy: ["gu2"],
+  solides: ["so2"],
 } as const satisfies Record<Exclude<ExtractorPlatform, "generico">, readonly ExtractorVersion[]>;
 
 /**
  * Plataforma pelo host da URL da aba, que o activeTab entrega no clique (ADR-023 D11). Só o host é
- * lido; a URL não é guardada nem registrada (T23). Qualquer dúvida cai no genérico, que é o lado
+ * lido aqui; a forma canônica da vaga é do `canonicalJobUrl`, e nada da URL é registrado (T23). Qualquer dúvida cai no genérico, que é o lado
  * seguro: a plataforma só escolhe a raiz, e as regras de descarte são as mesmas.
  */
 export function platformForUrl(url: string | undefined): ExtractorPlatform {
@@ -78,7 +80,7 @@ type MissingReason = Exclude<DiscardReason, (typeof DISCARD_REASONS)[number]>;
 export const DISCARD_REASONS_EXHAUSTIVE: [MissingReason] extends [never] ? true : MissingReason = true;
 
 const discardCount = z.int().min(0).max(EXTRACTION_LIMITS.maxNodes);
-const ExtractorVersionSchema = z.enum(["ge1", "li1", "li2", "gu1", "so1"] satisfies ExtractorVersion[]);
+const ExtractorVersionSchema = z.enum(["ge2", "li3", "li4", "gu2", "so2"] satisfies ExtractorVersion[]);
 
 /** Retorno do extrator: vem da aba, então é validado como entrada hostil (forma e tamanho, estrito). */
 export const ExtractorResultSchema = z.discriminatedUnion("ok", [
@@ -89,17 +91,18 @@ export const ExtractorResultSchema = z.discriminatedUnion("ok", [
     texto: z.string().max(EXTRACTION_LIMITS.maxChars),
     truncado: z.boolean(),
     descartes: z.strictObject(Object.fromEntries(DISCARD_REASONS.map((r) => [r, discardCount])) as Record<DiscardReason, typeof discardCount>),
+    empresa: z.string().max(300).nullable(),
   }),
   z.strictObject({ ok: z.literal(false), versao: ExtractorVersionSchema, motivo: z.enum(["limites_invalidos", "texto_insuficiente"]) }),
 ]);
 type ExtractorResult = z.infer<typeof ExtractorResultSchema>;
 
 /**
- * A versão tem de bater com a plataforma pedida: o genérico (`ge1`, raiz `main`/`article`/`body`)
+ * A versão tem de bater com a plataforma pedida: o genérico (`ge2`, raiz `main`/`article`/`body`)
  * vale para todas; as versões da plataforma, só para ela e só com a raiz `plataforma`.
  */
 function matchesPlatform(result: ExtractorResult, platform: ExtractorPlatform): boolean {
-  if (result.versao === "ge1") return !result.ok || result.raiz !== "plataforma";
+  if (result.versao === "ge2") return !result.ok || result.raiz !== "plataforma";
   const own: readonly ExtractorVersion[] = platform === "generico" ? [] : PLATFORM_VERSIONS[platform];
   return own.includes(result.versao) && (!result.ok || result.raiz === "plataforma");
 }
@@ -119,6 +122,9 @@ export const CapturedJobSchema = z.strictObject({
     return n >= JOB_TEXT_MIN_CHARS && n <= JOB_TEXT_MAX_CHARS;
   }),
   truncated: z.boolean(),
+  /** ADR-037 D2 e D4: ficam na memória de sessão; só saem do navegador com o aceite (o `createAnalysisService`). */
+  company: JobCompanySchema.nullable(),
+  url: JobUrlSchema.nullable(),
 });
 export type CapturedJob = z.infer<typeof CapturedJobSchema>;
 
@@ -155,19 +161,19 @@ export function extractorRunner(scripting: ScriptingApi): ExtractorRunner {
     });
 }
 
-function finish(raw: string, alreadyTruncated: boolean, platform: CapturedJob["platform"], extractorVersion: string, tabId: number | null, now: number): CaptureOutcome {
+function finish(raw: string, alreadyTruncated: boolean, source: Omit<CapturedJob, "text" | "truncated">): CaptureOutcome {
   const { text, truncated } = cleanJobText(raw);
   if (countCodePoints(text) < JOB_TEXT_MIN_CHARS) return { ok: false, motivo: "texto_insuficiente" };
-  return { ok: true, job: { tabId, capturedAt: now, platform, extractorVersion, text, truncated: alreadyTruncated || truncated } };
+  return { ok: true, job: { ...source, text, truncated: alreadyTruncated || truncated } };
 }
 
 /**
  * Roda o extrator da plataforma na aba. A rejeição do `executeScript` (página restrita ou concessão do activeTab
  * ausente) vira `sem_acesso` sem ler a mensagem, que pode trazer a URL da aba. Retorno nulo (o
  * extrator lançou), fora da forma ou com versão de outra plataforma vira `erro`. Em todos os casos o
- * painel oferece colar o texto.
+ * painel oferece colar o texto. A `url` é a canônica que o Service Worker tirou da aba (ADR-037 D4).
  */
-export async function captureFromTab(tabId: number, platform: ExtractorPlatform, run: ExtractorRunner, now: number): Promise<CaptureOutcome> {
+export async function captureFromTab(tabId: number, platform: ExtractorPlatform, run: ExtractorRunner, now: number, url: string | null = null): Promise<CaptureOutcome> {
   let raw: unknown;
   try {
     raw = await run(tabId, platform);
@@ -179,10 +185,11 @@ export async function captureFromTab(tabId: number, platform: ExtractorPlatform,
   const result = ExtractorResultSchema.safeParse(frames.data[0].result);
   if (!result.success || !matchesPlatform(result.data, platform)) return { ok: false, motivo: "erro" };
   if (!result.data.ok) return { ok: false, motivo: result.data.motivo === "texto_insuficiente" ? "texto_insuficiente" : "erro" };
-  return finish(result.data.texto, result.data.truncado, platform, result.data.versao, tabId, now);
+  const { texto, truncado, versao, empresa } = result.data;
+  return finish(texto, truncado, { tabId, capturedAt: now, platform, extractorVersion: versao, company: cleanCompany(empresa), url });
 }
 
-/** Texto colado no painel (D10 do ADR-001): mesma limpeza e mesmo mínimo do texto extraído. */
+/** Texto colado no painel (D10 do ADR-001): mesma limpeza e mesmo mínimo do texto extraído, sem empresa nem link. */
 export function capturePasted(raw: string, now: number): CaptureOutcome {
-  return finish(raw, false, "texto_colado", PASTED_EXTRACTOR_VERSION, null, now);
+  return finish(raw, false, { tabId: null, capturedAt: now, platform: "texto_colado", extractorVersion: PASTED_EXTRACTOR_VERSION, company: null, url: null });
 }

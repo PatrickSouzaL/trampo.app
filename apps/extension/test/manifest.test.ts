@@ -193,9 +193,10 @@ describe.each(["fechado", "completo"] as const)("manifest.json de produção (bu
     expect(JSON.stringify(manifest())).not.toContain("<all_urls>");
   });
 
-  test("ação sem popup (o clique precisa disparar action.onClicked e conceder activeTab)", () => {
-    expect(manifest()["action"]).toBeTypeOf("object");
-    expect(manifest()["action"]).not.toHaveProperty("default_popup");
+  // ADR-001 §5.0.1, emenda da sessão 58: o clique abre o popup, que concede o activeTab.
+  test("a ação abre o popup, e o painel lateral continua o do sidepanel.html", () => {
+    expect(manifest()["action"]).toEqual({ default_title: "Analisar esta vaga com o Trampo", default_popup: "popup.html" });
+    expect(manifest()["side_panel"]).toEqual({ default_path: "sidepanel.html" });
   });
 
   test("ícones: os quatro tamanhos da loja, nos PNGs copiados de public/icon (sessão 43)", () => {
@@ -289,36 +290,41 @@ describe("artefato: storage.session nunca é aberto a content scripts (T22; E-01
   });
 });
 
+/** O fecho das duas páginas da extensão: o painel lateral e o popup (ADR-025 §6.10). */
+const pagesClosure = (all: ReadonlyMap<string, string>): Set<string> => new Set([...panelClosure(all, "sidepanel.html"), ...panelClosure(all, "popup.html")]);
+
 describe("painel: meta CSP do D10 B4 e fecho exato do B5", () => {
   const B4 = "connect-src 'none'; form-action 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 
-  test.each(["fechado", "completo"] as const)("build %s: a única página, o sidepanel.html, tem uma só meta CSP, exata, no head e antes de qualquer script ou link", (name) => {
+  test.each(["fechado", "completo"] as const)("build %s: as únicas páginas, o painel e o popup, têm uma só meta CSP cada, exata, no head e antes de qualquer script ou link", (name) => {
     const pages = [...get(name).all.keys()].filter((path) => path.endsWith(".html"));
-    expect(pages).toStrictEqual(["sidepanel.html"]);
-    const html = get(name).all.get("sidepanel.html") ?? "";
-    const csp = tags(html, "meta").filter(({ attrs }) => attrs.get("http-equiv")?.toLowerCase() === "content-security-policy");
-    expect(csp).toHaveLength(1);
-    const [meta] = csp;
-    expect(meta?.attrs.get("content")).toBe(B4);
-    const head = html.search(/<head\b/i);
-    const firstLoad = Math.min(...["script", "link", "style", "base"].flatMap((tag) => tags(html, tag).map(({ index }) => index)));
-    expect(head).toBeGreaterThanOrEqual(0);
-    expect(meta?.index).toBeGreaterThan(head);
-    expect(meta?.index).toBeLessThan(firstLoad);
-    expect(meta?.index).toBeLessThan(html.search(/<\/head>/i));
+    expect(pages.sort()).toStrictEqual(["popup.html", "sidepanel.html"]);
+    for (const page of pages) {
+      const html = get(name).all.get(page) ?? "";
+      const csp = tags(html, "meta").filter(({ attrs }) => attrs.get("http-equiv")?.toLowerCase() === "content-security-policy");
+      expect(csp).toHaveLength(1);
+      const [meta] = csp;
+      expect(meta?.attrs.get("content")).toBe(B4);
+      const head = html.search(/<head\b/i);
+      const firstLoad = Math.min(...["script", "link", "style", "base"].flatMap((tag) => tags(html, tag).map(({ index }) => index)));
+      expect(head).toBeGreaterThanOrEqual(0);
+      expect(meta?.index).toBeGreaterThan(head);
+      expect(meta?.index).toBeLessThan(firstLoad);
+      expect(meta?.index).toBeLessThan(html.search(/<\/head>/i));
+    }
   });
 
-  test.each(["fechado", "completo"] as const)("build %s: o fecho do painel tem o chunk do sidepanel, não tem o background.js e, com ele, cobre todo .js do artefato", (name) => {
-    const closure = panelClosure(get(name).all, "sidepanel.html");
+  test.each(["fechado", "completo"] as const)("build %s: o fecho das duas páginas tem o chunk de cada uma, não tem o background.js e, com ele, cobre todo .js do artefato", (name) => {
+    const closure = pagesClosure(get(name).all);
     const js = (paths: Iterable<string>) => [...paths].filter((path) => path.endsWith(".js")).sort();
-    expect(js(closure).some((path) => /^chunks\/sidepanel-[\w-]+\.js$/.test(path))).toBe(true);
+    for (const page of ["sidepanel", "popup"]) expect(js(closure).some((path) => path.startsWith(`chunks/${page}-`))).toBe(true);
     expect(closure.has("background.js")).toBe(false);
     // Nenhum .js fora do SW e do painel: um chunk novo, que ninguém carrega, pede revisão deste teste.
     expect([...js(closure), "background.js"].sort()).toStrictEqual(js(get(name).all.keys()));
   });
 
   test.each(["fechado", "completo"] as const)("build %s: nenhum arquivo do fecho tem identity, storage.session, rota de auth ou a origem do Supabase", (name) => {
-    const closure = panelClosure(get(name).all, "sidepanel.html");
+    const closure = pagesClosure(get(name).all);
     expect(closure.size).toBeGreaterThan(1);
     for (const path of closure) {
       const text = get(name).all.get(path) ?? "";
@@ -348,9 +354,12 @@ describe("Service Worker gerado", () => {
     expect(get(name).background).not.toMatch(/\bonfetch\s*=/);
   });
 
-  test("força openPanelOnActionClick: false e abre o painel no clique", () => {
+  test("força openPanelOnActionClick: false; só o popup abre o painel, no clique do botão", () => {
     expect(get("completo").background).toMatch(/setPanelBehavior\(\{openPanelOnActionClick:!1\}\)/);
-    expect(get("completo").background).toContain("sidePanel.open(");
+    expect(get("completo").background).not.toContain("sidePanel.open(");
+    expect(get("completo").background).not.toContain("onClicked");
+    const popup = [...panelClosure(get("completo").all, "popup.html")].map((path) => get("completo").all.get(path) ?? "").join("");
+    expect(popup).toContain("sidePanel.open(");
   });
 
   test.each(["fechado", "completo"] as const)("build %s: sem eval nem código remoto", (name) => {
@@ -465,7 +474,7 @@ describe("pacote da loja (store/store-package.ts) sobre o build de produção", 
     const first = pack("completo", "loja-1.zip");
     const second = pack("completo", "loja-2.zip");
     expect(first).toMatchObject({ code: 0 });
-    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}, listagem l1$/)]);
+    expect(first.lines).toEqual([expect.stringMatching(/^pacote da loja: \d+ arquivos, sha256 [0-9a-f]{64}, listagem l2$/)]);
     expect(second.lines).toEqual(first.lines);
     expect(readFileSync(join(work, "loja-1.zip")).equals(readFileSync(join(work, "loja-2.zip")))).toBe(true);
     // O manifesto de origem tem a key (o ID de dev); o da loja não.

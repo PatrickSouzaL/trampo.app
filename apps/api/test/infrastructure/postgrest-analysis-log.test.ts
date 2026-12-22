@@ -10,6 +10,7 @@ import { ANALYSES_INSERT_COLUMNS, createSupabaseAnalysisLog } from "../../src/in
 import { createPostgrestUserClient } from "../../src/infrastructure/supabase/postgrest-user-client.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "../support/socket-deadlines.js";
 import { startFakePostgrest, type FakePostgrest } from "./fakes/fake-postgrest.js";
+import { IDENTITY, IDENTITY_COLUMNS } from "../support/identity-fixtures.js";
 
 const PUBLISHABLE = "sb_publishable_AbC123-teste_xyz";
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJh";
@@ -20,6 +21,7 @@ const ENTRY: AnalysisLogEntry = {
   decisionPath: "fallback_deterministico",
   verdict: "neutro",
   score: 55,
+  ...IDENTITY,
 };
 
 let postgrest: FakePostgrest;
@@ -36,8 +38,8 @@ const log = () =>
   createSupabaseAnalysisLog({ client: createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS }) });
 
 describe("SupabaseAnalysisLog (ADR-031 D1)", () => {
-  test("as colunas são as 5 da linha mínima, congeladas", () => {
-    expect(ANALYSES_INSERT_COLUMNS).toEqual(["id", "user_id", "decision_path", "verdict", "score"]);
+  test("as colunas são as 5 da linha mínima e as 4 do ADR-037, congeladas", () => {
+    expect(ANALYSES_INSERT_COLUMNS).toEqual(["id", "user_id", "decision_path", "verdict", "score", "score_detail", "job_company", "job_title", "job_url"]);
     expect(Object.isFrozen(ANALYSES_INSERT_COLUMNS)).toBe(true);
   });
 
@@ -54,10 +56,11 @@ describe("SupabaseAnalysisLog (ADR-031 D1)", () => {
       decision_path: "fallback_deterministico",
       verdict: "neutro",
       score: 55,
+      ...IDENTITY_COLUMNS,
     });
   });
 
-  test("a entrada com chave a mais não leva nada além das 5 colunas", async () => {
+  test("a entrada com chave a mais não leva nada além das 9 colunas", async () => {
     const entry = { ...ENTRY, requestId: "CANARIO-REQUEST", text: "CANARIO-TEXTO" } as AnalysisLogEntry;
     await log().append(SUBJECT, entry);
     expect(postgrest.requests[0]?.body).not.toContain("CANARIO");

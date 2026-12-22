@@ -187,7 +187,10 @@ describe("auditStoreListing: a listagem da loja contra o manifesto", () => {
   test("a listagem versionada do repositório é conforme e cobre as 5 permissões, na ordem da página", () => {
     const real = listing();
     expect(auditStoreListing(real, MANIFEST)).toEqual([]);
-    expect(real["versao"]).toBe("l1");
+    expect(real["versao"]).toBe("l2");
+    // ADR-037 §4, condição 9: a empresa e a página da vaga só com o aceite, o prazo e o que apaga.
+    expect(real["dadosDaVaga"]).toMatch(/^Só se o usuário ligar, no portal, o histórico e também/);
+    expect(real["dadosDaVaga"]).toMatch(/sem parâmetros de rastreamento.*90 dias.*apagados na hora/);
     expect(Object.keys(justifications(real))).toEqual(["activeTab", "scripting", "sidePanel", "storage", "identity"]);
     expect(Object.keys(real)).toEqual([...LISTING_KEYS]);
     expect(LISTING_TEXT_MAX).toBe(1_000);
@@ -232,8 +235,9 @@ describe("auditStoreListing: a listagem da loja contra o manifesto", () => {
   ])("um texto com %s derruba o campo", (_label, text) => {
     const bad = listing();
     bad["usoLimitado"] = text;
+    bad["dadosDaVaga"] = text;
     justifications(bad)["storage"] = text;
-    expect(auditStoreListing(bad, MANIFEST)).toEqual(["listagem_texto:usoLimitado", "listagem_texto:permissoes.storage"]);
+    expect(auditStoreListing(bad, MANIFEST)).toEqual(["listagem_texto:dadosDaVaga", "listagem_texto:usoLimitado", "listagem_texto:permissoes.storage"]);
   });
 
   test("no teto exato o texto passa", () => {
@@ -264,7 +268,7 @@ describe("runStorePackage e o executável", () => {
     const zipPath = join(work, "ok.zip");
     const result = run([build("ok", MANIFEST), zipPath]);
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l1$/)]);
+    expect(result.lines).toEqual([expect.stringMatching(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l2$/)]);
     const manifest = JSON.parse(readZip(readFileSync(zipPath)).get("manifest.json")?.bytes.toString("utf8") ?? "") as Record<string, unknown>;
     expect(manifest).toEqual(storeManifest(MANIFEST));
   });
@@ -308,7 +312,7 @@ describe("runStorePackage e o executável", () => {
     const script = fileURLToPath(new URL("../store/build-loja.ts", import.meta.url));
     const zipPath = join(work, "cli.zip");
     const output = execFileSync(process.execPath, [script, build("cli", MANIFEST), zipPath], { encoding: "utf8" });
-    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l1\n$/);
+    expect(output).toMatch(/^pacote da loja: 7 arquivos, sha256 [0-9a-f]{64}, listagem l2\n$/);
     expect(readZip(readFileSync(zipPath)).size).toBe(7);
   });
 });

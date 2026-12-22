@@ -26,6 +26,8 @@ export const EXPECTED_SETTINGS_TABLE = Object.freeze({
     { name: "user_id", type: "uuid", nullable: "NO", default: null },
     { name: "analysis_history", type: "boolean", nullable: "NO", default: "false" },
     { name: "updated_at", type: "timestamp with time zone", nullable: "NO", default: "now()" },
+    // ADR-037 fatia 2 (sessão 57): o aceite da identificação da vaga (D-37-3 A), desligado por padrão.
+    { name: "job_identity", type: "boolean", nullable: "NO", default: "false" },
   ],
   rls: { on: true, force: true },
   // Pelo nome da restrição: `user_settings_pkey` e depois `user_settings_user_id_fkey`.

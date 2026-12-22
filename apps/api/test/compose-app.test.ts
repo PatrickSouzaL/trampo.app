@@ -19,6 +19,8 @@ import {
   ProviderChainConfigError,
   RouterConfigError,
 } from "../src/application/index.js";
+import { AppliedImportanceSchema, DimensionOutcomeSchema, ScoreDimensionSchema } from "@trampo/contracts/analysis-report";
+import { JOB_COMPANY_MAX_CHARS, JOB_IDENTITY_TITLE_MAX_CHARS } from "@trampo/contracts/limits";
 import { ACCOUNT_POSTGREST_CLIENT, NO_EXTRACTOR_PROMPT_VERSION, composeApp, type ComposedApp, type Environment } from "../src/composition/compose-app.js";
 import {
   composeProductionApp,
@@ -55,6 +57,7 @@ import { envelope, startFakeWorkersAi } from "./infrastructure/fakes/fake-worker
 import { nowSeconds, signToken, signingKey, supabaseClaims, type SigningKey } from "./infrastructure/jwks-fixture.js";
 import { GOTRUE_CANARIES, startFakeGotrue, type FakeGotrue } from "./support/fake-gotrue.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "./support/socket-deadlines.js";
+import { NO_IDENTITY } from "./support/identity-fixtures.js";
 
 const PUBLISHABLE = "sb_publishable_boot-teste";
 const UPSTASH_TOKEN = "AXyz_token-de-boot.123";
@@ -621,8 +624,18 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
   const feedbackRow = (owner: string) => ({ analysis_id: ANALYSIS_ID, user_id: owner, agreement: "concordo", reason: null, updated_at: "2026-11-15T12:30:00+00:00" });
 
   test("o cliente da conta fica logo abaixo do prazo da exclusão e lê até 256 KiB por página (ADR-031 D5)", () => {
-    expect(ACCOUNT_POSTGREST_CLIENT).toEqual({ timeoutMs: 1_800, maxResponseBytes: 262_144 });
+    expect(ACCOUNT_POSTGREST_CLIENT).toEqual({ timeoutMs: 1_800, maxResponseBytes: 2_621_440 });
     expect(Object.isFrozen(ACCOUNT_POSTGREST_CLIENT)).toBe(true);
+    // A maior linha possível (ADR-037): 4 bytes por caractere, os 9 itens do resumo e o maior link, com os espaços do jsonb.
+    const longest = (options: readonly string[]): string => options.reduce((a, b) => (b.length > a.length ? b : a));
+    const row = {
+      ...analysisRow("0".repeat(36)),
+      score_detail: ScoreDimensionSchema.options.map((dimension) => ({ dimension, outcome: longest(DimensionOutcomeSchema.options), importance: longest(AppliedImportanceSchema.options) })),
+      job_company: "\u{1F600}".repeat(JOB_COMPANY_MAX_CHARS),
+      job_title: "\u{1F600}".repeat(JOB_IDENTITY_TITLE_MAX_CHARS),
+      job_url: `https://${"a".repeat(63)}.vagas.solides.com.br/vaga/${"9".repeat(20)}`,
+    };
+    expect(Buffer.byteLength(JSON.stringify(row, null, 1)) * 1_000).toBeLessThan(ACCOUNT_POSTGREST_CLIENT.maxResponseBytes);
   });
 
   test("F1-PORTAL-05: a exportação traz a identidade do GoTrue (Bearer do dono, nada do nome do IdP); o GoTrue fora derruba tudo (P-2, P-3)", async () => {
@@ -662,7 +675,7 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     const document = AccountExportSchema.parse(res.json());
     expect(document.criteria).toEqual(criteria({ salary: SALARY }));
-    expect(document.analyses).toEqual([{ id: ANALYSIS_ID, createdAt: "2026-11-15T12:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 }]);
+    expect(document.analyses).toEqual([{ id: ANALYSIS_ID, createdAt: "2026-11-15T12:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, ...NO_IDENTITY }]);
     expect(document.feedback).toEqual([{ analysisId: ANALYSIS_ID, agreement: "concordo", reason: null, updatedAt: "2026-11-15T12:30:00.000Z" }]);
     expect([document.analysesTruncated, document.feedbackTruncated]).toEqual([false, false]);
     // Três leituras, todas com a publishable e o Bearer do dono; nenhuma escrita.
@@ -708,7 +721,7 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     const put = async (enabled: boolean) =>
       instance.app.inject({ method: "PUT", url: "/v1/account/analysis-history", headers: { ...auth, "content-type": "application/json" }, payload: JSON.stringify({ enabled }) });
     // A leitura na classe `historico` (10 por minuto); ligar e desligar na `conta` (3 por minuto, a mais estrita).
-    expect((await read()).json()).toEqual({ analysisHistory: false });
+    expect((await read()).json()).toEqual({ analysisHistory: false, jobIdentity: false });
     const on = await put(true);
     expect([on.statusCode, on.headers["cache-control"]]).toEqual([204, "no-store"]);
     expect(postgrest.settings.get(OWNER)).toBe(true);
@@ -719,7 +732,7 @@ describe("rotas da conta (ADR-029 D3 a D5)", () => {
     expect(postgrest.analyses.map((row) => row.user_id)).toEqual([OTHER_OWNER]);
     expect(postgrest.settings.get(OWNER)).toBe(false);
     // Ler de novo depois de ligar e desligar (o HITL-050 §5: na `conta`, era a 4ª chamada e dava 429, "não lida").
-    for (let visit = 0; visit < 3; visit += 1) expect((await read()).json()).toEqual({ analysisHistory: false });
+    for (let visit = 0; visit < 3; visit += 1) expect((await read()).json()).toEqual({ analysisHistory: false, jobIdentity: false });
     // A gravação continua na `conta`: a 3ª passa (desligar é idempotente), a 4ª no mesmo minuto é 429.
     expect((await put(false)).statusCode).toBe(204);
     expect((await put(false)).statusCode).toBe(429);

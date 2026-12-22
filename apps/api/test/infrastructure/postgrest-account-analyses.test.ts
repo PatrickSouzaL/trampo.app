@@ -15,6 +15,7 @@ import { createPostgrestUserClient } from "../../src/infrastructure/supabase/pos
 import { systemClock } from "../../src/infrastructure/time/system-clock.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "../support/socket-deadlines.js";
 import { startFakePostgrest, type FakePostgrest, type OwnedRow } from "./fakes/fake-postgrest.js";
+import { NO_IDENTITY } from "../support/identity-fixtures.js";
 
 const PUBLISHABLE = "sb_publishable_AbC123-teste_xyz";
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJh";
@@ -80,7 +81,7 @@ describe("a página (H1, H3 e H4)", () => {
       found: true,
       rows: [
         {
-          analysis: { id: uuid(1), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 1 },
+          analysis: { id: uuid(1), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 1, ...NO_IDENTITY },
           feedback: null,
           cursor: { key: "2026-11-15T09:00:00.123456-03:00", id: uuid(1) },
         },

@@ -16,6 +16,7 @@ import {
 } from "../../src/infrastructure/supabase/postgrest-user-client.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "../support/socket-deadlines.js";
 import { startFakePostgrest, type FakePostgrest } from "./fakes/fake-postgrest.js";
+import { IDENTITY_COLUMNS } from "../support/identity-fixtures.js";
 
 const PUBLISHABLE = "sb_publishable_AbC123-teste_xyz";
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJh";
@@ -33,6 +34,7 @@ beforeEach(async () => {
   postgrest.sessions.set(TOKEN, USER);
   // A opção do histórico ligada (ADR-031 §7.2): sem ela, o gatilho recusa o insert com 412.
   postgrest.settings.set(USER, true);
+  postgrest.identity.set(USER, true);
   postgrest.rows.push(ROW);
   client = createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: HAPPY_PATH_TIMEOUT_MS });
   short = createPostgrestUserClient({ url: postgrest.url, publishableKey: PUBLISHABLE, timeoutMs: 300 });
@@ -631,9 +633,9 @@ describe("update: falha fechado, sem ler o corpo da resposta", () => {
 
 // ---------- insert (ADR-031 D1) ----------
 
-const INSERT_COLUMNS = ["id", "user_id", "decision_path", "verdict", "score"] as const;
+const INSERT_COLUMNS = ["id", "user_id", "decision_path", "verdict", "score", "score_detail", "job_company", "job_title", "job_url"] as const;
 const ANALYSIS_ID = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d";
-const INSERT_ROW = { id: ANALYSIS_ID, user_id: USER, decision_path: "extracao_llm", verdict: "recomendado", score: 72 };
+const INSERT_ROW = { id: ANALYSIS_ID, user_id: USER, decision_path: "extracao_llm", verdict: "recomendado", score: 72, ...IDENTITY_COLUMNS };
 const INSERT = { columns: INSERT_COLUMNS, row: INSERT_ROW } as const;
 
 const insert = (token = TOKEN, signal?: AbortSignal, write: Parameters<PostgrestUserClient["insert"]>[1] = INSERT) =>

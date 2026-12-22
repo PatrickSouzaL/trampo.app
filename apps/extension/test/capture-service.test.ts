@@ -16,11 +16,12 @@ const okFrames = (texto: string) => [
     frameId: 0,
     result: {
       ok: true,
-      versao: "ge1",
+      versao: "ge2",
       raiz: "main",
       texto,
       truncado: false,
       descartes: { naoTexto: 0, ruido: 0, naoRenderizado: 0, ariaHidden: 0, opacidade: 0, recorte: 0, visibilidade: 0, fonteMinuscula: 0, tamanhoZero: 0, foraDaTela: 0, cortado: 0, corDoFundo: 0 },
+      empresa: null,
     },
   },
 ];
@@ -66,9 +67,9 @@ describe("captureView", () => {
     expect(captureView(undefined)).toEqual({ estado: "ocioso" });
     expect(captureView({ estado: "lendo", tabId: 1 })).toEqual({ estado: "lendo" });
     expect(captureView({ estado: "falhou", tabId: null, motivo: "erro" })).toEqual({ estado: "falhou", motivo: "erro" });
-    const vaga = { tabId: 1, capturedAt: 0, platform: "generico" as const, extractorVersion: "ge1", text: "\u{1F600}".repeat(300), truncated: true };
+    const vaga = { tabId: 1, capturedAt: 0, platform: "generico" as const, extractorVersion: "ge2", text: "\u{1F600}".repeat(300), truncated: true, company: null, url: null };
     expect(captureView({ estado: "pronto", vaga })).toEqual({ estado: "pronto", origem: "pagina", caracteres: 300, truncado: true });
-    expect(captureView({ estado: "pronto", vaga: { ...vaga, platform: "texto_colado", tabId: null, truncated: false } })).toEqual({
+    expect(captureView({ estado: "pronto", vaga: { ...vaga, platform: "texto_colado", tabId: null, truncated: false, company: null, url: null } })).toEqual({
       estado: "pronto",
       origem: "texto_colado",
       caracteres: 300,
@@ -82,11 +83,11 @@ describe("createCaptureService", () => {
 
   test("a plataforma do clique chega ao extrator e à vaga guardada (ADR-023 D11)", async () => {
     const frames = okFrames(PAGE_TEXT);
-    const runExtractor = vi.fn<ExtractorRunner>(() => Promise.resolve([{ ...frames[0]!, result: { ...frames[0]!.result, versao: "li1", raiz: "plataforma" } }]));
+    const runExtractor = vi.fn<ExtractorRunner>(() => Promise.resolve([{ ...frames[0]!, result: { ...frames[0]!.result, versao: "li4", raiz: "plataforma" } }]));
     const { service, stored } = setup(runExtractor);
     await service.captureTab(4, "linkedin");
     expect(runExtractor).toHaveBeenCalledWith(4, "linkedin");
-    expect(await stored()).toMatchObject({ estado: "pronto", vaga: { tabId: 4, platform: "linkedin", extractorVersion: "li1" } });
+    expect(await stored()).toMatchObject({ estado: "pronto", vaga: { tabId: 4, platform: "linkedin", extractorVersion: "li4" } });
   });
 
   test("o painel ligado recebe o estado atual, depois lendo e pronto; o texto fica só no storage.session", async () => {
@@ -102,8 +103,12 @@ describe("createCaptureService", () => {
     expect(JSON.stringify(p.received)).not.toContain(SECRET);
     expect(await stored()).toEqual({
       estado: "pronto",
-      vaga: { tabId: 9, capturedAt: 100, platform: "generico", extractorVersion: "ge1", text: PAGE_TEXT, truncated: false },
+      vaga: { tabId: 9, capturedAt: 100, platform: "generico", extractorVersion: "ge2", text: PAGE_TEXT, truncated: false, company: null, url: null },
     });
+    // ADR-037 D4: o link canônico que o clique deu fica na vaga guardada, e nunca vai ao painel.
+    await service.captureTab(9, "gupy", "https://empresa.gupy.io/jobs/1");
+    expect(await stored()).toMatchObject({ vaga: { url: "https://empresa.gupy.io/jobs/1" } });
+    expect(JSON.stringify(p.received)).not.toContain("gupy.io");
     expect(logFailure).not.toHaveBeenCalled();
     // eslint-disable-next-line no-restricted-syntax -- só leitura no fake, para provar que local ficou vazio
     expect(await fakeBrowser.storage.local.get(null)).toEqual({});
@@ -140,12 +145,56 @@ describe("createCaptureService", () => {
     expect(p.received.filter((m) => m.kind === "captura" && m.captura.estado === "pronto")).toHaveLength(1);
   });
 
+  // ADR-025 §6.10: o popup fecha a cada clique fora dele, e reabrir na mesma vaga não pode apagar o resultado.
+  test("a mesma aba com o mesmo texto: nada muda (nem o painel, nem a análise); outro texto é outra vaga", async () => {
+    const onChange = vi.fn();
+    let texto = PAGE_TEXT;
+    const store = sessionStore(CAPTURE_STORAGE_KEY, CaptureStateSchema);
+    const service = createCaptureService({ store, runExtractor: () => Promise.resolve(okFrames(texto)), now: () => 1, logFailure: vi.fn(), onChange });
+    const p = fakePort();
+    await service.attach(p.port);
+    await service.captureTab(9, "generico");
+    onChange.mockClear();
+    p.received.length = 0;
+    await service.captureTab(9, "generico");
+    expect([onChange.mock.calls.length, p.received]).toEqual([0, []]);
+    texto = `outra ${"d".repeat(250)}`;
+    await service.captureTab(9, "generico");
+    // Sem o "lendo" no meio: a vaga desta aba só sai da tela quando a leitura nova é outra.
+    expect(views(p.received)).toEqual([{ estado: "pronto", origem: "pagina", caracteres: texto.length, truncado: false }]);
+    expect(onChange).toHaveBeenCalledOnce();
+    // Outra aba com o mesmo texto é outra captura, com o "lendo".
+    await service.captureTab(10, "generico");
+    expect(views(p.received).slice(1).map((view) => ("estado" in view ? view.estado : null))).toEqual(["lendo", "pronto"]);
+    // O mesmo texto por outro extrator (a página foi para outra plataforma) também é outra.
+    await service.captureTab(10, "gupy");
+    expect(await store.get()).toMatchObject({ vaga: { platform: "gupy" } });
+  });
+
+  test("a mesma aba que deixou de ser legível: a falha aparece, e a vaga antiga sai", async () => {
+    let frames: unknown = okFrames(PAGE_TEXT);
+    const { service, stored } = setup(() => Promise.resolve(frames));
+    await service.captureTab(9, "generico");
+    frames = [];
+    await service.captureTab(9, "generico");
+    expect(await stored()).toEqual({ estado: "falhou", tabId: 9, motivo: "erro" });
+  });
+
+  test("dois cliques no mesmo instante: o primeiro desiste antes de ler", async () => {
+    const runExtractor = vi.fn(() => Promise.resolve(okFrames(PAGE_TEXT)));
+    const { service } = setup(runExtractor);
+    await Promise.all([service.captureTab(1, "generico"), service.captureTab(2, "generico")]);
+    expect(runExtractor).toHaveBeenCalledOnce();
+  });
+
   test("texto colado vira a vaga atual, sem aba, e passa à frente de uma leitura em curso", async () => {
     const pending = deferred<unknown>();
-    const { service, stored } = setup(() => pending.promise);
+    const extractor = vi.fn(() => pending.promise);
+    const { service, stored } = setup(extractor);
     const p = fakePort();
     await service.attach(p.port);
     const reading = service.captureTab(3, "generico");
+    await vi.waitFor(() => expect(extractor).toHaveBeenCalledOnce());
     await service.paste(`  ${"colado ".repeat(40)}\u0000`);
     pending.resolve(okFrames(PAGE_TEXT));
     await reading;

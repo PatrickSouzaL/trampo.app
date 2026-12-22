@@ -143,6 +143,12 @@ export const HTTP_BODY_MAX_BYTES = 65_536;
 
 export const JOB_TITLE_MAX_CHARS = 200;
 
+/** A empresa da vaga no histórico, lida do DOM (ADR-037 D2), em code points. O banco confere o mesmo teto. */
+export const JOB_COMPANY_MAX_CHARS = 120;
+
+/** O cargo da vaga no histórico, o `title` do relatório (ADR-037 D3), em code points. O banco confere o mesmo teto. */
+export const JOB_IDENTITY_TITLE_MAX_CHARS = 160;
+
 /** Teto numérico para salários (anti-absurdo; JSON não carrega Infinity, mas carrega 1e308). */
 export const SALARY_MAX = 10_000_000;
 
@@ -185,7 +191,7 @@ export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 
-/** `bodyLimit` do `PUT /v1/account/analysis-history` (ADR-031 §7.2 D6.5): o corpo é um booleano só. */
+/** `bodyLimit` do `PUT` das duas opções da conta (o histórico, ADR-031 §7.2 D6.5; a identificação, ADR-037): um booleano só. */
 export const ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES = 64;
 
 /**
@@ -843,6 +849,7 @@ export type AnalysisReport = z.infer<typeof AnalysisReportSchema>;
 import { z } from 'zod';
 import { AnalysisReportSchema } from './analysis-report.js';
 import { PlatformSchema } from './enums.js';
+import { JobIdentitySchema } from './job-identity.js';
 import { JOB_TEXT_MAX_CHARS, JOB_TEXT_MIN_CHARS, JOB_TITLE_MAX_CHARS } from './limits.js';
 import { VersionTagSchema, safeText, truncateCodePoints } from './primitives.js';
 
@@ -865,8 +872,9 @@ export const JobTextSchema = z
 export const ANALYZE_REQUEST_SCHEMA_VERSION = 1 as const;
 
 /**
- * POST /v1/analyze (extensão -> API). Minimização: NÃO trafega URL da página
- * (sem histórico de navegação, sem superfície de SSRF) nem dado de perfil.
+ * POST /v1/analyze (extensão -> API). Minimização: NÃO trafega URL crua da página
+ * (sem superfície de SSRF; a API nunca busca a URL) nem dado de perfil. A `identificacao`
+ * (ADR-037) só vai com o histórico ligado na versão nova do aceite (SR-35), já canônica.
  * Sem `userId`: o usuário vem do JWT.
  */
 export const AnalyzeJobRequestSchema = z.strictObject({
@@ -887,6 +895,8 @@ export const AnalyzeJobRequestSchema = z.strictObject({
   }),
   /** "aprofundada" ignora o curto-circuito da Camada 1 (botão "Reanalisar com IA"). */
   mode: z.enum(['auto', 'aprofundada']),
+  /** A empresa e a URL canônica para o histórico (ADR-037 D5). Opcional: a extensão só a manda na fatia 4. */
+  identificacao: JobIdentitySchema.optional(),
 });
 export type AnalyzeJobRequestInput = z.input<typeof AnalyzeJobRequestSchema>;
 export type AnalyzeJobRequest = z.output<typeof AnalyzeJobRequestSchema>;
@@ -1068,6 +1078,7 @@ export * from './analysis-report.js';
 export * from './api.js';
 export * from './auth.js';
 export * from './account.js';
+export * from './job-identity.js';
 ```
 
 ### 4.10 `account.ts`: exportar e excluir a conta (ADR-029 D10)
@@ -1075,6 +1086,7 @@ export * from './account.js';
 ```ts
 import { z } from 'zod';
 import { DecisionPathSchema, VerdictSchema } from './analysis-report.js';
+import { JobCompanySchema, JobIdentityTitleSchema, JobUrlSchema, ScoreDetailSchema } from './job-identity.js';
 import { ACCOUNT_ANALYSES_PAGE_ROWS, ACCOUNT_EXPORT_MAX_ROWS } from './limits.js';
 import { uniqueArray } from './primitives.js';
 import { UserCriteriaSchema } from './user-criteria.js';
@@ -1094,15 +1106,20 @@ export const ACCOUNT_ROUTES = Object.freeze({
   settings: '/v1/account/settings',
   /** PUT: liga ou desliga o histórico das análises; desligar apaga o histórico (D6.2). */
   analysisHistory: '/v1/account/analysis-history',
+  /** PUT: liga ou desliga guardar o cargo, a empresa e o link; desligar apaga os já guardados (ADR-037 D-37-3 A). */
+  jobIdentity: '/v1/account/job-identity',
   /** GET: uma página do histórico das análises, da mais nova para a mais velha (ADR-031 §7.9). */
   analyses: '/v1/account/analyses',
 } as const);
 
 /**
  * GET /v1/account/settings (ADR-031 §7.2 D6.5), validado na saída. `analysisHistory` é o consentimento do histórico
- * das análises: falso até o usuário ligar (sem linha no banco = desligado).
+ * das análises: falso até o usuário ligar (sem linha no banco = desligado). `jobIdentity` é o aceite novo, o do cargo, da
+ * empresa e do link (ADR-037 D-37-3 A): nunca ligado sem o histórico. O padrão falso só vale na leitura da API de antes.
  */
-export const AccountSettingsSchema = z.strictObject({ analysisHistory: z.boolean() });
+export const AccountSettingsSchema = z
+  .strictObject({ analysisHistory: z.boolean(), jobIdentity: z.boolean().default(false) })
+  .refine((settings) => settings.analysisHistory || !settings.jobIdentity, { error: 'identificacao_sem_historico' });
 export type AccountSettings = z.infer<typeof AccountSettingsSchema>;
 
 /** PUT /v1/account/analysis-history. Sem alvo no corpo: a opção é sempre a do JWT. */
@@ -1115,6 +1132,10 @@ export type AnalysisHistoryRequest = z.infer<typeof AnalysisHistoryRequestSchema
  */
 export const AnalysisHistoryResultSchema = z.enum(['ligado', 'desligado']);
 export type AnalysisHistoryResult = z.infer<typeof AnalysisHistoryResultSchema>;
+
+/** PUT /v1/account/job-identity (ADR-037 D-37-3 A). Sem alvo no corpo: o aceite é sempre o do JWT. */
+export const JobIdentityConsentRequestSchema = z.strictObject({ enabled: z.boolean() });
+export type JobIdentityConsentRequest = z.infer<typeof JobIdentityConsentRequestSchema>;
 
 /** A frase que o usuário digita no portal e que a API exige no corpo: um POST vazio ou de outra rota não apaga nada. */
 export const ACCOUNT_DELETE_CONFIRMATION = 'excluir minha conta' as const;
@@ -1133,13 +1154,28 @@ export type AccountDeleteRequest = z.infer<typeof AccountDeleteRequestSchema>;
 export const AccountDeleteResultSchema = z.enum(['excluida', 'ja_excluida', 'login_antigo']);
 export type AccountDeleteResult = z.infer<typeof AccountDeleteResultSchema>;
 
-/** Uma linha de `analyses` na exportação: o registro mínimo (sem texto, título nem empresa da vaga) e sem o dono. */
+/**
+ * O resumo da nota e a identificação (ADR-037, fatia 3). O `null` é explícito em toda saída da API. O padrão só vale na
+ * leitura: o portal novo lê a API de antes (sem os campos) entre o merge e a aprovação do deploy dela.
+ */
+const IDENTITY_FIELDS = {
+  scoreDetail: ScoreDetailSchema.nullable().default(null),
+  jobCompany: JobCompanySchema.nullable().default(null),
+  jobTitle: JobIdentityTitleSchema.nullable().default(null),
+  jobUrl: JobUrlSchema.nullable().default(null),
+};
+
+/**
+ * Uma linha de `analyses` na exportação: o registro mínimo, sem o texto da vaga e sem o dono; o resumo da nota, a
+ * empresa, o cargo e a URL canônica só com o aceite da identificação (ADR-037).
+ */
 export const ExportedAnalysisSchema = z.strictObject({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
   decisionPath: DecisionPathSchema,
   verdict: VerdictSchema,
   score: z.int().min(0).max(100),
+  ...IDENTITY_FIELDS,
 });
 export type ExportedAnalysis = z.infer<typeof ExportedAnalysisSchema>;
 
@@ -1199,7 +1235,10 @@ export const AccountAnalysesCursorSchema = z.string().regex(/^[A-Za-z0-9_-]{1,16
 export const AccountAnalysesQuerySchema = z.strictObject({ cursor: AccountAnalysesCursorSchema.optional() });
 export type AccountAnalysesQuery = z.infer<typeof AccountAnalysesQuerySchema>;
 
-/** Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto, o título nem a empresa. */
+/**
+ * Um item do histórico: o registro mínimo da análise e a avaliação já dada. Nunca o texto da vaga; o resumo da nota
+ * (só enums), a empresa, o cargo e a URL canônica só com o aceite da identificação (ADR-037, SR-35).
+ */
 export const AccountAnalysisItemSchema = z.strictObject({
   id: z.uuid(),
   createdAt: z.iso.datetime(),
@@ -1212,6 +1251,7 @@ export const AccountAnalysisItemSchema = z.strictObject({
       reason: z.enum(['nota_alta_demais', 'nota_baixa_demais', 'fato_extraido_errado', 'veredito_errado', 'outro']).nullable(),
     })
     .nullable(),
+  ...IDENTITY_FIELDS,
 });
 export type AccountAnalysisItem = z.infer<typeof AccountAnalysisItemSchema>;
 
@@ -1230,6 +1270,95 @@ export const AccountAnalysesPageSchema = z
   .refine((page) => page.analysisHistory || (page.analyses.length === 0 && page.nextCursor === null))
   .refine((page) => page.nextCursor === null || page.analyses.length === ACCOUNT_ANALYSES_PAGE_ROWS);
 export type AccountAnalysesPage = z.infer<typeof AccountAnalysesPageSchema>;
+```
+
+### 4.11 `job-identity.ts`
+
+```ts
+import { z } from 'zod';
+
+import { AppliedImportanceSchema, DimensionOutcomeSchema, ScoreDimensionSchema } from './analysis-report.js';
+import { JOB_COMPANY_MAX_CHARS, JOB_IDENTITY_TITLE_MAX_CHARS } from './limits.js';
+import { containsUrlLike, INVISIBLE_OR_CONTROL } from './primitives.js';
+
+/**
+ * O resumo da nota e a identificação da vaga no histórico (ADR-037, aceito no HITL-068; T73 e SR-35). O contrato é a
+ * 2ª das três conferências (o cliente, a borda e o banco): só valida, nunca transforma, para o valor que passa aqui ser
+ * exatamente o que o `check` do banco confere. Todo valor aceito aqui o banco também aceita.
+ */
+
+/** Qualquer espaço que não seja o U+0020 (tabulação, quebra de linha, o não separável): o nome é uma linha só. */
+const OTHER_WHITESPACE = /[^\S ]/u;
+const DOUBLE_SPACE = / {2}/;
+/** `<`, `>` e `@`: marcação e canal de contato (o e-mail) nunca entram no nome. */
+const FORBIDDEN_CHARS = /[<>@]/;
+/** Oito dígitos ou mais no total: o telefone e o documento (CPF, CNPJ) ficam de fora, como as máscaras do `n1`. */
+const MANY_DIGITS = /(?:\d\D*){8}/u;
+
+function jobIdentityText(max: number) {
+  return z
+    .string()
+    .min(1)
+    .refine((s) => [...s].length <= max, { error: 'texto_longo_demais' })
+    .refine((s) => s.trim() === s && !OTHER_WHITESPACE.test(s) && !DOUBLE_SPACE.test(s), { error: 'espaco_fora_da_forma' })
+    .refine((s) => s.normalize('NFKC') === s, { error: 'fora_do_nfkc' })
+    .refine((s) => !INVISIBLE_OR_CONTROL.test(s) && !FORBIDDEN_CHARS.test(s), { error: 'caractere_proibido' })
+    .refine((s) => !containsUrlLike(s), { error: 'url_proibida' })
+    .refine((s) => !MANY_DIGITS.test(s), { error: 'numero_de_contato_ou_documento' });
+}
+
+/** A empresa lida do DOM por seletor fixo (D2): até 120 code points. */
+export const JobCompanySchema = jobIdentityText(JOB_COMPANY_MAX_CHARS);
+
+/** O cargo, o `title` do relatório (D3, D-37-1 A): até 160 code points. */
+export const JobIdentityTitleSchema = jobIdentityText(JOB_IDENTITY_TITLE_MAX_CHARS);
+
+/** O subdomínio da empresa nas plataformas com subdomínio: 1 a 63 caracteres, sem hífen nas pontas. */
+const SUBDOMAIN = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+
+/**
+ * As formas canônicas da vaga (D4 com o D-37-2 A), uma por plataforma com extrator dedicado. O padrão é exato, então
+ * não cabe usuário, porta, *query*, fragmento nem redirecionador, e o tamanho fica limitado pela própria forma. As
+ * mesmas três expressões estão na função `public.job_url_valid` do banco.
+ */
+export const JOB_URL_PATTERNS = Object.freeze({
+  linkedin: /^https:\/\/www\.linkedin\.com\/jobs\/view\/[0-9]{1,20}\/$/,
+  gupy: new RegExp(`^https://${SUBDOMAIN}\\.gupy\\.io/jobs/[0-9]{1,20}$`),
+  // O portal de vagas da Sólides não tem subdomínio (as 4 páginas reais); a página da empresa pode ter.
+  solides: new RegExp(`^https://(?:${SUBDOMAIN}\\.)?vagas\\.solides\\.com\\.br/vaga/[0-9]{1,20}$`),
+});
+
+export const JobUrlSchema = z.string().refine((s) => Object.values(JOB_URL_PATTERNS).some((pattern) => pattern.test(s)), {
+  error: 'url_fora_da_forma_canonica',
+});
+
+/** Uma linha do resumo da nota (D1): só os três enums do relatório, nenhum texto nem número da vaga. */
+export const ScoreDetailEntrySchema = z.strictObject({
+  dimension: ScoreDimensionSchema,
+  outcome: DimensionOutcomeSchema,
+  importance: AppliedImportanceSchema,
+});
+export type ScoreDetailEntry = z.infer<typeof ScoreDetailEntrySchema>;
+
+/**
+ * O resumo: uma linha por dimensão, no mínimo uma. O teto (o tamanho do enum, 9) vem da unicidade com o enum fechado,
+ * sem um `max` redundante (o mutante dele sobreviveria; o teste prova o teto como propriedade).
+ */
+export const ScoreDetailSchema = z
+  .array(ScoreDetailEntrySchema)
+  .min(1)
+  .refine((entries) => new Set(entries.map((entry) => entry.dimension)).size === entries.length, { error: 'dimensao_duplicada' });
+export type ScoreDetail = z.infer<typeof ScoreDetailSchema>;
+
+/**
+ * O que a extensão manda no pedido (D5), só com o histórico ligado na versão nova do aceite (SR-35): a empresa e a URL
+ * canônica, cada uma nula quando a extração falha. O cargo não viaja (a API o tira do relatório, D-37-1 A).
+ */
+export const JobIdentitySchema = z.strictObject({
+  empresa: JobCompanySchema.nullable(),
+  url: JobUrlSchema.nullable(),
+});
+export type JobIdentity = z.infer<typeof JobIdentitySchema>;
 ```
 
 ---

@@ -365,6 +365,12 @@ function reduceMessage(state: PanelState, message: WorkerToPanel): PanelState {
       const terminal = message.event.type !== "stage";
       return { ...state, analise: reduceStream(message.event), enviandoDesde: terminal ? null : state.enviandoDesde, pendente: terminal ? null : state.pendente };
     }
+    case "relatorio":
+      // O relatório que já existia quando a porta abriu (§6.10). Nunca passa por cima de um pedido ou de uma análise em
+      // curso. O mesmo da tela não é mais herdado: esta porta o recebeu, e a avaliação dela vale (D29 e D38).
+      if (state.enviandoDesde !== null || state.captura.estado !== "pronto" || state.analise.estado === "andamento") return state;
+      if (state.analise.estado === "concluida" && state.analise.report.analysisId === message.report.analysisId) return { ...state, herdada: false };
+      return { ...state, analise: { estado: "concluida", report: message.report } };
     case "avaliacao":
       // Só vale para a avaliação em curso do relatório na tela; a resposta atrasada de outro relatório é ignorada.
       if (state.avaliacao.estado !== "enviando" || state.analise.estado !== "concluida" || state.analise.report.analysisId !== message.analysisId) return state;

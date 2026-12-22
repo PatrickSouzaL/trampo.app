@@ -9,7 +9,11 @@
 // e a versão do prompt) vai ao Upstash num prazo próprio; a falha dela nunca muda o resultado nem a telemetria.
 // A invalidação do cache (ADR-015, emenda da sessão 43; F1-OBS-02): depois da meta, nos caminhos com fatos de LLM, a
 // ligação da análise ao sha256 do texto da vaga, por 24 h, num prazo próprio e com a mesma regra de falha.
+// O resumo da nota e a identificação da vaga (ADR-037, fatia 3): o resumo sai só do `breakdown` que o servidor compôs, e
+// o cargo só do título do relatório (D-37-1 A); do pedido vêm só a empresa e a URL canônica, já validadas na borda. O
+// que não cabe na forma do contrato vira `null`, nunca derruba a linha.
 import type { AnalysisReport } from "@trampo/contracts";
+import { type JobIdentity, JobIdentityTitleSchema, type ScoreDetail, ScoreDetailSchema } from "@trampo/contracts/job-identity";
 
 import {
   ANALYSIS_LOG_OUTCOMES,
@@ -50,16 +54,37 @@ function outcomeOf(value: unknown): AnalysisLogOutcome {
 }
 
 /** A porta é de outra camada: só a palavra `ligado` deixa gravar. */
-async function attempt(log: AnalysisLog, subject: AnalysisLogSubject, report: AnalysisReport, signal: AbortSignal): Promise<AnalysisLogOutcome> {
+async function attempt(log: AnalysisLog, subject: AnalysisLogSubject, report: AnalysisReport, identity: JobIdentity | null, signal: AbortSignal): Promise<AnalysisLogOutcome> {
   const consent: AnalysisConsent = await log.consent(subject, signal);
   if (consent === "desligado") return "sem_consentimento";
   if (consent !== "ligado") return "indisponivel";
-  return outcomeOf(await log.append(subject, entryOf(report), signal));
+  return outcomeOf(await log.append(subject, entryOf(report, identity), signal));
 }
 
-/** Só os quatro campos da linha mínima saem do relatório (condição 1 do ADR-031 §3). */
-function entryOf(report: AnalysisReport): AnalysisLogEntry {
-  return { analysisId: report.analysisId, decisionPath: report.decisionPath, verdict: report.verdict, score: report.score };
+/** O resumo da nota: de cada linha do `breakdown` do servidor, só os três enums (ADR-037 D1). Nem peso, nem texto. */
+function scoreDetailOf(report: AnalysisReport): ScoreDetail | null {
+  const parsed = ScoreDetailSchema.safeParse(report.breakdown.map(({ dimension, outcome, importance }) => ({ dimension, outcome, importance })));
+  return parsed.success ? parsed.data : null;
+}
+
+/** O cargo: o título do relatório numa linha só, em NFKC; o que ainda sai da forma do contrato vira `null` (D3). */
+function jobTitleOf(report: AnalysisReport): string | null {
+  const parsed = JobIdentityTitleSchema.safeParse(report.facts.title?.normalize("NFKC").replace(/\s+/gu, " ").trim());
+  return parsed.success ? parsed.data : null;
+}
+
+/** Só os campos da linha mínima e os do ADR-037 saem do relatório; do pedido, só a empresa e a URL. */
+function entryOf(report: AnalysisReport, identity: JobIdentity | null): AnalysisLogEntry {
+  return {
+    analysisId: report.analysisId,
+    decisionPath: report.decisionPath,
+    verdict: report.verdict,
+    score: report.score,
+    scoreDetail: scoreDetailOf(report),
+    jobCompany: identity?.empresa ?? null,
+    jobTitle: jobTitleOf(report),
+    jobUrl: identity?.url ?? null,
+  };
 }
 
 export class AnalysisRecorder {
@@ -71,14 +96,15 @@ export class AnalysisRecorder {
 
   /**
    * Nunca rejeita: devolve o resultado (o que não chegou a gravar é `indisponivel`). O `textHash` é o sha256 do texto
-   * normalizado que o AnalyzeJob entregou nos caminhos com fatos de LLM (F1-OBS-02); sem ele, nenhuma ligação.
+   * normalizado que o AnalyzeJob entregou nos caminhos com fatos de LLM (F1-OBS-02); sem ele, nenhuma ligação. A
+   * `identity` é a do pedido (ADR-037 D5): `null` quando a extensão não a mandou.
    */
-  async record(subject: AnalysisLogSubject, report: AnalysisReport, textHash: string | null = null): Promise<AnalysisLogOutcome> {
+  async record(subject: AnalysisLogSubject, report: AnalysisReport, textHash: string | null = null, identity: JobIdentity | null = null): Promise<AnalysisLogOutcome> {
     const { log, clock, telemetry } = this.#deps;
     const outcome = await withDeadline(
       clock,
       ANALYSIS_RECORDER_POLICY.timeoutMs,
-      (signal) => attempt(log, subject, report, signal),
+      (signal) => attempt(log, subject, report, identity, signal),
       "indisponivel" as AnalysisLogOutcome,
     );
     try {

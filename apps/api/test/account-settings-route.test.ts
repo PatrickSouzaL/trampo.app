@@ -27,7 +27,7 @@ import {
 import { systemClock } from "../src/infrastructure/time/system-clock.js";
 import { buildApp } from "../src/presentation/build-app.js";
 import { LOG_ALLOWLIST, LOG_MESSAGES } from "../src/presentation/logging/log-policy.js";
-import { createAccountSettingsHandler, createAnalysisHistoryHandler, type AccountRouteOptions } from "../src/presentation/routes/account.js";
+import { createAccountSettingsHandler, createOptionHandler, type AccountRouteOptions } from "../src/presentation/routes/account.js";
 import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-repository.js";
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { type FakeBehavior, fakeLimits } from "./limit-fakes.js";
@@ -37,12 +37,14 @@ const PORTAL = "https://portal.trampo.example";
 const LIMITED = { kind: "valor", value: { ok: false, reason: "limite_excedido", retryAfterSeconds: 30 } } as const;
 // Os literais do contrato, não as constantes: renomear uma rota tem de quebrar o teste.
 const SETTINGS_PATH = "/v1/account/settings";
+const IDENTITY_PATH = "/v1/account/job-identity";
 const HISTORY_PATH = "/v1/account/analysis-history";
 
 class FakeSettingsStore implements AccountStore {
   readonly lookups: AccountSubject[] = [];
   readonly changes: { readonly subject: AccountSubject; readonly enabled: boolean }[] = [];
-  lookup: AccountSettingsLookup = { found: true, settings: { analysisHistory: false } };
+  readonly identityChanges: { readonly subject: AccountSubject; readonly enabled: boolean }[] = [];
+  lookup: AccountSettingsLookup = { found: true, settings: { analysisHistory: false, jobIdentity: false } };
   change: ((enabled: boolean) => AnalysisHistoryChange) | null = null;
 
   deleteOwn(): Promise<AccountDeletion> {
@@ -60,6 +62,11 @@ class FakeSettingsStore implements AccountStore {
 
   setAnalysisHistory(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryChange> {
     this.changes.push({ subject, enabled });
+    return Promise.resolve(this.change === null ? { done: true, result: enabled ? "ligado" : "desligado" } : this.change(enabled));
+  }
+
+  setJobIdentity(subject: AccountSubject, enabled: boolean): Promise<AnalysisHistoryChange> {
+    this.identityChanges.push({ subject, enabled });
     return Promise.resolve(this.change === null ? { done: true, result: enabled ? "ligado" : "desligado" } : this.change(enabled));
   }
 
@@ -174,14 +181,14 @@ describe("registro (ADR-031 §7.2 D6.5)", () => {
 });
 
 describe("GET /v1/account/settings", () => {
-  test.each([true, false])("200 com a opção (%s) do contrato e no-store; o dono é o do principal", async (analysisHistory) => {
+  test.each([[true, true], [true, false], [false, false]])("200 com as opções (%s, %s) do contrato e no-store; o dono é o do principal", async (analysisHistory, jobIdentity) => {
     const store = new FakeSettingsStore();
-    store.lookup = { found: true, settings: { analysisHistory } };
+    store.lookup = { found: true, settings: { analysisHistory, jobIdentity } };
     const { app } = settingsApp({ store });
     const res = await readSettings(app);
     expect(res.statusCode).toBe(200);
-    expect(AccountSettingsSchema.parse(res.json())).toEqual({ analysisHistory });
-    expect(Object.keys(res.json() as object)).toEqual(["analysisHistory"]);
+    expect(AccountSettingsSchema.parse(res.json())).toEqual({ analysisHistory, jobIdentity });
+    expect(Object.keys(res.json() as object)).toEqual(["analysisHistory", "jobIdentity"]);
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(store.lookups).toEqual([{ userId: TEST_PRINCIPAL.userId, accessToken: TEST_TOKEN }]);
   });
@@ -202,11 +209,11 @@ describe("GET /v1/account/settings", () => {
       delete: () => Promise.resolve("indisponivel"),
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.reject(new Error("x")),
-      setAnalysisHistory: () => Promise.resolve("indisponivel"),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await readSettings(settingsApp({ service }).app), 503, "SERVICO_INDISPONIVEL");
-    const lying: AccountRouteOptions["service"] = { ...service, settings: () => Promise.resolve({ ok: true, settings: { analysisHistory: "sim" as unknown as boolean } }) };
+    const lying: AccountRouteOptions["service"] = { ...service, settings: () => Promise.resolve({ ok: true, settings: { analysisHistory: "sim" as unknown as boolean, jobIdentity: false } }) };
     const res = await readSettings(settingsApp({ service: lying }).app);
     expect(res.statusCode).toBe(500);
     expect(res.body).not.toContain("sim");
@@ -261,7 +268,7 @@ describe("PUT /v1/account/analysis-history", () => {
     ["número", { enabled: 0 }],
     ["nulo", { enabled: null }],
     ["alvo no corpo (chave a mais)", { enabled: false, uid: "x" }],
-    ["o nome da leitura", { analysisHistory: false }],
+    ["o nome da leitura", { analysisHistory: false, jobIdentity: false }],
     ["lista", [{ enabled: false }]],
     ["JSON quebrado", "{"],
   ])("corpo fora do schema (%s): 400 PAYLOAD_INVALIDO, sem tocar no banco", async (_caso, payload) => {
@@ -308,7 +315,7 @@ describe("PUT /v1/account/analysis-history", () => {
       delete: () => Promise.resolve("indisponivel"),
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
-      setAnalysisHistory: () => Promise.resolve(word),
+      setAnalysisHistory: () => Promise.resolve(word), setJobIdentity: () => Promise.resolve(word),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await setHistory(settingsApp({ service }).app, { enabled }), 503, "SERVICO_INDISPONIVEL");
@@ -320,6 +327,7 @@ describe("PUT /v1/account/analysis-history", () => {
       export: () => Promise.resolve({ ok: false }),
       settings: () => Promise.resolve({ ok: false }),
       setAnalysisHistory: () => Promise.reject(new Error("x")),
+      setJobIdentity: () => Promise.reject(new Error("x")),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     expectApiError(await setHistory(settingsApp({ service }).app), 503, "SERVICO_INDISPONIVEL");
@@ -336,10 +344,60 @@ describe("PUT /v1/account/analysis-history", () => {
   });
 });
 
+describe("PUT /v1/account/job-identity (ADR-037 D-37-3 A)", () => {
+  const setIdentity = (instance: ReturnType<typeof buildApp>, payload: unknown = { enabled: false }, headers: Record<string, string> = {}) => setHistory(instance, payload, headers, IDENTITY_PATH);
+
+  test.each([true, false])("enabled %s: 204, no-store, na classe `conta`; só a opção da identificação muda", async (enabled) => {
+    const { app, store, rate, quota } = settingsApp();
+    const res = await setIdentity(app, { enabled });
+    expect([res.statusCode, res.body, res.headers["cache-control"]]).toEqual([204, "", "no-store"]);
+    expect(store.identityChanges).toEqual([{ subject: { userId: TEST_PRINCIPAL.userId, accessToken: TEST_TOKEN }, enabled }]);
+    expect(store.changes).toHaveLength(0);
+    expect(rate.calls.map((call) => call.rateClass)).toEqual(["conta"]);
+    expect(quota.calls).toHaveLength(0);
+  });
+
+  test("o histórico não toca na identificação", async () => {
+    const { app, store } = settingsApp();
+    await setHistory(app, { enabled: true });
+    expect(store.identityChanges).toHaveLength(0);
+  });
+
+  test("o banco que não confirma (sem o histórico, fora do ar): 503 com o aviso sem campo", async () => {
+    const lines: string[] = [];
+    const store = new FakeSettingsStore();
+    store.change = () => ({ done: false, unavailable: true });
+    const { app } = settingsApp({ store, lines });
+    expectApiError(await setIdentity(app, { enabled: true }), 503, "SERVICO_INDISPONIVEL");
+    expect(messages(lines, 40)).toEqual(["historico_opcao_indisponivel"]);
+  });
+
+  test("corpo fora do schema: 400; acima de 64 bytes: 413 sem parse; sem token: 401; nada chega ao banco", async () => {
+    const { app, store, counts } = settingsApp();
+    expectApiError(await setIdentity(app, { enabled: false, x: "a".repeat(64) }), 413, "PAYLOAD_GRANDE_DEMAIS");
+    expect(counts.parser).toBe(0);
+    for (const payload of [{}, { enabled: "true" }, { enabled: true, uid: "x" }, { jobIdentity: true }]) expectApiError(await setIdentity(app, payload), 400, "PAYLOAD_INVALIDO");
+    expectApiError(await app.inject({ method: "PUT", url: IDENTITY_PATH, headers: { "content-type": "application/json" }, payload: '{"enabled":true}' }), 401, "NAO_AUTENTICADO");
+    expect(store.identityChanges).toHaveLength(0);
+  });
+
+  test("a extensão só lê as opções: o PUT das duas dá 403, e a leitura passa com o CORS dela", async () => {
+    const { app, store } = settingsApp();
+    expectApiError(await setIdentity(app, { enabled: true }, { origin: EXTENSION }), 403, "PROIBIDO");
+    expectApiError(await setHistory(app, { enabled: true }, { origin: EXTENSION }), 403, "PROIBIDO");
+    expect([store.changes, store.identityChanges]).toEqual([[], []]);
+    const read = await readSettings(app, { origin: EXTENSION });
+    expect([read.statusCode, read.headers["access-control-allow-origin"], read.json()]).toEqual([200, EXTENSION, { analysisHistory: false, jobIdentity: false }]);
+    const preflight = await app.inject({ method: "OPTIONS", url: SETTINGS_PATH, headers: { origin: EXTENSION, "access-control-request-method": "GET", "access-control-request-headers": "authorization" } });
+    expect(preflight.statusCode).toBe(204);
+  });
+});
+
 describe("handlers sem principal (quebra de invariante): 401, sem tocar no serviço", () => {
   test.each([
     ["leitura", createAccountSettingsHandler],
-    ["opção", createAnalysisHistoryHandler],
+    ["opção do histórico", (service: AccountRouteOptions["service"]) => createOptionHandler(service, "setAnalysisHistory")],
+    ["opção da identificação", (service: AccountRouteOptions["service"]) => createOptionHandler(service, "setJobIdentity")],
   ])("%s", async (_caso, create) => {
     let touched = 0;
     const service: AccountRouteOptions["service"] = {
@@ -350,6 +408,10 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
         return Promise.resolve({ ok: false });
       },
       setAnalysisHistory: () => {
+        touched += 1;
+        return Promise.resolve("indisponivel");
+      },
+      setJobIdentity: () => {
         touched += 1;
         return Promise.resolve("indisponivel");
       },
@@ -393,12 +455,11 @@ describe("SR-12 (ADR-031 D7)", () => {
   });
 });
 
-describe("CORS (ADR-031 §7.2 D6.5): a extensão não alcança nenhuma das duas", () => {
-  test("origem da extensão: 403 na borda, antes do JWT e do banco; o preflight também", async () => {
+describe("CORS (ADR-031 §7.2 D6.5): a extensão só alcança a leitura (ADR-037)", () => {
+  test("origem da extensão na gravação: 403 na borda, antes do JWT e do banco; o preflight também", async () => {
     const { app, store, rate } = settingsApp();
-    expectApiError(await readSettings(app, { origin: EXTENSION }), 403, "PROIBIDO");
     expectApiError(await setHistory(app, { enabled: false }, { origin: EXTENSION }), 403, "PROIBIDO");
-    for (const [method, url] of [["GET", SETTINGS_PATH], ["PUT", HISTORY_PATH]] as const) {
+    for (const [method, url] of [["PUT", SETTINGS_PATH], ["PUT", HISTORY_PATH], ["PUT", IDENTITY_PATH], ["GET", "/v1/account/analyses"], ["GET", "/v1/account/export"]] as const) {
       const preflight = await app.inject({ method: "OPTIONS", url, headers: { origin: EXTENSION, "access-control-request-method": method } });
       expect(preflight.statusCode).toBe(403);
     }

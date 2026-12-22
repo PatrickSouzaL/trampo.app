@@ -50,12 +50,11 @@ catalog:
   # ADR-001 §10.2. A 5.12.10 só corrige o HTTP/2, que a API não usa.
   fastify: 5.12.9
   # 1.0.4 (2026-12-01; F1-OPS-02, sessão 55): só a embalagem (o .npmignore e o `main` sem o `./`); a 1.0.2 saiu sem o
-  # dist e fica de fora. As mesmas dependências e os mesmos peers da 1.0.1, com proveniência. O jose 6.3.1 segue na
-  # quarentena de 2 semanas (2026-12-08, sem aviso de segurança).
+  # dist e fica de fora. As mesmas dependências e os mesmos peers da 1.0.1, com proveniência.
   '@fastify/type-provider-zod': 1.0.4
-  # JWT (F1-API-02, ADR-013). Zero dependências, sem script, proveniência SLSA. 6.2.13 (2026-10-20) ainda na
-  # quarentena de 3 dias; o changelog dela só tem refatoração.
-  jose: 6.2.12
+  # JWT (F1-API-02, ADR-013). Zero dependências, sem script, proveniência SLSA. 6.3.1 (2026-12-08; F1-OPS-02,
+  # sessão 58): a função que resolve a chave recebe entradas isoladas; sem quebra e sem aviso (ADR-001 §10.2).
+  jose: 6.3.1
   # Política do workflow (F1-OPS-01, ADR-019 D7). Já estava no lockfile como transitiva do ESLint:
   # nenhum pacote novo. Tipos por declaração local, sem @types/js-yaml.
   js-yaml: 4.3.2
@@ -70,6 +69,10 @@ overrides:
   # (devDependency). A 7.1.0 ainda tem o GHSA-w3gc-668g-rf8f; a 7.1.2 (2026-11-29) é a 7.1.1 mais a correção do
   # diretório dos .bat achados no PATH. Muda: comando com espaço no nome falha no Windows (nada do ESLint faz isso).
   'cross-spawn@7': 7.1.2
+  # F1-OPS-02 (sessão 58; ADR-001 §10.2): o GHSA-rfgr-cjwv-66j6 (ReDoS na leitura de intervalos). Nenhum código chama o
+  # semver com entrada de usuário; as duas versões são de 2026-11-02, com proveniência e sem script de instalação.
+  'semver@6': 6.3.2
+  'semver@7': 7.8.6
 
 # Peers usados SÓ nos .d.ts do type-provider-zod (o runtime nunca importa swagger nem openapi-types).
 # Marcados como opcionais para o autoInstallPeers não instalar a árvore do Swagger. Revisão [APPSEC]:
@@ -103,6 +106,3 @@ trustPolicyExclude:
   # Backport da linha 3.x publicado 1 dia após o 4.3.3 (com proveniência) pelo mesmo mantenedor;
   # 2025-04-21, sem script de instalação. Transitiva do eslint-config-next.
   - eslint-import-resolver-typescript@3.10.1
-  # Backport da correção de ReDoS (CVE-2022-25883) para a linha 6.x, 3 dias após o 7.5.4;
-  # 2023-07-10, sem script de instalação. Excluí-lo traria de volta uma versão vulnerável.
-  - semver@6.3.1

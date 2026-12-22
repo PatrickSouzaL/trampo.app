@@ -24,6 +24,12 @@ export const HTTP_BODY_MAX_BYTES = 65_536;
 
 export const JOB_TITLE_MAX_CHARS = 200;
 
+/** A empresa da vaga no histórico, lida do DOM (ADR-037 D2), em code points. O banco confere o mesmo teto. */
+export const JOB_COMPANY_MAX_CHARS = 120;
+
+/** O cargo da vaga no histórico, o `title` do relatório (ADR-037 D3), em code points. O banco confere o mesmo teto. */
+export const JOB_IDENTITY_TITLE_MAX_CHARS = 160;
+
 /** Teto numérico para salários (anti-absurdo; JSON não carrega Infinity, mas carrega 1e308). */
 export const SALARY_MAX = 10_000_000;
 
@@ -66,7 +72,7 @@ export const ACCOUNT_ANALYSES_PAGE_ROWS = 20;
 /** `bodyLimit` do `POST /v1/account/delete` (ADR-029 D3): o corpo é a versão e a frase de confirmação. */
 export const ACCOUNT_DELETE_BODY_MAX_BYTES = 256;
 
-/** `bodyLimit` do `PUT /v1/account/analysis-history` (ADR-031 §7.2 D6.5): o corpo é um booleano só. */
+/** `bodyLimit` do `PUT` das duas opções da conta (o histórico, ADR-031 §7.2 D6.5; a identificação, ADR-037): um booleano só. */
 export const ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES = 64;
 
 /**

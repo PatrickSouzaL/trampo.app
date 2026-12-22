@@ -14,8 +14,13 @@
 // A opção do histórico (ADR-031 §7.2 D6.5): a leitura responde 200 só com a opção revalidada (a falha é 503, nunca
 // "desligada"); o PUT, com o bodyLimit de 64 bytes e o AnalysisHistoryRequestSchema, responde 204 só com a palavra do
 // pedido vinda do banco, e 503 no resto (que NÃO prova que nada mudou: desligar pode ter apagado). Nenhum sucesso vai
-// ao log; os avisos `conta_opcoes_indisponivel` e `historico_opcao_indisponivel` não têm campo. As duas ficam fora de
+// ao log; os avisos `conta_opcoes_indisponivel` e `historico_opcao_indisponivel` não têm campo. O PUT fica fora de
 // EXTENSION_ROUTES, como as outras da conta.
+//
+// O aceite da identificação da vaga (ADR-037 D-37-3 A): PUT /v1/account/job-identity, com as mesmas regras do PUT do
+// histórico (o mesmo teto, o mesmo 204 só com a palavra do pedido e o mesmo aviso no log). A leitura das opções é a única
+// rota da conta que a extensão alcança (EXTENSION_ROUTES): só dois booleanos, para ela saber se pode mandar a empresa e
+// o link (SR-35).
 //
 // O histórico no portal (ADR-031 §7.9 D9.4): GET /v1/account/analyses na classe `historico`, com a query estrita (só o
 // cursor opaco: outra chave dá 400) e a página validada na saída. O cursor que não decodifica para o par dá 400
@@ -32,6 +37,7 @@ import {
   AccountSettingsSchema,
   AnalysisHistoryRequestSchema,
   type AnalysisHistoryRequest,
+  JobIdentityConsentRequestSchema,
 } from "@trampo/contracts/account";
 import { ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES, ACCOUNT_DELETE_BODY_MAX_BYTES } from "@trampo/contracts/limits";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -49,7 +55,7 @@ import { sendApiError } from "../api-error.js";
 import { bearerToken, unauthenticated } from "../edge/auth.js";
 
 export interface AccountRouteOptions {
-  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "analyses">;
+  readonly service: Pick<AccountService, "delete" | "export" | "settings" | "setAnalysisHistory" | "setJobIdentity" | "analyses">;
 }
 
 /** O log nunca derruba a resposta (um destino que lança, por exemplo). */
@@ -122,14 +128,15 @@ export function createAccountSettingsHandler(service: AccountRouteOptions["servi
   };
 }
 
-export function createAnalysisHistoryHandler(service: AccountRouteOptions["service"]) {
-  return async function analysisHistoryHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+/** O PUT de uma das duas opções (o histórico ou a identificação): o corpo já validado, com o booleano exato. */
+export function createOptionHandler(service: AccountRouteOptions["service"], option: "setAnalysisHistory" | "setJobIdentity") {
+  return async function optionHandler(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
     const subject = subjectOf(request);
     if (subject === null) return unauthenticated(request, reply);
     const { enabled } = request.body as AnalysisHistoryRequest;
     let outcome: AnalysisHistoryOutcome;
     try {
-      outcome = await service.setAnalysisHistory(subject, enabled);
+      outcome = await service[option](subject, enabled);
     } catch {
       outcome = "indisponivel";
     }
@@ -169,7 +176,8 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
   const exportHandler = createExportAccountHandler(options.service);
   const deleteHandler = createDeleteAccountHandler(options.service);
   const settingsHandler = createAccountSettingsHandler(options.service);
-  const historyHandler = createAnalysisHistoryHandler(options.service);
+  const historyHandler = createOptionHandler(options.service, "setAnalysisHistory");
+  const identityHandler = createOptionHandler(options.service, "setJobIdentity");
   const analysesHandler = createAccountAnalysesHandler(options.service);
   app.get(
     ACCOUNT_ROUTES.export,
@@ -201,6 +209,16 @@ export const accountRoutes: FastifyPluginAsyncZod<AccountRouteOptions> = async (
       onSend: noStore,
     },
     async (request, reply) => historyHandler(request, reply),
+  );
+  app.put(
+    ACCOUNT_ROUTES.jobIdentity,
+    {
+      config: { rateLimit: "conta" },
+      bodyLimit: ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES,
+      schema: { body: JobIdentityConsentRequestSchema },
+      onSend: noStore,
+    },
+    async (request, reply) => identityHandler(request, reply),
   );
   app.get(
     ACCOUNT_ROUTES.analyses,

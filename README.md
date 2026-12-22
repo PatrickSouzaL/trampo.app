@@ -5,7 +5,7 @@
 **Seu exocérebro de carreira: abra uma vaga, clique na extensão e saiba em segundos se ela combina com você.**
 
 [![CI](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/PatrickSouzaL/trampo.app/actions/workflows/ci.yml)
-![Testes](https://img.shields.io/badge/testes-9.689-brightgreen)
+![Testes](https://img.shields.io/badge/testes-9.972-brightgreen)
 ![Cobertura](https://img.shields.io/badge/cobertura-100%25%20nas%204%20m%C3%A9tricas-brightgreen)
 ![Mutação](https://img.shields.io/badge/muta%C3%A7%C3%A3o-0%20sobreviventes-brightgreen)
 [![Segurança](https://img.shields.io/badge/seguran%C3%A7a-SECURITY.md-blue)](./SECURITY.md)
@@ -56,7 +56,7 @@
 1. **Configure uma vez:** entre no portal com Google ou GitHub e preencha os seus critérios, com o peso de cada um.
 2. **Abra uma vaga:** no LinkedIn, na Gupy, na Sólides ou em qualquer página.
 3. **Clique no ícone da extensão:** só então ela lê a página (nenhuma permissão ampla; sem clique, nada é lido), descartando o texto escondido que poderia enganar a IA.
-4. **Receba o relatório em segundos:** o painel lateral mostra o progresso ao vivo e, no fim, a nota, o veredito e o porquê.
+4. **Receba o relatório em segundos:** o cartão do ícone mostra a nota, o veredito e o resumo; **Ver detalhes completos** abre o painel lateral com o porquê.
 5. **Opine, se quiser:** "concordo" ou "discordo" ajuda a medir a qualidade; com o histórico ligado, as análises ficam no portal por 90 dias, e você pode exportar ou apagar tudo.
 
 ```mermaid
@@ -172,9 +172,9 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 | Métrica | Hoje |
 |---|---|
-| Testes automatizados | **9.689** (API 4.864 · extensão 2.497 · contratos 820 · portal 804 · ci-policy 563 · evals 111 · sonda 30) |
+| Testes automatizados | **9.972** (API 4.922 · extensão 2.621 · contratos 905 · portal 820 · ci-policy 563 · evals 111 · sonda 30) |
 | Cobertura | **100%** nas 4 métricas (linhas, ramos, funções e instruções) em todo pacote com limiar |
-| Banco de verdade | 252 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação e a troca condicional da recifragem) |
+| Banco de verdade | 270 testes contra a pilha local do Supabase (RLS, privilégios, hook de sessão, exportação, a troca condicional da recifragem e a identificação da vaga no histórico) |
 | Navegador real | E2E da extensão construída e do portal no Edge, em 3 rodadas, com o login falso que segue a regra real do Supabase Auth; o E2E da CSP da extensão (o painel lateral sem rede e o Service Worker só com a API) roda também no CI, no Edge da imagem do runner |
 | Testes de mutação | cada tarefa crítica ganha mutantes dirigidos; só fecha com **0 sobreviventes** não equivalentes |
 | Gate de evals | o funil inteiro de produção nos 83 casos × 8 perfis × 2 modos, com a IA servida por cassetes gravados (sem segredo, rede ou cota) e a nota de cada par presa numa linha de base |
@@ -185,7 +185,7 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 
 <br/>
 
-*Conferido em 2026-12-21. O próximo passo vive no [`next-step.md`](./next-step.md).*
+*Conferido em 2026-12-22. O próximo passo vive no [`next-step.md`](./next-step.md).*
 
 | Área | Estado |
 |---|---|
@@ -194,7 +194,9 @@ O catálogo arquivo por arquivo (247 arquivos de código e migrations) está em 
 | Portal: login, critérios, histórico, exportar e excluir a conta, `/privacidade` | ✅ no ar na Vercel; a política completa (operadores, transferência internacional, Uso Limitado) no código desde 2026-12-08 |
 | Polimento visual e de usabilidade do MVP (portal e painel lateral) | ✅ no código (sessão 53): um design system com Tailwind 4 (tema claro, fonte do sistema, foco visível), a página inicial com os 3 passos e a privacidade, a navegação da conta, os critérios em blocos com dicas, o histórico com a nota e a faixa do veredito em cores, e zonas de perigo nas ações que apagam; o painel da extensão com as mesmas cores, a barra da nota e os avisos de instrução escondida em destaque. Zero JavaScript próprio no portal e nenhum estilo em linha (a CSP com nonce intacta); falta a validação visual no navegador real |
 | Painel lateral que não cai parado e os ajustes da 1ª validação visual | ✅ no código (sessão 55; [ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.8 e [ADR-028](./docs/arquitetura/ADRs/ADR-028-portal-criteria.md)): o navegador desligava o Service Worker depois de 30 s parado e o painel caía (provado no Edge com um teste que não mantém o Service Worker acordado); agora ele fica vivo enquanto o painel estiver aberto, sem rede e sem permissão nova, e o painel religa sozinho até 3 vezes seguidas. No portal, a importância dos critérios diz o efeito na nota, ligar um critério opcional já o faz contar, e o histórico recolhe os botões de uma vaga já avaliada num "Alterar avaliação". Na sessão 56, pela 2ª rodada da validação visual, a queda que ainda acontece não aparece mais na tela: o painel religa em silêncio, um "Analisar" clicado nesse meio-tempo espera a conexão nova, e o aviso só vem se a extensão ficar fora do ar de verdade ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.9) |
-| Cargo, empresa, link e detalhe da nota no histórico | 📝 só no papel ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md), proposto na sessão 56): o resumo da nota só com valores fechados, a empresa lida da página sem LLM e o link saneado, com as regras também no banco; nada se implementa antes do aval do dono, porque é dado novo sobre a busca de emprego de cada pessoa |
+| Cargo, empresa, link e detalhe da nota no histórico | 🟡 completo no código ([ADR-037](./docs/arquitetura/ADRs/ADR-037-history-score-detail-and-job-identity.md)), só para quem dá um segundo aceite; vai ao ar depois de aplicar a migration no banco real |
+| Popup compacto no ícone, com o painel lateral a um clique | ✅ no código ([ADR-025](./docs/arquitetura/ADRs/ADR-025-side-panel-ui.md) §6.10), sem permissão nova |
+| Aviso automático de vaga aberta, sem gastar cota | 📐 proposto ([ADR-039](./docs/arquitetura/ADRs/ADR-039-automatic-job-detection.md)), à espera da decisão do dono |
 | API hospedada no Cloud Run, banco e histórico com consentimento | ✅ no ar; a 1ª análise real com critérios configurados feita em 2026-12-18 |
 | Gate de evals no CI com cassetes do Groq e da Workers AI | ✅ no job `test` |
 | Invalidação do cache por "discordo" recorrente e limites no resumo de telemetria | ✅ no código |

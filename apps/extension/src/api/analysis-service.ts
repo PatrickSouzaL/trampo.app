@@ -3,12 +3,15 @@
 // pronta e um token. O 401 da API vale uma renovação, com o token capturado no envio, e um reenvio do mesmo pedido.
 // Ao painel vão só eventos do AnalysisStreamEventSchema; o erro sintetizado aqui só tem texto do catálogo do SW, e o
 // log, só motivos da lista fechada: nunca texto da vaga, token, requestId, status ou corpo (T23).
+import { AnalysisReportSchema } from "@trampo/contracts/analysis-report";
 import { type AnalysisStreamEvent, AnalysisStreamEventSchema, type AnalyzeJobRequestInput, type ApiError, ApiErrorSchema } from "@trampo/contracts/api";
+import { z } from "zod";
 
 import type { CapturedJob } from "../capture/capture";
 import type { ConsentService } from "../consent/consent-service";
 import { createPanelHub } from "../messaging/panel-hub";
 import type { AnalysisMode } from "../messaging/protocol";
+import type { SessionStore } from "../messaging/session-store";
 import type { PanelPort } from "../messaging/worker-port";
 import type { AuthService } from "../auth/auth-service";
 import type { AnalyzeResult, ApiClient } from "./api-client";
@@ -39,19 +42,26 @@ type LocalCode = keyof typeof LOCAL_ERROR_MESSAGES;
 
 export interface AnalysisServiceDeps {
   /** O cliente da composição (ADR-025 §6 D13); ausente no build sem as duas origens. */
-  readonly api: Pick<ApiClient, "analyze"> | undefined;
+  readonly api: Pick<ApiClient, "analyze" | "identityAllowed"> | undefined;
   /** O `hasSession` é só um booleano, lido nos caminhos sem token (ADR-025 §6.6 D26). */
   readonly auth: Pick<AuthService, "accessToken" | "onUnauthorized" | "hasSession">;
   readonly consent: Pick<ConsentService, "isGranted">;
   /** A vaga da captura `pronto`, ou nada. */
   readonly job: () => Promise<CapturedJob | undefined>;
+  /** O último relatório da vaga capturada (ADR-025 §6.10). */
+  readonly reports: SessionStore<typeof LastReportSchema>;
   readonly randomUUID: () => string;
   readonly log: (motivo: AnalysisLogReason) => void;
 }
 
 export interface AnalysisService {
   /** Porta confiável: recebe os eventos das análises seguintes. O handshake não muda. */
-  attach(port: PanelPort): void;
+  attach(port: PanelPort): Promise<void>;
+  /**
+   * O usuário saiu, ou vai entrar: o relatório guardado some, e a conta que entra nunca vê o da anterior (§6.10). A análise
+   * em curso continua (ADR-025 §6.3 D17).
+   */
+  forget(): void;
   /** Clique em "Analisar vaga" ou "Reanalisar com IA". Nunca rejeita. */
   analyze(mode: AnalysisMode): Promise<void>;
   /**
@@ -61,10 +71,15 @@ export interface AnalysisService {
   cancel(): void;
   /**
    * O `analysisId` do último relatório (`result`) entregue a esta porta, ou nada (F1-EXT-10; ADR-025 §6.7 D29): a
-   * avaliação só sai para ele. Uma porta que entrou depois do resultado, ou que caiu, não tem relatório.
+   * avaliação só sai para ele. A porta que entrou depois do resultado tem o que o `attach` lhe entregou (§6.10); a que
+   * caiu, nenhum.
    */
   deliveredReport(port: PanelPort): string | undefined;
 }
+
+/** O relatório da vaga capturada, só na memória de sessão (ADR-025 §6.10): some com a vaga, a retirada do aceite e o sair. */
+export const REPORT_STORAGE_KEY = "trampo/relatorio/v1";
+export const LastReportSchema = z.strictObject({ report: AnalysisReportSchema });
 
 function localError(code: LocalCode, requestId: string | null): TerminalEvent {
   return AnalysisStreamEventSchema.parse({
@@ -121,10 +136,20 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
   let inFlight: AbortController | undefined;
   // O relatório que cada porta recebeu por último (D29); a porta que some leva a entrada junto.
   const delivered = new WeakMap<PanelPort, string>();
+  // O último estágio da análise em curso, para a porta que abre no meio dela.
+  let stage: AnalysisStreamEvent | undefined;
+  // As gravações do relatório, uma de cada vez e na ordem: o apagar de uma vaga nova nunca é passado por um gravar antigo.
+  let saving: Promise<void> = Promise.resolve();
+  const save = (write: () => Promise<void>): void => {
+    saving = saving.then(write).catch(() => undefined);
+  };
+  const forget = (): void => save(() => deps.reports.remove());
 
   // Só sai o que a geração vigente produziu: o leitor recebe pedaço só com ela (o `onText` responde `parar` depois do
   // cancelamento), e o terminal só sai depois de conferi-la.
   const emit = (event: AnalysisStreamEvent): void => {
+    stage = event.type === "stage" ? event : undefined;
+    if (event.type === "result") save(() => deps.reports.set({ report: event.report }));
     const report = event.type === "result" ? event.report.analysisId : undefined;
     hub.broadcast({ kind: "stream", event }, report === undefined ? undefined : (port) => delivered.set(port, report));
   };
@@ -183,12 +208,16 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
     if (job === undefined) return fail("analise_sem_vaga", "ERRO_INTERNO", null);
     const token = await deps.auth.accessToken();
     if (token === undefined) return withoutToken("analise_sem_token", "analise_sem_token", null);
+    // SR-35: a empresa e o link só saem com o aceite conferido na API agora; na dúvida, a vaga vai sem eles. Sem nenhum
+    // dos dois, nem a leitura das opções acontece.
+    const identified = (job.company !== null || job.url !== null) && (await api.identityAllowed(token, current.signal));
     const body: AnalyzeJobRequestInput = {
       schemaVersion: 1,
       requestId: deps.randomUUID(),
       source: { platform: job.platform, extractorVersion: job.extractorVersion },
       job: { titleHint: null, text: job.text, clientTruncated: job.truncated },
       mode,
+      ...(identified ? { identificacao: { empresa: job.company, url: job.url } } : {}),
     };
     const sent = await transmit(current, api, body, token, true);
     if (sent.kind !== "nao_autenticado") return sent;
@@ -203,15 +232,29 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
   };
 
   return {
-    attach(port) {
+    async attach(port) {
       hub.add(port);
+      if (running) {
+        if (stage !== undefined) hub.send(port, { kind: "stream", event: stage });
+        return;
+      }
+      const gen = generation;
+      await saving;
+      const saved = await deps.reports.get();
+      // Sem conta aberta não há entrega: a sessão recusada pelo servidor cai sem passar pelo sair.
+      if (saved !== undefined && !(await deps.auth.hasSession())) return;
+      // Enquanto a memória era lida, a vaga pode ter mudado, uma análise pode ter começado ou a porta pode ter caído.
+      if (saved === undefined || gen !== generation || running || !hub.has(port)) return;
+      if (hub.send(port, { kind: "relatorio", report: saved.report })) delivered.set(port, saved.report.analysisId);
     },
+    forget,
     async analyze(mode) {
       if (running) {
         deps.log("analise_em_curso");
         return;
       }
       running = true;
+      forget();
       const gen = generation;
       inFlight = new AbortController();
       let sent: Sent;
@@ -230,6 +273,8 @@ export function createAnalysisService(deps: AnalysisServiceDeps): AnalysisServic
     cancel() {
       generation += 1;
       running = false;
+      stage = undefined;
+      forget();
       // Na hora, sem esperar o próximo pedaço: o `fetch` em voo cai e solta a vaga da análise na API (§6.3 D16).
       inFlight?.abort();
     },

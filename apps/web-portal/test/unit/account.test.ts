@@ -31,7 +31,7 @@ const DADOS = `${PORTAL}/conta/dados`;
 const URLENCODED = "application/x-www-form-urlencoded";
 const PHRASE = "excluir minha conta";
 const ID = "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
-const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 } as const;
+const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, scoreDetail: null, jobCompany: null, jobTitle: null, jobUrl: null } as const;
 const feedback = { analysisId: ID, agreement: "concordo", reason: null, updatedAt: "2026-11-15T11:30:00.000Z" } as const;
 const CLEARED = [
   { name: COOKIE_NAMES.sessao, value: "", maxAge: 0 },
@@ -73,6 +73,7 @@ beforeEach(() => {
   api.feedback.length = 0;
   api.deletions.length = 0;
   api.history.clear();
+  api.identity.clear();
   api.requests.length = 0;
   fake.requests.length = 0;
   clock = { ms: Date.now() };
@@ -184,13 +185,13 @@ describe("cliente: exportAccount (GET /v1/account/export)", () => {
     expect(api.requests).toHaveLength(1);
   });
 
-  it("o teto da exportação (ADR-031 D5): acima de 256 KiB passa, acima de 4 MiB não", async () => {
+  it("o teto da exportação (ADR-031 D5): acima de 4 MiB passa (o pior caso com os campos do ADR-037), acima de 24 MiB não", async () => {
     const session = await login();
     const document = { schemaVersion: 2, exportedAt: "2026-11-15T12:00:00.000Z", identity: { email: FAKE_API_EMAIL, providers: ["github"], createdAt: "2026-11-01T10:00:00.000Z" }, criteria: null, analyses: [], analysesTruncated: false, feedback: [], feedbackTruncated: false };
     const padded = (bytes: number): string => JSON.stringify(document) + " ".repeat(bytes);
-    api.mode = { kind: "responde", status: 200, body: padded(300 * 1024) };
+    api.mode = { kind: "responde", status: 200, body: padded(5 * 1024 * 1024) };
     expect((await client.exportAccount(accessOf(session))).ok).toBe(true);
-    api.mode = { kind: "responde", status: 200, body: padded(4 * 1024 * 1024) };
+    api.mode = { kind: "responde", status: 200, body: padded(24 * 1024 * 1024) };
     expect(await client.exportAccount(accessOf(session))).toEqual({ ok: false, reason: "nao_recebido" });
   });
 
@@ -310,9 +311,9 @@ describe("page e confirmPage (ADR-029 D9)", () => {
   it("com sessão: o aviso só do catálogo da conta; a página lê a opção do histórico (uma leitura) e não renova", async () => {
     const session = await login();
     clock.ms += 850_000;
-    expect(await dal.page({ sessionCookie: session, aviso: "exportacao_indisponivel" })).toEqual({ kind: "pagina", notice: "exportacao_indisponivel", history: false });
+    expect(await dal.page({ sessionCookie: session, aviso: "exportacao_indisponivel" })).toEqual({ kind: "pagina", notice: "exportacao_indisponivel", history: false, identity: false });
     for (const aviso of ["saiu", "criterios_salvos", "conta_excluida", "<script>", "toString", ["exclusao_indisponivel"], undefined]) {
-      expect(await dal.page({ sessionCookie: session, aviso })).toEqual({ kind: "pagina", notice: null, history: false });
+      expect(await dal.page({ sessionCookie: session, aviso })).toEqual({ kind: "pagina", notice: null, history: false, identity: false });
     }
     expect(api.requests.map((request) => `${request.method} ${request.url}`)).toEqual(Array.from({ length: 8 }, () => "GET /v1/account/settings"));
     expect(fake.requests).toHaveLength(0);
@@ -321,7 +322,7 @@ describe("page e confirmPage (ADR-029 D9)", () => {
   it("a opção ligada aparece como ligada; a leitura que falha é `null` (não lida), nunca desligada", async () => {
     const session = await login();
     api.history.set(GOTRUE_CANARIES.userId, true);
-    expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: true });
+    expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: true, identity: false });
     for (const mode of [
       { kind: "responde", status: 503, code: "SERVICO_INDISPONIVEL" },
       { kind: "responde", status: 429, code: "LIMITE_DE_TAXA" },
@@ -330,7 +331,7 @@ describe("page e confirmPage (ADR-029 D9)", () => {
       { kind: "trava" },
     ] as const) {
       api.mode = mode;
-      expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: null });
+      expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: null, identity: null });
     }
     expect(fake.requests).toHaveLength(0);
   });
@@ -541,6 +542,7 @@ describe("deleteAccount (POST /conta/dados/excluir/confirmar)", () => {
       confirmationField: "confirmacao",
       historyBodyMaxBytes: 256,
       historyField: "historico",
+      identityField: "identificacao",
       exportFilename: "trampo-meus-dados.json",
     });
   });
@@ -657,7 +659,7 @@ describe("cliente: readSettings (GET /v1/account/settings)", () => {
   it("200: a opção do contrato, com cabeçalhos em lista fechada, destino fixo e sem corpo", async () => {
     const session = await login();
     api.history.set(GOTRUE_CANARIES.userId, true);
-    expect(await client.readSettings(accessOf(session))).toEqual({ ok: true, settings: { analysisHistory: true } });
+    expect(await client.readSettings(accessOf(session))).toEqual({ ok: true, settings: { analysisHistory: true, jobIdentity: false } });
     expect(api.requests).toHaveLength(1);
     const [request] = api.requests;
     expect([request?.method, request?.url, request?.body]).toEqual(["GET", "/v1/account/settings", ""]);
@@ -687,6 +689,27 @@ describe("cliente: readSettings (GET /v1/account/settings)", () => {
     expect(await client.readSettings("a.b.c\r\nx: y")).toEqual({ ok: false, reason: "nao_recebido" });
     expect(await client.readSettings("a.b.c", AbortSignal.abort())).toEqual({ ok: false, reason: "nao_recebido" });
     expect(api.requests).toHaveLength(0);
+  });
+});
+
+describe("cliente: setJobIdentity (PUT /v1/account/job-identity; ADR-037 D-37-3 A)", () => {
+  it("204: o corpo exato, na rota do aceite, uma chamada só", async () => {
+    const session = await login();
+    api.history.set(GOTRUE_CANARIES.userId, true);
+    for (const enabled of [true, false]) expect(await client.setJobIdentity(accessOf(session), enabled)).toEqual({ ok: true });
+    expect(api.requests.map((request) => `${request.method} ${request.url} ${request.body}`)).toEqual([
+      'PUT /v1/account/job-identity {"enabled":true}',
+      'PUT /v1/account/job-identity {"enabled":false}',
+    ]);
+  });
+
+  it("com o histórico desligado, a API não confirma; o valor que não é booleano e o sinal abortado não saem", async () => {
+    const session = await login();
+    expect(await client.setJobIdentity(accessOf(session), true)).toEqual({ ok: false, reason: "nao_confirmado" });
+    expect(api.requests).toHaveLength(1);
+    expect(await client.setJobIdentity(accessOf(session), "true" as unknown as boolean)).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(await client.setJobIdentity(accessOf(session), true, AbortSignal.abort())).toEqual({ ok: false, reason: "nao_recebido" });
+    expect(api.requests).toHaveLength(1);
   });
 });
 
@@ -753,6 +776,10 @@ describe("setHistory (POST /conta/dados/historico; ADR-031 §7.2 D6.5)", () => {
     ["maiúsculas", [["historico", "DESLIGAR"]]],
     ["campo repetido", [["historico", "ligar"], ["historico", "desligar"]]],
     ["campo a mais", [["historico", "ligar"], ["x", "1"]]],
+    ["as duas opções juntas", [["historico", "ligar"], ["identificacao", "ligar"]]],
+    ["valor fora da lista na identificação", [["identificacao", "sim"]]],
+    ["o nome herdado do objeto", [["toString", "ligar"]]],
+    ["a palavra herdada do objeto", [["identificacao", "constructor"]]],
     ["outro campo", [["confirmacao", "excluir minha conta"]]],
   ])("formulário fora da forma (%s): o aviso do formulário, sem rede", async (_caso, pairs) => {
     const session = await login();
@@ -781,6 +808,28 @@ describe("setHistory (POST /conta/dados/historico; ADR-031 §7.2 D6.5)", () => {
     expect(await toggle(session)).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_apagado`, cookies: [] });
     expect([api.analyses.length, api.feedback.length]).toEqual([0, 0]);
     expect(posts()).toHaveLength(0);
+  });
+
+  it("o aceite do cargo, da empresa e do link (ADR-037): ligar e desligar só na rota dele; o histórico e a nota ficam", async () => {
+    const session = await login();
+    api.history.set(GOTRUE_CANARIES.userId, true);
+    expect(await toggle(session, [["identificacao", "ligar"]])).toEqual({ kind: "redirect", location: `${DADOS}?aviso=identificacao_ligada`, cookies: [] });
+    expect(await dal.page({ sessionCookie: session, aviso: "identificacao_ligada" })).toEqual({ kind: "pagina", notice: "identificacao_ligada", history: true, identity: true });
+    api.analyses.push({ ...analysis, jobCompany: "Acme", jobTitle: "Dev", jobUrl: "https://acme.gupy.io/jobs/1" });
+    expect(await toggle(session, [["identificacao", "desligar"]])).toEqual({ kind: "redirect", location: `${DADOS}?aviso=identificacao_apagada`, cookies: [] });
+    expect(api.analyses).toEqual([{ ...analysis, jobCompany: null, jobTitle: null, jobUrl: null }]);
+    expect(api.history.get(GOTRUE_CANARIES.userId)).toBe(true);
+    expect(api.requests.filter((request) => request.method === "PUT").map((request) => `${request.url} ${request.body}`)).toEqual([
+      '/v1/account/job-identity {"enabled":true}',
+      '/v1/account/job-identity {"enabled":false}',
+    ]);
+  });
+
+  it("ligar o histórico não liga o aceite novo; o aceite sem o histórico não é confirmado", async () => {
+    const session = await login();
+    expect(await toggle(session, [["identificacao", "ligar"]])).toEqual({ kind: "redirect", location: `${DADOS}?aviso=historico_nao_confirmado`, cookies: [] });
+    await toggle(session, [["historico", "ligar"]]);
+    expect(await dal.page({ sessionCookie: session, aviso: undefined })).toEqual({ kind: "pagina", notice: null, history: true, identity: false });
   });
 
   it("access perto do fim: renova antes, e o destino leva o cookie novo", async () => {

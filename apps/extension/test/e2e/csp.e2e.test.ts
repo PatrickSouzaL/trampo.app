@@ -168,6 +168,27 @@ describe("build de produção com as duas origens e a chave efêmera (só o Serv
     expect((await counters()).api).toBe(0);
   });
 
+  // ADR-025 §6.10: o popup é a segunda página da extensão, com a mesma meta. Aberto numa aba, roda o mesmo documento.
+  test("popup: nenhum fetch sai, o formulário e o <base> são barrados, e ele renderiza e conecta sem link nenhum", async () => {
+    await resetCounters();
+    const open = async () => {
+      const page = await l!.ctx.newPage();
+      await page.goto(`chrome-extension://${l!.id}/popup.html`);
+      return page;
+    };
+    const popup = await open();
+    await expect.poll(() => popup.locator("[data-connection]").getAttribute("data-connection"), { timeout: 5000 }).toBe("pronto");
+    expect(await popup.locator("a, form, iframe").count()).toBe(0);
+    for (const url of [`${cfg.apiOrigin}/v1/health`, `${cfg.supabaseOrigin}/auth/v1/token`, otherHttpsUrl, otherHttpUrl]) {
+      expect(await popup.evaluate(tryFetch, url), url).toEqual({ ok: false, error: "TypeError" });
+    }
+    for (const [action, directive] of [["fetch", "connect-src"], ["form", "form-action"], ["base", "base-uri"]] as const) {
+      expect(await popup.evaluate(violationAfter, [action, `${cfg.apiOrigin}/v1/health`] as [typeof action, string]), action).toBe(directive);
+    }
+    expect(await counters()).toEqual({ api: 0, supabase: 0, otherHttps: 0, otherHttp: 0 });
+    await popup.close();
+  });
+
   test("Side Panel: envio de formulário barrado por form-action, com 0 hits no BFF falso", async () => {
     await resetCounters();
     expect(await l!.panel.evaluate(violationAfter, ["form", `${cfg.apiOrigin}/v1/auth/logout`] as ["form", string])).toBe("form-action");

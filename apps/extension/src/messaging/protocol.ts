@@ -2,14 +2,19 @@
 // Fica fora do @trampo/contracts porque não cruza a rede. Estrito dos dois lados: chave extra,
 // tipo desconhecido ou versão errada derrubam a porta (SR-10).
 import { AnalysisFeedbackRequestSchema, AnalysisStreamEventSchema, AnalyzeJobRequestSchema, ApiErrorCodeSchema } from "@trampo/contracts/api";
+import { AnalysisReportSchema } from "@trampo/contracts/analysis-report";
 import { JOB_TEXT_MAX_CHARS } from "@trampo/contracts/limits";
 import { z } from "zod";
 
 /** Nome fixo da única porta aceita pelo Service Worker. */
 export const PANEL_PORT_NAME = "trampo/sidepanel/v1";
 
-/** Página da extensão autorizada a abrir a porta. */
-export const PANEL_PAGE_PATH = "/sidepanel.html";
+/**
+ * As páginas da extensão autorizadas a abrir a porta: o painel lateral e o popup do ícone (ADR-025 §6.10). As duas falam o
+ * mesmo protocolo; só a abertura do popup, que é o clique no ícone (o gesto que concede o `activeTab`), lê a aba.
+ */
+export const PANEL_PAGES = Object.freeze({ "/sidepanel.html": "painel", "/popup.html": "popup" } as const);
+export type PanelPage = (typeof PANEL_PAGES)[keyof typeof PANEL_PAGES];
 
 export const PROTOCOL_VERSION = 1 as const;
 
@@ -23,7 +28,7 @@ export const PASTE_MAX_UTF16 = 2 * JOB_TEXT_MAX_CHARS;
  * Versão do aviso de envio (Limited Use; ADR-001 §5.0 passo 7). Mudou o texto do aviso, muda a versão:
  * o consentimento guardado com a versão antiga deixa de valer (ADR-025 D2).
  */
-export const CONSENT_VERSION = "aviso-1";
+export const CONSENT_VERSION = "aviso-2";
 
 /**
  * Provedores do login (HITL-004; ADR-004 D2 e D12): só GitHub e Google. Fica aqui, e não em src/auth,
@@ -141,6 +146,9 @@ export const WorkerToPanelSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("sessao"), sessao: SessaoViewSchema }),
   // O que o painel renderiza vem do contrato público e é revalidado antes de qualquer render.
   z.strictObject({ kind: z.literal("stream"), event: AnalysisStreamEventSchema }),
+  // O último relatório da vaga capturada, para a porta que abriu depois dele (ADR-025 §6.10): o popup reaberto e o painel
+  // aberto pelo "Ver detalhes completos" mostram o mesmo resultado, sem outra análise.
+  z.strictObject({ kind: z.literal("relatorio"), report: AnalysisReportSchema }),
   // A resposta da avaliação (D28): só o código do resultado e o `requestId` do servidor (cuidado 40), nunca o texto dele.
   z.strictObject({ kind: z.literal("avaliacao"), analysisId: z.uuid(), resultado: FeedbackResultSchema, requestId: z.uuid().nullable() }),
 ]);

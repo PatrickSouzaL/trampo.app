@@ -147,7 +147,7 @@ export const AnalysisFeedbackEventSchema = z.strictObject({
 export type AnalysisFeedbackEvent = z.infer<typeof AnalysisFeedbackEventSchema>;
 
 /** As operações da conta que a telemetria conta (F1-PORTAL-05 P4; ADR-029 §7). As leituras curtas ficam fora. */
-export const ACCOUNT_OPERATIONS = ["exportar", "excluir", "historico_ligar", "historico_desligar"] as const;
+export const ACCOUNT_OPERATIONS = ["exportar", "excluir", "historico_ligar", "historico_desligar", "identificacao_ligar", "identificacao_desligar"] as const;
 /** O resultado de cada uma. `limitado` fica fora: o limitador recusa antes do serviço. */
 export const ACCOUNT_RESULTS = ["ok", "recusado", "indisponivel"] as const;
 

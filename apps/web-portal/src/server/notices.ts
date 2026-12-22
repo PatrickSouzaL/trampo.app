@@ -46,6 +46,9 @@ export const ACCOUNT_NOTICES = Object.freeze({
   // A opção do histórico (ADR-031 §7.2 D6.5; condição 21): "apagado" só com o 204 do desligar.
   historico_ligado: "Histórico ligado: as próximas análises ficam guardadas por 90 dias.",
   historico_apagado: "Histórico desligado e apagado. As próximas análises não serão guardadas.",
+  // O aceite do cargo, da empresa e do link (ADR-037, D-37-3 A): "apagados" só com o 204 do desligar.
+  identificacao_ligada: "Pronto: as próximas análises guardam também o cargo, a empresa e o link da vaga, por 90 dias.",
+  identificacao_apagada: "O cargo, a empresa e o link foram apagados de todas as análises. O resto do histórico continua.",
   historico_indisponivel: "Não deu para mudar a opção agora: o serviço está indisponível. Nada mudou. Tente de novo em instantes.",
   // T30: nem "apagado", nem "nada mudou" (o desligar pode ter apagado antes de a resposta se perder).
   historico_nao_confirmado: "Não conseguimos confirmar a mudança. Recarregue esta página para ver o estado da opção e, se precisar, tente de novo.",
@@ -76,13 +79,23 @@ export const ACCOUNT_PAGE_TEXTS = Object.freeze({
   voltarConta: "Voltar para a sua conta",
   // A opção do histórico (ADR-031 §7.2 D6.5): o estado, o que é guardado e o aviso do desligar ANTES do clique.
   historicoTitulo: "Histórico das análises",
-  historicoGuarda: "Com a opção ligada, cada análise guarda por 90 dias a data, a nota, o veredito e o caminho da decisão; nunca o texto da vaga.",
+  historicoGuarda: "Com a opção ligada, cada análise guarda por 90 dias a data, a nota, o que pesou nela, o veredito e o caminho da decisão; nunca o texto da vaga.",
   historicoLigado: "Situação: ligado. As suas análises ficam guardadas por 90 dias.",
   historicoDesligado: "Situação: desligado. Nenhuma análise é guardada.",
   historicoNaoLido: "Não deu para ler esta opção agora. Recarregue a página em instantes.",
   historicoLigar: "Guardar o meu histórico por 90 dias",
   historicoAvisoDesligar: "Ao desligar, todo o histórico já guardado (as análises e as suas avaliações) é apagado na hora. Não há como desfazer.",
   historicoDesligar: "Desligar e apagar o histórico",
+  // O segundo aceite (ADR-037, D-37-3 A): só aparece com o histórico ligado, e diz o que muda antes do clique.
+  identificacaoTitulo: "Cargo, empresa e link da vaga",
+  identificacaoConvite:
+    "Novidade, e só se você quiser: o histórico pode guardar também o cargo, a empresa e o link de cada vaga, para você achar a vaga de novo. Sem este aceite, nada disso é enviado nem guardado.",
+  identificacaoGuarda:
+    "Vale para as próximas análises, por 90 dias. O link só é guardado em vagas do LinkedIn, da Gupy e da Sólides, sem parâmetros de rastreamento. Só você vê esses dados, e eles entram no arquivo de Baixar meus dados.",
+  identificacaoLigar: "Aceitar e guardar cargo, empresa e link",
+  identificacaoLigada: "Situação: ligado. O cargo, a empresa e o link das vagas ficam guardados por 90 dias.",
+  identificacaoAvisoDesligar: "Ao desligar, o cargo, a empresa e o link somem na hora de todas as análises guardadas. A nota e a sua avaliação ficam. Não há como desfazer.",
+  identificacaoDesligar: "Desligar e apagar cargo, empresa e link",
 } as const);
 
 /**
@@ -107,7 +120,7 @@ export function parseHistoryNotice(value: unknown): HistoryNotice | null {
 /** Os textos fixos da página do histórico (ADR-031 §7.10). Nenhum texto do servidor vai à tela (PH6). */
 export const HISTORY_PAGE_TEXTS = Object.freeze({
   titulo: "Seu histórico de análises",
-  explicacao: "As análises guardadas por 90 dias, da mais nova para a mais velha: a data, a nota, o veredito e o caminho da decisão. Nunca o texto da vaga.",
+  explicacao: "As análises guardadas por 90 dias, da mais nova para a mais velha: a data, a nota, o que pesou nela, o veredito e o caminho da decisão. O cargo, a empresa e o link só aparecem se você aceitou guardá-los em Seus dados. Nunca o texto da vaga.",
   desligada: "O histórico está desligado: nenhuma análise é guardada.",
   convite: "Para guardar as próximas análises, ligue a opção em Seus dados.",
   irParaDados: "Ir para Seus dados",
@@ -115,11 +128,15 @@ export const HISTORY_PAGE_TEXTS = Object.freeze({
   indisponivel: "Não deu para carregar o histórico agora. Tente de novo em instantes.",
   linkInvalido: "O endereço desta página não vale. Volte ao começo do histórico.",
   colunaData: "Data (horário de Brasília)",
+  colunaVaga: "Vaga",
   colunaNota: "Nota",
   colunaVeredito: "Veredito",
   colunaCaminho: "Como foi decidida",
   colunaAvaliacao: "Sua avaliação",
   colunaCodigo: "Código da análise",
+  vagaSemDados: "Sem cargo nem empresa guardados",
+  abrirVaga: "Abrir a vaga",
+  detalhe: "O que pesou na nota",
   semAvaliacao: "Sem avaliação",
   alterarAvaliacao: "Alterar avaliação",
   concordou: "Você concordou com a nota",

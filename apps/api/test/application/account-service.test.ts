@@ -21,6 +21,7 @@ import {
 import { TEST_TOKEN } from "../auth-fakes.js";
 import { criteria } from "../domain/fakes/scoring-fixtures.js";
 import { FakeClock } from "./fakes/fake-clock.js";
+import { NO_IDENTITY } from "../support/identity-fixtures.js";
 
 const USER = "6f0c2a4e-1b3d-4c5e-8f70-9a1b2c3d4e5f";
 const SUBJECT: AccountSubject = { userId: USER, accessToken: TEST_TOKEN };
@@ -79,10 +80,14 @@ function harness(options: HarnessOptions = {}) {
     },
     settings: (subject, signal) => {
       calls.push({ op: "settings", subject, signal });
-      return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true } } }, signal);
+      return respond(options.settings ?? { kind: "valor", value: { found: true, settings: { analysisHistory: true, jobIdentity: false } } }, signal);
     },
     setAnalysisHistory: (subject, enabled, signal) => {
       calls.push({ op: "setAnalysisHistory", subject, signal, enabled });
+      return respond(options.change ?? { kind: "valor", value: { done: true, result: enabled ? "ligado" : "desligado" } }, signal);
+    },
+    setJobIdentity: (subject, enabled, signal) => {
+      calls.push({ op: "setJobIdentity", subject, signal, enabled });
       return respond(options.change ?? { kind: "valor", value: { done: true, result: enabled ? "ligado" : "desligado" } }, signal);
     },
     // O histórico no portal tem o teste próprio (account-analyses.test.ts).
@@ -206,7 +211,7 @@ describe("export", () => {
         exportedAt: "2026-11-15T12:00:00.000Z",
         identity: IDENTITY,
         criteria: value,
-        analyses: [analysis],
+        analyses: [{ ...analysis, ...NO_IDENTITY }],
         analysesTruncated: false,
         feedback: [feedback],
         feedbackTruncated: true,
@@ -249,7 +254,7 @@ describe("export", () => {
     const { clock, service } = harness({ lookup });
     const outcome = await clock.run(service.export(SUBJECT));
     expect(outcome.ok && outcome.document.criteria).toBeNull();
-    expect(outcome.ok && outcome.document.analyses).toEqual([analysis]);
+    expect(outcome.ok && outcome.document.analyses).toEqual([{ ...analysis, ...NO_IDENTITY }]);
   });
 
   test.each(BAD_SUBJECTS)("entrada inválida (%s): nada sai, sem tocar em porta nenhuma", async (_caso, subject) => {
@@ -318,8 +323,8 @@ describe("export", () => {
 
 describe("settings (ADR-031 §7.2 D6.5)", () => {
   test.each([true, false])("a opção %s volta revalidada, por uma chamada só com o signal do serviço", async (analysisHistory) => {
-    const { clock, service, calls } = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory } } } });
-    expect(await clock.run(service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory } });
+    const { clock, service, calls } = harness({ settings: { kind: "valor", value: { found: true, settings: { analysisHistory, jobIdentity: false } } } });
+    expect(await clock.run(service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory, jobIdentity: false } });
     expect(calls.map((call) => call.op)).toEqual(["settings"]);
     expect(calls[0]?.subject).toEqual(SUBJECT);
     expect(calls[0]?.subject).not.toBe(SUBJECT);
@@ -339,7 +344,7 @@ describe("settings (ADR-031 §7.2 D6.5)", () => {
     ["a porta rejeita depois do prazo", { kind: "rejeita_tarde", latencyMs: 5_000 }],
     ["a falha declarada", { kind: "valor", value: { found: false, unavailable: true } }],
     ["texto no lugar do booleano", { kind: "valor", value: { found: true, settings: { analysisHistory: "true" } } }],
-    ["chave a mais", { kind: "valor", value: { found: true, settings: { analysisHistory: true }, userId: USER } }],
+    ["chave a mais", { kind: "valor", value: { found: true, settings: { analysisHistory: true, jobIdentity: false }, userId: USER } }],
     ["opção a mais", { kind: "valor", value: { found: true, settings: { analysisHistory: true, outra: true } } }],
     ["nulo", { kind: "valor", value: null }],
   ])("%s: indisponível, nunca a opção desligada", async (_caso, settings) => {
@@ -348,30 +353,30 @@ describe("settings (ADR-031 §7.2 D6.5)", () => {
   });
 
   test("o prazo: 1 ms antes ainda vale; no prazo, indisponível, e a porta é abortada", async () => {
-    const value = { found: true, settings: { analysisHistory: true } };
+    const value = { found: true, settings: { analysisHistory: true, jobIdentity: false } };
     const early = harness({ settings: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.settingsTimeoutMs - 1 } });
-    expect(await early.clock.run(early.service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory: true } });
+    expect(await early.clock.run(early.service.settings(SUBJECT))).toEqual({ ok: true, settings: { analysisHistory: true, jobIdentity: false } });
     const late = harness({ settings: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.settingsTimeoutMs } });
     expect(await late.clock.run(late.service.settings(SUBJECT))).toEqual({ ok: false });
     expect(late.calls[0]?.signal?.aborted).toBe(true);
   });
 });
 
-describe("setAnalysisHistory (ADR-031 §7.2 D6.2 e D6.5)", () => {
+describe.each(["setAnalysisHistory", "setJobIdentity"] as const)("%s (ADR-031 §7.2 D6.2 e D6.5; ADR-037 D-37-3 A)", (option) => {
   test.each([
     [true, "ligado"],
     [false, "desligado"],
   ] as const)("%s → %s, com o booleano chegando à porta", async (enabled, outcome) => {
     const { clock, service, calls } = harness();
-    expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled))).toBe(outcome);
-    expect(calls.map((call) => [call.op, call.enabled])).toEqual([["setAnalysisHistory", enabled]]);
+    expect(await clock.run(service[option](SUBJECT, enabled))).toBe(outcome);
+    expect(calls.map((call) => [call.op, call.enabled])).toEqual([[option, enabled]]);
     expect(calls[0]?.subject).not.toBe(SUBJECT);
     expect(calls[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   test.each(BAD_SUBJECTS)("entrada inválida (%s): indisponível sem tocar na porta", async (_caso, subject) => {
     const { clock, service, calls } = harness();
-    expect(await clock.run(service.setAnalysisHistory(subject as AccountSubject, false))).toBe("indisponivel");
+    expect(await clock.run(service[option](subject as AccountSubject, false))).toBe("indisponivel");
     expect(calls).toHaveLength(0);
   });
 
@@ -379,7 +384,7 @@ describe("setAnalysisHistory (ADR-031 §7.2 D6.2 e D6.5)", () => {
     "opção que não é booleana (%s): indisponível sem tocar na porta (desligar apaga)",
     async (_caso, enabled) => {
       const { clock, service, calls } = harness();
-      expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled as unknown as boolean))).toBe("indisponivel");
+      expect(await clock.run(service[option](SUBJECT, enabled as unknown as boolean))).toBe("indisponivel");
       expect(calls).toHaveLength(0);
     },
   );
@@ -397,16 +402,16 @@ describe("setAnalysisHistory (ADR-031 §7.2 D6.2 e D6.5)", () => {
     ["a palavra solta", false, { kind: "valor", value: "desligado" }],
   ])("%s: indisponível, uma chamada só", async (_caso, enabled, change) => {
     const { clock, service, calls } = harness({ change });
-    expect(await clock.run(service.setAnalysisHistory(SUBJECT, enabled))).toBe("indisponivel");
+    expect(await clock.run(service[option](SUBJECT, enabled))).toBe("indisponivel");
     expect(calls).toHaveLength(1);
   });
 
   test("o prazo: 1 ms antes ainda vale; no prazo, indisponível, e a porta é abortada", async () => {
     const value = { done: true, result: "desligado" };
     const early = harness({ change: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.historyTimeoutMs - 1 } });
-    expect(await early.clock.run(early.service.setAnalysisHistory(SUBJECT, false))).toBe("desligado");
+    expect(await early.clock.run(early.service[option](SUBJECT, false))).toBe("desligado");
     const late = harness({ change: { kind: "valor", value, latencyMs: ACCOUNT_SERVICE_POLICY.historyTimeoutMs } });
-    expect(await late.clock.run(late.service.setAnalysisHistory(SUBJECT, false))).toBe("indisponivel");
+    expect(await late.clock.run(late.service[option](SUBJECT, false))).toBe("indisponivel");
     expect(late.calls[0]?.signal?.aborted).toBe(true);
   });
 });
@@ -451,6 +456,17 @@ describe("o evento `account` na telemetria (F1-PORTAL-05 P4; ADR-029 §7)", () =
   ])("a opção do histórico (%s): %s, %s", async (enabled, change, operation, result) => {
     const { clock, service, events } = counted(change === undefined ? {} : { change });
     await clock.run(service.setAnalysisHistory(SUBJECT, enabled));
+    expect(events).toStrictEqual([{ kind: "account", operation, result }]);
+  });
+
+  test.each<[boolean, Behavior | undefined, string, string]>([
+    [true, undefined, "identificacao_ligar", "ok"],
+    [false, undefined, "identificacao_desligar", "ok"],
+    [true, { kind: "rejeita" }, "identificacao_ligar", "indisponivel"],
+    [false, { kind: "valor", value: { done: true, result: "ligado" } }, "identificacao_desligar", "indisponivel"],
+  ])("a opção da identificação (%s): %s, %s", async (enabled, change, operation, result) => {
+    const { clock, service, events } = counted(change === undefined ? {} : { change });
+    await clock.run(service.setJobIdentity(SUBJECT, enabled));
     expect(events).toStrictEqual([{ kind: "account", operation, result }]);
   });
 

@@ -18,7 +18,7 @@ const ANALYZE: ApiCall = {
   body: {
     schemaVersion: 1,
     requestId: "6f1c2a4e-8b3d-4c5e-9f60-718293a4b5c6",
-    source: { platform: "linkedin", extractorVersion: "li2" },
+    source: { platform: "linkedin", extractorVersion: "li3" },
     job: { titleHint: null, text: "texto da vaga ".repeat(20), clientTruncated: false },
     mode: "auto",
   },

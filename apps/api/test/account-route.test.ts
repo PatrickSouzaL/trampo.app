@@ -30,6 +30,7 @@ import { FakeCriteriaRepository } from "./application/fakes/fake-criteria-reposi
 import { TEST_AUTHORIZATION, TEST_PRINCIPAL, TEST_TOKEN, fakeVerifier } from "./auth-fakes.js";
 import { criteria } from "./domain/fakes/scoring-fixtures.js";
 import { type FakeBehavior, fakeLimits } from "./limit-fakes.js";
+import { NO_IDENTITY } from "./support/identity-fixtures.js";
 
 const EXTENSION = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const PORTAL = "https://portal.trampo.example";
@@ -37,7 +38,7 @@ const LIMITED = { kind: "valor", value: { ok: false, reason: "limite_excedido", 
 const NOW = Date.UTC(2026, 10, 15, 12, 0, 0);
 const ID = "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
 const SALARY_CANARY = 987_654;
-const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 } as const;
+const analysis = { id: ID, createdAt: "2026-11-15T11:00:00.000Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, ...NO_IDENTITY } as const;
 const feedback = { analysisId: ID, agreement: "concordo", reason: null, updatedAt: "2026-11-15T11:30:00.000Z" } as const;
 const CONFIRMED = { schemaVersion: 1, confirmation: "excluir minha conta" };
 // Os literais do contrato, não as constantes: renomear uma rota tem de quebrar o teste.
@@ -66,6 +67,10 @@ class FakeAccountStore implements AccountStore {
   }
 
   setAnalysisHistory(): Promise<AnalysisHistoryChange> {
+    return Promise.resolve({ done: false, unavailable: true });
+  }
+
+  setJobIdentity(): Promise<AnalysisHistoryChange> {
     return Promise.resolve({ done: false, unavailable: true });
   }
 
@@ -158,6 +163,7 @@ describe("registro (ADR-029 D3 e D5)", () => {
       delete: DELETE_PATH,
       settings: "/v1/account/settings",
       analysisHistory: "/v1/account/analysis-history",
+      jobIdentity: "/v1/account/job-identity",
       analyses: "/v1/account/analyses",
     });
   });
@@ -302,7 +308,7 @@ describe("POST /v1/account/delete", () => {
       { delete: () => Promise.resolve("ok" as never), export: () => Promise.resolve({ ok: false } as const) },
     ]) {
       const { app } = accountApp({
-        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel"), analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }) },
+        service: { ...service, settings: () => Promise.resolve({ ok: false }), setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"), analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }) },
       });
       expectApiError(await remove(app), 503, "SERVICO_INDISPONIVEL");
       await app.close();
@@ -363,7 +369,7 @@ describe("GET /v1/account/export", () => {
   test("o serviço que rejeita: 503; documento fora do contrato não sai (o serializador barra)", async () => {
     const unused = {
       settings: () => Promise.resolve({ ok: false } as const),
-      setAnalysisHistory: () => Promise.resolve("indisponivel" as const),
+      setAnalysisHistory: () => Promise.resolve("indisponivel" as const), setJobIdentity: () => Promise.resolve("indisponivel" as const),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" } as const),
     };
     const rejecting = accountApp({ service: { delete: () => Promise.resolve("indisponivel"), export: () => Promise.reject(new Error("x")), ...unused } });
@@ -415,7 +421,7 @@ describe("handlers sem principal (quebra de invariante): 401, sem tocar no servi
         return Promise.resolve({ ok: false });
       },
       settings: () => Promise.resolve({ ok: false }),
-      setAnalysisHistory: () => Promise.resolve("indisponivel"),
+      setAnalysisHistory: () => Promise.resolve("indisponivel"), setJobIdentity: () => Promise.resolve("indisponivel"),
       analyses: () => Promise.resolve({ ok: false, reason: "indisponivel" }),
     };
     const bare = Fastify({ logger: false, genReqId: () => randomUUID() });

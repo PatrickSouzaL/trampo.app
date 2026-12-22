@@ -142,9 +142,10 @@ const titleSchema = safeText(JOB_TITLE_MAX_CHARS);
 
 /**
  * O cliente do PostgREST da conta (ADR-029 D3 e D4; ADR-031 D5): cada chamada logo abaixo dos 2 s da exclusão, e
- * 256 KiB por página de 1.000 linhas da exportação.
+ * 2,5 MiB por página de 1.000 linhas da exportação (com o resumo, o cargo, a empresa e o link do ADR-037, a linha no
+ * pior caso fica abaixo de 2,5 KiB; o `compose-app.test.ts` prova).
  */
-export const ACCOUNT_POSTGREST_CLIENT = Object.freeze({ timeoutMs: 1_800, maxResponseBytes: 256 * 1024 });
+export const ACCOUNT_POSTGREST_CLIENT = Object.freeze({ timeoutMs: 1_800, maxResponseBytes: 2_560 * 1024 });
 
 export function composeApp(source: Environment, options: ComposeOptions = {}): ComposedApp {
   const server = ServerEnvSchema.parse(source);

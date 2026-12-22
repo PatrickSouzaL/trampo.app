@@ -171,7 +171,7 @@ const tabs = async (l: Loaded) =>
 
 /**
  * Clique no ícone da extensão na aba com esta URL, como o usuário faria: `Extensions.triggerAction`
- * dispara `action.onClicked` com gesto e concede o activeTab de verdade (sondado no Edge 155).
+ * abre o popup e concede o activeTab de verdade (sondado no Edge 155 e, com o popup, no Edge 157).
  * QA-04 (F1-EXT-05c, 05c-1): antes do clique, espera até 5 s as abas de páginas http(s) dos testes anteriores
  * terminarem de fechar, para o clique nunca correr com o fechamento de outra aba.
  */

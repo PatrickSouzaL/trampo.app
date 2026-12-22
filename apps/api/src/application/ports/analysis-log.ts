@@ -2,6 +2,7 @@
 // fica em infrastructure/persistence e entra sempre embrulhado no AnalysisRecorder (prazo, telemetria e o "nunca
 // rejeita"). Como nos critérios, o dono vem do `sub` verificado e o token só trafega até o PostgREST, para a RLS valer.
 import type { DecisionPath, Verdict } from "@trampo/contracts";
+import type { ScoreDetail } from "@trampo/contracts/job-identity";
 
 /**
  * Os cinco resultados de uma gravação (ADR-031 D7 e §7.2 D6.4): o rótulo `outcome` da métrica `analysis_record_total`.
@@ -22,14 +23,20 @@ export interface AnalysisLogSubject {
 }
 
 /**
- * A linha mínima (ADR-031 D1): o id do servidor, o caminho, o veredito e a nota. Nunca texto, título, empresa,
- * `requestId`, plataforma, versões nem provedor (T38). O `created_at` é do banco (D2).
+ * A linha mínima (ADR-031 D1): o id do servidor, o caminho, o veredito e a nota. Nunca o texto da vaga, `requestId`,
+ * plataforma, versões nem provedor (T38). O `created_at` é do banco (D2). Mais os quatro campos do ADR-037, cada um nulo
+ * quando falta ou sai da forma: o resumo (só enums), o cargo, a empresa e a URL canônica. O gatilho do banco descarta os
+ * três últimos sem o aceite da identificação (SR-35).
  */
 export interface AnalysisLogEntry {
   readonly analysisId: string;
   readonly decisionPath: DecisionPath;
   readonly verdict: Verdict;
   readonly score: number;
+  readonly scoreDetail: ScoreDetail | null;
+  readonly jobCompany: string | null;
+  readonly jobTitle: string | null;
+  readonly jobUrl: string | null;
 }
 
 export interface AnalysisLog {

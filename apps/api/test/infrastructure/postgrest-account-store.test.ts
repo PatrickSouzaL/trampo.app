@@ -13,6 +13,7 @@ import type { AccountStore } from "../../src/application/index.js";
 import {
   ACCOUNT_DELETE_FUNCTION,
   ANALYSIS_HISTORY_FUNCTIONS,
+  JOB_IDENTITY_FUNCTIONS,
   SETTINGS_SELECT,
   ACCOUNT_EXPORT_PAGE_ROWS,
   ANALYSES_SELECT,
@@ -28,6 +29,7 @@ import {
 } from "../../src/infrastructure/supabase/postgrest-user-client.js";
 import { HAPPY_PATH_TIMEOUT_MS } from "../support/socket-deadlines.js";
 import { startFakePostgrest, type FakePostgrest, type OwnedRow } from "./fakes/fake-postgrest.js";
+import { IDENTITY, IDENTITY_COLUMNS, NO_IDENTITY } from "../support/identity-fixtures.js";
 
 const PUBLISHABLE = "sb_publishable_AbC123-teste_xyz";
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJh";
@@ -98,7 +100,7 @@ describe("rpc: protocolo (ADR-029 D3)", () => {
   });
 
   test("a lista de funções é fechada e congelada; a política fixa o teto de 64 bytes", () => {
-    expect(POSTGREST_FUNCTIONS).toEqual(["delete_own_account", "enable_analysis_history", "disable_analysis_history"]);
+    expect(POSTGREST_FUNCTIONS).toEqual(["delete_own_account", "enable_analysis_history", "disable_analysis_history", "enable_job_identity", "disable_job_identity"]);
     expect(Object.isFrozen(POSTGREST_FUNCTIONS)).toBe(true);
     expect(ACCOUNT_DELETE_FUNCTION).toBe("delete_own_account");
     expect(POSTGREST_CLIENT_POLICY.rpcMaxResponseBytes).toBe(64);
@@ -298,10 +300,10 @@ describe("records (ADR-029 D4)", () => {
     const sent = postgrest.requests.map((request) => new URL(request.url, "http://x"));
     expect(sent.map((url) => url.pathname).sort()).toEqual(["/rest/v1/analyses", "/rest/v1/analysis_feedback"]);
     const analyses = sent.find((url) => url.pathname === "/rest/v1/analyses") as URL;
-    expect(Object.fromEntries(analyses.searchParams)).toEqual({ select: "id,created_at,decision_path,verdict,score", user_id: `eq.${USER}`, order: "created_at.desc,id.desc", limit: "1000" });
+    expect(Object.fromEntries(analyses.searchParams)).toEqual({ select: "id,created_at,decision_path,verdict,score,score_detail,job_company,job_title,job_url", user_id: `eq.${USER}`, order: "created_at.desc,id.desc", limit: "1000" });
     const feedback = sent.find((url) => url.pathname === "/rest/v1/analysis_feedback") as URL;
     expect(Object.fromEntries(feedback.searchParams)).toEqual({ select: "analysis_id,agreement,reason,updated_at", user_id: `eq.${USER}`, order: "updated_at.desc,analysis_id.desc", limit: "1000" });
-    expect(ANALYSES_SELECT).toBe("id,created_at,decision_path,verdict,score");
+    expect(ANALYSES_SELECT).toBe("id,created_at,decision_path,verdict,score,score_detail,job_company,job_title,job_url");
     expect(FEEDBACK_SELECT).toBe("analysis_id,agreement,reason,updated_at");
     expect(ACCOUNT_EXPORT_PAGE_ROWS).toBe(1_000);
     expect(ACCOUNT_EXPORT_MAX_ROWS).toBe(10 * ACCOUNT_EXPORT_PAGE_ROWS);
@@ -317,7 +319,7 @@ describe("records (ADR-029 D4)", () => {
     postgrest.feedback.push({ ...feedbackRow(1), reason: null }, feedbackRow(2, OTHER));
     await expect(store.records(SUBJECT)).resolves.toEqual({
       found: true,
-      analyses: [{ id: uuid(1), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50 }],
+      analyses: [{ id: uuid(1), createdAt: "2026-11-15T12:00:00.123Z", decisionPath: "extracao_llm", verdict: "neutro", score: 50, ...NO_IDENTITY }],
       analysesTruncated: false,
       feedback: [{ analysisId: uuid(1), agreement: "discordo", reason: null, updatedAt: "2026-11-15T12:00:00.000Z" }],
       feedbackTruncated: false,
@@ -480,33 +482,34 @@ describe("records (ADR-029 D4)", () => {
 describe("settings: a opção do histórico (ADR-031 §7.2 D6.5)", () => {
   const SETTINGS_UNAVAILABLE = { found: false, unavailable: true };
 
-  test("um GET só da coluna, filtrado pelo dono, com o Bearer dele", async () => {
+  test("um GET só das duas colunas, filtrado pelo dono, com o Bearer dele", async () => {
     postgrest.settings.set(USER, true);
-    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: true } });
-    expect(SETTINGS_SELECT).toBe("analysis_history");
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: true, jobIdentity: false } });
+    expect(SETTINGS_SELECT).toBe("analysis_history,job_identity");
     const [sent] = postgrest.requests;
     const url = new URL(sent?.url ?? "", "http://x");
     expect(url.pathname).toBe("/rest/v1/user_settings");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ select: "analysis_history", user_id: `eq.${USER}` });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ select: "analysis_history,job_identity", user_id: `eq.${USER}` });
     expect(sent?.authorization).toBe(`Bearer ${TOKEN}`);
   });
 
   test("sem linha (nunca ligou) e com false: desligada", async () => {
-    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false, jobIdentity: false } });
     postgrest.settings.set(USER, false);
-    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false, jobIdentity: false } });
   });
 
   test("a opção de outro dono não aparece (a RLS): desligada para este", async () => {
     postgrest.settings.set(OTHER, true);
-    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false } });
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false, jobIdentity: false } });
   });
 
   test.each([
-    ["texto", '[{"analysis_history":"true"}]'],
-    ["coluna a mais", '[{"analysis_history":true,"user_id":"x"}]'],
-    ["duas linhas", '[{"analysis_history":true},{"analysis_history":false}]'],
-    ["objeto", '{"analysis_history":true}'],
+    ["texto", '[{"analysis_history":"true","job_identity":true}]'],
+    ["coluna a mais", '[{"analysis_history":true,"job_identity":true,"user_id":"x"}]'],
+    ["a identificação em texto", '[{"analysis_history":true,"job_identity":"true"}]'],
+    ["duas linhas", '[{"analysis_history":true,"job_identity":true},{"analysis_history":false,"job_identity":true}]'],
+    ["objeto", '{"analysis_history":true,"job_identity":true}'],
   ])("resposta fora da forma (%s): indisponível", async (_caso, body) => {
     postgrest.mode = { kind: "corpo", body };
     await expect(store.settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
@@ -517,6 +520,57 @@ describe("settings: a opção do histórico (ADR-031 §7.2 D6.5)", () => {
     await expect(store.settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
     postgrest.mode = { kind: "trava" };
     await expect(createSupabaseAccountStore({ client: short }).settings(SUBJECT)).resolves.toEqual(SETTINGS_UNAVAILABLE);
+  });
+});
+
+describe("a identificação da vaga (ADR-037 fatia 3)", () => {
+  const FULL = { ...analysisRow(1), ...IDENTITY_COLUMNS };
+  const page = async () => {
+    const read = await store.analysesPage(SUBJECT, null, 1);
+    if (!read.found) throw new Error("a página falhou");
+    return read.rows[0]?.analysis;
+  };
+
+  test("as funções, congeladas, na lista fechada do cliente", () => {
+    expect(JOB_IDENTITY_FUNCTIONS).toEqual({ ligar: "enable_job_identity", desligar: "disable_job_identity" });
+    expect(Object.isFrozen(JOB_IDENTITY_FUNCTIONS)).toBe(true);
+    for (const name of Object.values(JOB_IDENTITY_FUNCTIONS)) expect(POSTGREST_FUNCTIONS).toContain(name);
+  });
+
+  test("ligar só com o histórico; a leitura mostra as duas opções; desligar apaga os três campos e guarda o resumo", async () => {
+    const unavailable = { done: false, unavailable: true };
+    await expect(store.setJobIdentity(SUBJECT, true)).resolves.toEqual(unavailable);
+    postgrest.settings.set(USER, true);
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: true, jobIdentity: false } });
+    await expect(store.setJobIdentity(SUBJECT, true)).resolves.toEqual({ done: true, result: "ligado" });
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: true, jobIdentity: true } });
+    postgrest.analyses.push(FULL);
+    await expect(page()).resolves.toMatchObject(IDENTITY);
+    await expect(store.setJobIdentity(SUBJECT, false)).resolves.toEqual({ done: true, result: "desligado" });
+    await expect(page()).resolves.toMatchObject({ ...NO_IDENTITY, scoreDetail: IDENTITY.scoreDetail });
+    expect(postgrest.consentCalls.map((call) => call.name)).toEqual(["enable_job_identity", "disable_job_identity"]);
+    postgrest.requests.length = 0;
+    for (const value of ["true", 1, null, undefined]) await expect(store.setJobIdentity(SUBJECT, value as unknown as boolean)).resolves.toEqual(unavailable);
+    expect(postgrest.requests).toHaveLength(0);
+  });
+
+  test("o banco que diz identificação ligada sem o histórico: a leitura diz desligada (SR-35)", async () => {
+    postgrest.settings.set(USER, false);
+    postgrest.identity.set(USER, true);
+    await expect(store.settings(SUBJECT)).resolves.toEqual({ found: true, settings: { analysisHistory: false, jobIdentity: false } });
+  });
+
+  // O dono grava direto no PostgREST, e o `check` do banco é menos estrito que o contrato.
+  test.each([
+    ["a empresa com domínio", { job_company: "acme.com.br" }, { jobCompany: null }],
+    ["o cargo com invisível", { job_title: "Dev\u200b" }, { jobTitle: null }],
+    ["o link fora da forma", { job_url: "https://exemplo.invalid/vaga/1" }, { jobUrl: null }],
+    ["o resumo com texto", { score_detail: [{ dimension: "stack", outcome: "atende", importance: "ponderado", texto: "x" }] }, { scoreDetail: null }],
+  ])("%s: só o campo vira nulo, e a linha sai no histórico e na exportação", async (_caso, columns, expected) => {
+    postgrest.analyses.push({ ...FULL, ...columns });
+    await expect(page()).resolves.toMatchObject({ ...IDENTITY, ...expected });
+    const records = await store.records(SUBJECT);
+    expect(records.found && records.analyses[0]).toMatchObject({ ...IDENTITY, ...expected });
   });
 });
 

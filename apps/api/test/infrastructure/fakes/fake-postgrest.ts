@@ -94,7 +94,9 @@ export interface FakePostgrest {
   readonly deletions: string[];
   /** A `user_settings`: dono → `analysis_history` (sem entrada = desligado, como sem linha no banco). */
   readonly settings: Map<string, boolean>;
-  /** O dono e a função de cada chamada aceita das funções do histórico. */
+  /** O `job_identity` da `user_settings` (ADR-037 §8): dono → ligado (sem entrada = desligado). */
+  readonly identity: Map<string, boolean>;
+  /** O dono e a função de cada chamada aceita das funções do histórico e da identificação. */
   readonly consentCalls: { readonly owner: string; readonly name: string }[];
   /** Token → dono (o `auth.uid()` da RLS). */
   readonly sessions: Map<string, string>;
@@ -151,6 +153,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
   const deletions: string[] = [];
   const sessions = new Map<string, string>();
   const settings = new Map<string, boolean>();
+  const identity = new Map<string, boolean>();
   const consentCalls: { owner: string; name: string }[] = [];
   const fake = { users: new Map<string, unknown>(), mode: { kind: "normal" } as PostgrestMode, patchMode: { kind: "normal" } as PostgrestMode, jwks: null as JWK[] | null, deleteResult: "excluida" as unknown, analysesCap: 100, maxRows: 1_000 };
   const lists: Readonly<Record<string, OwnedRow[]>> = { "/rest/v1/analyses": analyses, "/rest/v1/analysis_feedback": feedback };
@@ -159,6 +162,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
     "/rest/v1/rpc/enable_analysis_history": true,
     "/rest/v1/rpc/disable_analysis_history": false,
   };
+  const IDENTITY_RPC: Readonly<Record<string, boolean>> = { "/rest/v1/rpc/enable_job_identity": true, "/rest/v1/rpc/disable_job_identity": false };
   /** Tira do array, no lugar, as linhas do dono. */
   const dropOwned = (list: Array<{ readonly user_id: string }>, owner: string): void => {
     for (let index = list.length - 1; index >= 0; index -= 1) if (list[index]?.user_id === owner) list.splice(index, 1);
@@ -215,10 +219,11 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
       const list = method === "GET" ? lists[url.pathname] : undefined;
       const rpc = method === "POST" && url.pathname === RPC_PATH;
       const consentRpc = method === "POST" && url.pathname in CONSENT_RPC;
+      const identityRpc = method === "POST" && url.pathname in IDENTITY_RPC;
       const settingsRead = method === "GET" && url.pathname === "/rest/v1/user_settings";
       const analysisInsert = method === "POST" && url.pathname === "/rest/v1/analyses";
       const feedbackUpsert = method === "POST" && url.pathname === "/rest/v1/analysis_feedback";
-      if (list === undefined && !rpc && !consentRpc && !settingsRead && !analysisInsert && !feedbackUpsert && (!["GET", "POST", "PATCH"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
+      if (list === undefined && !rpc && !consentRpc && !identityRpc && !settingsRead && !analysisInsert && !feedbackUpsert && (!["GET", "POST", "PATCH"].includes(method) || url.pathname !== "/rest/v1/user_criteria")) {
         return send(response, 404, '{"message":"not found"}');
       }
       if (header("apikey") !== publishableKey) return send(response, 401, '{"message":"Invalid API key"}');
@@ -237,14 +242,25 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
         const enabled = CONSENT_RPC[url.pathname] === true;
         consentCalls.push({ owner, name: url.pathname.slice("/rest/v1/rpc/".length) });
         settings.set(owner, enabled);
+        if (!enabled) identity.delete(owner);
         if (!enabled) for (const owned of [analyses, feedback]) dropOwned(owned, owner);
+        return send(response, 200, JSON.stringify(enabled ? "ligado" : "desligado"));
+      }
+      if (identityRpc) {
+        if (body !== "{}") return send(response, 404, '{"code":"PGRST202","message":"Could not find the function"}');
+        const enabled = IDENTITY_RPC[url.pathname] === true;
+        // Só com o histórico ligado (PT412); desligar apaga os três campos do dono, não o resumo.
+        if (enabled && settings.get(owner) !== true) return send(response, 412, '{"code":"PT412","message":"identificacao_sem_historico"}');
+        consentCalls.push({ owner, name: url.pathname.slice("/rest/v1/rpc/".length) });
+        identity.set(owner, enabled);
+        if (!enabled) for (const [index, row] of analyses.entries()) if (row.user_id === owner) analyses[index] = { ...row, job_company: null, job_title: null, job_url: null };
         return send(response, 200, JSON.stringify(enabled ? "ligado" : "desligado"));
       }
       if (settingsRead) {
         // A RLS (só a linha do dono) e o filtro; sem linha, a lista vazia.
         const filter = url.searchParams.get("user_id");
         const value = settings.get(owner);
-        const visible = value !== undefined && filter === `eq.${owner}` ? [{ user_id: owner, analysis_history: value }] : [];
+        const visible = value !== undefined && filter === `eq.${owner}` ? [{ user_id: owner, analysis_history: value, job_identity: identity.get(owner) === true }] : [];
         const listed = (url.searchParams.get("select") ?? "").split(",");
         return send(response, 200, JSON.stringify(visible.map((row) => Object.fromEntries(listed.filter((column) => column in row).map((column) => [column, row[column as keyof typeof row]])))));
       }
@@ -259,7 +275,9 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
         if (analyses.filter((existing) => existing.user_id === owner).length >= fake.analysesCap) {
           return send(response, 429, '{"code":"PT429","message":"analises_limite_diario"}');
         }
-        analyses.push({ ...row, created_at: new Date().toISOString() });
+        // O gatilho descarta a empresa, o cargo e a URL sem o aceite da identificação (ADR-037 §8).
+        const kept = identity.get(owner) === true ? row : { ...row, job_company: null, job_title: null, job_url: null };
+        analyses.push({ ...kept, created_at: new Date().toISOString() });
         return send(response, 201, "", null);
       }
       if (feedbackUpsert) {
@@ -365,6 +383,7 @@ export async function startFakePostgrest(publishableKey: string): Promise<FakePo
     deletions,
     sessions,
     settings,
+    identity,
     consentCalls,
     close: () =>
       new Promise<void>((resolve) => {

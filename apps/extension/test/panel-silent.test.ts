@@ -20,6 +20,7 @@ import {
   type PanelAction,
   type PanelState,
 } from "../src/panel/panel-state";
+import { describeExpand, describeWarningCount } from "../src/panel/texts";
 import { REPORT, result, stage } from "./fixtures/stream";
 
 const msg = (raw: WorkerToPanel): PanelAction => {
@@ -52,6 +53,61 @@ const pronto = run(INITIAL_PANEL_STATE, ...HANDSHAKE);
 const comRelatorio = run(pronto, RELATORIO);
 /** Três quedas seguidas sem handshake completo: o teto do D34. */
 const noTeto = (s: PanelState): PanelState => run(s, CAIU, RELIGAR, CAIU, RELIGAR, CAIU, RELIGAR, CAIU);
+
+// ADR-025 §6.10: o relatório que o SW guarda, entregue à porta que abriu depois dele.
+describe("o relatorio guardado (§6.10)", () => {
+  const GUARDADO = msg({ kind: "relatorio", report: REPORT });
+  const andamento = run(pronto, msg(stage("pontuando", 900) as WorkerToPanel));
+
+  test("no painel recém-aberto, vira o resultado na tela, com a avaliação oferecida", () => {
+    const aberto = run(pronto, GUARDADO);
+    expect(aberto.analise).toStrictEqual({ estado: "concluida", report: REPORT });
+    expect(feedbackView(aberto)?.oferta).toBe(true);
+    expect(analysisControl(aberto)).toEqual({ mode: "aprofundada", bloqueio: null });
+  });
+
+  test("não passa por cima de um pedido, de uma análise em curso nem de uma tela sem a vaga", () => {
+    const enviando = run(pronto, analisar("auto"));
+    const guardando = run(pronto, CAIU, RELIGAR, analisar("auto"), READY, PRONTO, CONSENTIU, SESSAO);
+    expect(pendingAnalysis(guardando)).toBe("auto");
+    for (const state of [enviando, guardando, andamento, INITIAL_PANEL_STATE]) expect(run(state, GUARDADO)).toBe(state);
+  });
+
+  test("o mesmo relatório depois da religação deixa de ser herdado e guarda a avaliação já dada; outro entra livre", () => {
+    const voltou = run(comRelatorio, CAIU, RELIGAR, ...HANDSHAKE);
+    expect(feedbackView(voltou)?.oferta).toBe(false);
+    expect(feedbackView(run(voltou, GUARDADO))?.oferta).toBe(true);
+    const avaliado = run(comRelatorio, { type: "avaliar", agreement: "concordo", reason: null, agora: 1 }, msg({ kind: "avaliacao", analysisId: REPORT.analysisId, resultado: "registrada", requestId: null }));
+    const depois = run(avaliado, CAIU, RELIGAR, ...HANDSHAKE, GUARDADO);
+    expect(feedbackView(depois)).toMatchObject({ oferta: false, resposta: { resultado: "registrada" } });
+    const outro = run(voltou, msg({ kind: "relatorio", report: { ...REPORT, analysisId: "0b1c2a52-3b7e-4c1d-9a55-0d6b3f4e8a99" } }));
+    expect(feedbackView(outro)).toMatchObject({ oferta: true, resposta: null });
+  });
+
+  test("o erro local da queda dá lugar ao relatório que chegou enquanto a porta estava caída", () => {
+    const caiu = run(andamento, CAIU, RELIGAR, ...HANDSHAKE);
+    expect(caiu.analise).toStrictEqual({ estado: "erro", error: SENDING_TIMEOUT_ERROR });
+    expect(run(caiu, GUARDADO).analise).toStrictEqual({ estado: "concluida", report: REPORT });
+  });
+
+  test("fora do contrato, não passa", () => {
+    expect(parseWorkerMessage({ kind: "relatorio", report: { ...REPORT, score: 101 } })).toBeNull();
+    expect(parseWorkerMessage({ kind: "relatorio", report: REPORT, extra: 1 })).toBeNull();
+  });
+});
+
+describe("os textos do popup (§6.10)", () => {
+  test("o botão diz o que há no painel lateral agora", () => {
+    expect(describeExpand(comRelatorio)).toBe("Ver detalhes completos");
+    expect(describeExpand(pronto)).toBe("Abrir o painel lateral");
+    expect(describeExpand(run(pronto, msg({ kind: "captura", captura: { estado: "falhou", motivo: "erro" } })))).toBe("Colar o texto no painel lateral");
+  });
+
+  test("a contagem dos avisos, no singular e no plural", () => {
+    expect(describeWarningCount(1)).toBe("Há 1 aviso sobre esta análise nos detalhes.");
+    expect(describeWarningCount(3)).toBe("Há 3 avisos sobre esta análise nos detalhes.");
+  });
+});
 
 describe("silentReconnect e panelView (D36)", () => {
   test("a queda da porta com espera, e a porta nova antes da sessao, são silenciosas; o resto não", () => {

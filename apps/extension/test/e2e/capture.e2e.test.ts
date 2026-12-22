@@ -102,7 +102,7 @@ describe("captura no build de produção", () => {
     expect(state.estado).toBe("pronto");
     if (state.estado !== "pronto") return;
     const { vaga } = state;
-    expect(vaga).toMatchObject({ platform: "generico", extractorVersion: "ge1", truncated: false });
+    expect(vaga).toMatchObject({ platform: "generico", extractorVersion: "ge2", truncated: false });
     expect(vaga.tabId).toEqual(expect.any(Number));
     expect(vaga.text).toContain(VISIBLE);
     expect(vaga.text).toContain("Desenvolvedora TypeScript Pleno");
@@ -124,14 +124,14 @@ describe("captura no build de produção", () => {
   // ADR-023 D11: o Service Worker escolhe o extrator pelo host da aba. As fixtures reais do S-2 são
   // servidas no host da plataforma por rota do navegador: a URL da aba é a de verdade, nada sai da máquina.
   const platforms = [
-    { host: "https://www.linkedin.com", path: "/jobs/search/", fixture: "linkedin-03", platform: "linkedin", version: "li1" },
+    { host: "https://www.linkedin.com", path: "/jobs/search/", fixture: "linkedin-03", platform: "linkedin", version: "li4" },
     // ADR-023 D12: o LinkedIn logado (só a descrição, sem a lista nem os blocos do perfil) e a Solides.
-    { host: "https://www.linkedin.com", path: "/jobs/search-results/", fixture: "linkedin-09", platform: "linkedin", version: "li2" },
+    { host: "https://www.linkedin.com", path: "/jobs/search-results/", fixture: "linkedin-09", platform: "linkedin", version: "li3" },
     // ADR-023 D13: o "ver mais" fechado; o que o clamp da descrição recolhe entra. Caminho próprio: o
     // clickAction acha a aba pela URL, e a do teste anterior pode ainda estar fechando.
-    { host: "https://www.linkedin.com", path: "/jobs/collections/recommended/", fixture: "linkedin-08", platform: "linkedin", version: "li2" },
-    { host: "https://empresa.gupy.io", path: "/jobs/1", fixture: "gupy-01", platform: "gupy", version: "gu1" },
-    { host: "https://vagas.solides.com.br", path: "/vagas/devops", fixture: "solides-04", platform: "solides", version: "so1" },
+    { host: "https://www.linkedin.com", path: "/jobs/collections/recommended/", fixture: "linkedin-08", platform: "linkedin", version: "li3" },
+    { host: "https://empresa.gupy.io", path: "/jobs/1?utm_source=CANARIO", canonica: "https://empresa.gupy.io/jobs/1", fixture: "gupy-01", platform: "gupy", version: "gu2" },
+    { host: "https://vagas.solides.com.br", path: "/vagas/devops", fixture: "solides-04", platform: "solides", version: "so2" },
   ] as const;
   for (const p of platforms) {
     test(`${p.platform} (${p.fixture}): o host da aba escolhe o extrator ${p.version} no build de produção`, async () => {
@@ -160,8 +160,10 @@ describe("captura no build de produção", () => {
       for (const s of meta.trechosObrigatorios) expect(state.vaga.text).toContain(s);
       for (const s of meta.trechosProibidos) expect(state.vaga.text).not.toContain(s);
       for (const s of meta.trechosRecolhidos ?? []) expect(state.vaga.text).toContain(s);
-      // A URL da aba não vai para o storage: só a plataforma.
-      expect(JSON.stringify(state)).not.toContain(p.host.slice("https://".length));
+      // Da URL da aba, só a forma canônica de uma página de vaga vai para a memória de sessão (ADR-037 D4).
+      const { url, ...rest } = state.vaga;
+      expect(url).toBe("canonica" in p ? p.canonica : null);
+      expect(JSON.stringify(rest)).not.toContain(p.host.slice("https://".length));
       await page.close();
       await l!.ctx.unroute(`${p.host}/**`);
     });

@@ -22,6 +22,7 @@ import { checkPanelPort, handlePanelConnection, type PanelPort, type RejectReaso
 const ID = "oniojmpioahjchcadecjkmekigalfack";
 const BASE = `chrome-extension://${ID}/`;
 const PANEL_URL = `chrome-extension://${ID}/sidepanel.html`;
+const POPUP_URL = `chrome-extension://${ID}/popup.html`;
 
 type Sender = PanelPort["sender"];
 
@@ -69,9 +70,10 @@ function connect(name: string, sender: Sender) {
 
 describe("checkPanelPort", () => {
   test("aceita só a página de painel da própria extensão, com o nome de porta fixo", () => {
-    expect(checkPanelPort({ name: PANEL_PORT_NAME, sender: { id: ID, url: PANEL_URL } }, ID, BASE)).toEqual({ trusted: true });
+    expect(checkPanelPort({ name: PANEL_PORT_NAME, sender: { id: ID, url: PANEL_URL } }, ID, BASE)).toEqual({ trusted: true, page: "painel" });
+    expect(checkPanelPort({ name: PANEL_PORT_NAME, sender: { id: ID, url: POPUP_URL } }, ID, BASE)).toEqual({ trusted: true, page: "popup" });
     // O painel aberto numa aba continua sendo código da extensão (tab não é critério).
-    expect(checkPanelPort({ name: PANEL_PORT_NAME, sender: { id: ID, url: `${PANEL_URL}?x=1#y` } }, ID, BASE)).toEqual({ trusted: true });
+    expect(checkPanelPort({ name: PANEL_PORT_NAME, sender: { id: ID, url: `${PANEL_URL}?x=1#y` } }, ID, BASE)).toEqual({ trusted: true, page: "painel" });
   });
 
   const cases: Array<[string, string, Sender, RejectReason]> = [
@@ -83,6 +85,8 @@ describe("checkPanelPort", () => {
     ["id certo, url de outra extensão", PANEL_PORT_NAME, { id: ID, url: `chrome-extension://${"b".repeat(32)}/sidepanel.html` }, "origem_diferente"],
     // Content script: tem tab e a url é a da página web; é dado de página, nunca comando.
     ["content script numa página web", PANEL_PORT_NAME, { id: ID, url: "https://www.linkedin.com/jobs/view/1/" }, "origem_diferente"],
+    ["um nome herdado do objeto como caminho", PANEL_PORT_NAME, { id: ID, url: `chrome-extension://${ID}/toString` }, "pagina_diferente"],
+    ["página web imitando o popup", PANEL_PORT_NAME, { id: ID, url: "https://evil.example/popup.html" }, "origem_diferente"],
     ["página web imitando o caminho", PANEL_PORT_NAME, { id: ID, url: "https://evil.example/sidepanel.html" }, "origem_diferente"],
     ["url malformada", PANEL_PORT_NAME, { id: ID, url: "::::" }, "origem_diferente"],
     ["outra página da extensão", PANEL_PORT_NAME, { id: ID, url: `chrome-extension://${ID}/background.js` }, "pagina_diferente"],
@@ -99,7 +103,11 @@ describe("handlePanelConnection", () => {
     expect(c.ctx.onReady).not.toHaveBeenCalled();
     c.deliver({ kind: "hello", protocolVersion: 1 });
     expect(c.port.postMessage).toHaveBeenCalledExactlyOnceWith({ kind: "ready", protocolVersion: 1, envio: false });
-    expect(c.ctx.onReady).toHaveBeenCalledExactlyOnceWith(c.port);
+    expect(c.ctx.onReady).toHaveBeenCalledExactlyOnceWith(c.port, "painel");
+    // O popup se identifica pelo caminho da página, que o navegador escreve, e não por uma mensagem (ADR-025 §6.10).
+    const popup = connect(PANEL_PORT_NAME, { id: ID, url: POPUP_URL });
+    popup.deliver({ kind: "hello", protocolVersion: 1 });
+    expect(popup.ctx.onReady).toHaveBeenCalledExactlyOnceWith(popup.port, "popup");
     expect(c.ctx.onPaste).not.toHaveBeenCalled();
     expect(c.port.disconnect).not.toHaveBeenCalled();
     expect(c.rejections).toEqual([]);
