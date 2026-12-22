@@ -13,7 +13,7 @@ import { createApiClient, type ApiClient } from "../../src/server/api-client";
 import { parsePortalConfig, type PortalConfig } from "../../src/server/config";
 import { COOKIE_NAMES, type CookieWrite } from "../../src/server/cookies";
 import { createGotrueClient } from "../../src/server/gotrue";
-import { HISTORY_POLICY, createHistoryDal, type HistoryDal, type HistoryPageView } from "../../src/server/history";
+import { HISTORY_POLICY, createHistoryDal, safeJobHref, type HistoryDal, type HistoryPageView } from "../../src/server/history";
 import { formatBrasilia } from "../../src/server/history-labels";
 import { HISTORY_NOTICES, parseHistoryNotice } from "../../src/server/notices";
 import { createPortalAuth, type PortalAuth, type Redirect } from "../../src/server/session";
@@ -27,6 +27,8 @@ const HISTORICO = `${PORTAL}/conta/analises`;
 const URLENCODED = "application/x-www-form-urlencoded";
 const OWNER = GOTRUE_CANARIES.userId;
 const TOKEN = "aaa.bbb.ccc";
+/** O esquema proibido, montado em tempo de execução (o lint barra o literal). */
+const SCRIPT = ["java", "script"].join("");
 const ID_A = "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b";
 const ID_B = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
 const KEY_A = "2026-11-15T14:00:00.123456+00:00";
@@ -65,6 +67,7 @@ beforeEach(() => {
   api.analyses.length = 0;
   api.feedback.length = 0;
   api.history.clear();
+  api.identity.clear();
   api.rawKeys.clear();
   api.requests.length = 0;
   fake.requests.length = 0;
@@ -327,6 +330,10 @@ describe("a página (D10.2; PH1 a PH6)", () => {
           faixa: "altamente_recomendado",
           veredito: "Altamente recomendada",
           caminho: "Pelos seus critérios eliminatórios, sem IA",
+          cargo: null,
+          empresa: null,
+          link: null,
+          detalhe: [],
           avaliacao: null,
         },
         {
@@ -336,11 +343,72 @@ describe("a página (D10.2; PH1 a PH6)", () => {
           faixa: "foge",
           veredito: "Foge dos seus critérios",
           caminho: "Só com a leitura automática (a IA não estava disponível)",
+          cargo: null,
+          empresa: null,
+          link: null,
+          detalhe: [],
           avaliacao: { acordo: "discordo", texto: "Você discordou da nota: O veredito não combina com a vaga" },
         },
       ],
     });
     expect(listRequests()).toHaveLength(1);
+  });
+
+  it("a identificação e o detalhe da nota (ADR-037): o que veio do contrato, com os rótulos do catálogo", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    api.analyses.push({
+      ...analysis(ID_A, "2026-11-15T14:00:00.000Z"),
+      jobTitle: "Pessoa Desenvolvedora",
+      jobCompany: "Acme & Filhos",
+      jobUrl: "https://www.linkedin.com/jobs/view/4012345678/",
+      scoreDetail: [
+        { dimension: "stack", outcome: "atende_parcialmente", importance: "ponderado" },
+        { dimension: "salario", outcome: "nao_informado", importance: "obrigatorio" },
+      ],
+    });
+    const [row] = asList(await dal.page({ sessionCookie: cookie, query: {} })).rows;
+    expect([row?.cargo, row?.empresa, row?.link]).toEqual(["Pessoa Desenvolvedora", "Acme & Filhos", "https://www.linkedin.com/jobs/view/4012345678/"]);
+    expect(row?.detalhe).toEqual([
+      { dimensao: "Tecnologias", resultado: "Atende em parte", peso: "conta na nota", tom: "atende_parcialmente" },
+      { dimensao: "Salário", resultado: "Não informado", peso: "obrigatório", tom: "nao_informado" },
+    ]);
+  });
+
+  it("uma URL fora da forma na resposta derruba a leitura no contrato; a DAL ainda confere sozinha antes do href (T73)", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    api.analyses.push({ ...analysis(ID_A, "2026-11-15T14:00:00.000Z"), jobUrl: `${SCRIPT}:alert(1)` });
+    expect(await dal.page({ sessionCookie: cookie, query: {} })).toEqual({ kind: "indisponivel", notice: null });
+    const item = { ...analysis(ID_A, "2026-11-15T14:00:00.000Z"), feedback: null, jobTitle: "Dev", jobUrl: `${SCRIPT}:alert(1)` };
+    const open = createHistoryDal({ config, auth, api: { ...client, readAnalyses: async () => ({ ok: true, page: { schemaVersion: 1, analysisHistory: true, analyses: [item], nextCursor: null } }) } });
+    const [row] = asList(await open.page({ sessionCookie: cookie, query: {} })).rows;
+    expect([row?.cargo, row?.link]).toEqual(["Dev", null]);
+  });
+
+  it("safeJobHref: só o https sem usuário, porta, query nem fragmento", () => {
+    for (const url of ["https://www.linkedin.com/jobs/view/1/", "https://acme.gupy.io/jobs/1", "https://vagas.solides.com.br/vaga/1"]) expect(safeJobHref(url)).toBe(url);
+    const at = "@";
+    for (const url of [
+      null, "", "/conta", "//evil.example/x", "http://acme.gupy.io/jobs/1", `${SCRIPT}:alert(1)`, "data:text/html,x", `https://u${at}acme.gupy.io/jobs/1`,
+      "https://acme.gupy.io:8443/jobs/1", "https://acme.gupy.io/jobs/1?x=1", "https://acme.gupy.io/jobs/1#x", " https://acme.gupy.io/jobs/1", "https://acme.gupy.io/a/../jobs/1", "HTTPS://acme.gupy.io/jobs/1",
+    ]) expect(safeJobHref(url), String(url)).toBeNull();
+  });
+
+  it("a página cheia no pior caso do contrato cabe no teto da leitura", async () => {
+    const cookie = await login();
+    api.history.set(OWNER, true);
+    const dimensions = ["stack", "modelo_trabalho", "senioridade", "contrato", "salario", "localizacao", "idiomas", "beneficios", "red_flags"] as const;
+    for (const id of plant(ACCOUNT_ANALYSES_PAGE_ROWS + 1)) {
+      const row = api.analyses.find((entry) => entry.id === id) as (typeof api.analyses)[number];
+      Object.assign(row, {
+        jobTitle: "\u{1F600}".repeat(160),
+        jobCompany: "\u{1F600}".repeat(120),
+        jobUrl: `https://${"a".repeat(63)}.vagas.solides.com.br/vaga/${"1".repeat(20)}`,
+        scoreDetail: dimensions.map((dimension) => ({ dimension, outcome: "atende_parcialmente", importance: "eliminatorio" })),
+      });
+    }
+    expect(asList(await dal.page({ sessionCookie: cookie, query: {} })).rows).toHaveLength(ACCOUNT_ANALYSES_PAGE_ROWS);
   });
 
   it("a paginação: a próxima pelo cursor da resposta, e a última sem próxima; o cursor da página fica na vista", async () => {

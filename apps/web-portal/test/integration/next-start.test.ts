@@ -97,6 +97,7 @@ beforeEach(() => {
   api.feedback.length = 0;
   api.deletions.length = 0;
   api.history.clear();
+  api.identity.clear();
   api.requests.length = 0;
 });
 
@@ -744,15 +745,33 @@ describe("exportar e excluir a conta (ADR-029 D9, SR-16 e SR-28)", () => {
       api.history.set(GOTRUE_CANARIES.userId, true);
       const on = await (await get(DADOS, withSession(session))).text();
       expect(on).toContain('data-historico="ligado"');
-      expect(inputs(on)).toEqual(['<input type="hidden" name="historico" value="desligar"/>']);
-      // Os dois formulários: a exportação e a opção; nenhum posta na rota que exclui a conta.
-      expect(forms(on)).toHaveLength(2);
-      expect(forms(on)[1]).toContain('action="/conta/dados/historico"');
+      expect(inputs(on)).toEqual(['<input type="hidden" name="identificacao" value="ligar"/>', '<input type="hidden" name="historico" value="desligar"/>']);
+      // Os três formulários: a exportação, o segundo aceite (ADR-037) e a opção; nenhum posta na rota que exclui a conta.
+      expect(forms(on)).toHaveLength(3);
+      for (const index of [1, 2]) expect(forms(on)[index]).toContain('action="/conta/dados/historico"');
       expect(on).not.toContain('action="/conta/dados/excluir/confirmar"');
       const warning = on.indexOf("é apagado na hora");
       const button = on.indexOf("Desligar e apagar o histórico</button>");
       expect(warning).toBeGreaterThan(0);
       expect(button).toBeGreaterThan(warning);
+    });
+
+    it("o segundo aceite (ADR-037, D-37-3 A): só com o histórico ligado, com o convite; aceito, o aviso de que apaga vem antes do botão", async () => {
+      const session = await login();
+      const send = (word: string) => post(HISTORICO, session, { "content-type": FORM }, new URLSearchParams({ identificacao: word }).toString());
+      expect(await (await get(DADOS, withSession(session))).text()).not.toContain("data-identificacao");
+      api.history.set(GOTRUE_CANARIES.userId, true);
+      const invite = await (await get(DADOS, withSession(session))).text();
+      expect(invite).toContain('data-identificacao="desligada"');
+      expect(invite).toContain("Sem este aceite, nada disso é enviado nem guardado.");
+      const on = await send("ligar");
+      expect([on.status, on.headers.get("location")]).toEqual([303, `${portal}/conta/dados?aviso=identificacao_ligada`]);
+      const html = await (await get(DADOS, withSession(session))).text();
+      expect(html).toContain('data-identificacao="ligada"');
+      expect(html.indexOf("somem na hora")).toBeGreaterThan(0);
+      expect(html.indexOf("Desligar e apagar cargo, empresa e link</button>")).toBeGreaterThan(html.indexOf("somem na hora"));
+      expect((await send("desligar")).headers.get("location")).toBe(`${portal}/conta/dados?aviso=identificacao_apagada`);
+      expect(api.history.get(GOTRUE_CANARIES.userId)).toBe(true);
     });
 
     it("a opção que não deu para ler: o texto de não lida, sem formulário da opção (nunca aparece desligada)", async () => {
@@ -1133,6 +1152,33 @@ describe("o histórico das análises (ADR-031 §7.10, PH1 a PH12)", () => {
       expect(Object.keys(request.headers).sort()).toEqual(expect.arrayContaining(["accept", "authorization"]));
       for (const name of ["cookie", "origin", "referer", "x-forwarded-for"]) expect(request.headers[name]).toBeUndefined();
     }
+  });
+
+  it("(ADR-037 §4, condição 7) a vaga na linha: o cargo como link seguro, a empresa como texto escapado, o detalhe por dimensão; sem nada, o aviso", async () => {
+    const session = await login();
+    api.history.set(OWNER, true);
+    const [plain, full, noTitle] = plant(3) as [string, string, string];
+    const row = (id: string) => api.analyses.find((entry) => entry.id === id) as (typeof api.analyses)[number];
+    Object.assign(row(full), {
+      jobTitle: "Dev & Cia",
+      jobCompany: 'Acme "Ltda"',
+      jobUrl: "https://acme.gupy.io/jobs/1",
+      scoreDetail: [{ dimension: "modelo_trabalho", outcome: "nao_atende", importance: "eliminatorio" }],
+    });
+    Object.assign(row(noTitle), { jobUrl: "https://acme.gupy.io/jobs/2" });
+    const html = await (await get(PAGINA, withSession(session))).text();
+    const tr = (id: string) => new RegExp(`<tr[^>]*data-analise="${id}"[\\s\\S]*?</tr>`).exec(html)?.[0] ?? "";
+    const link = /<a [^>]*data-vaga="link"[^>]*>[^<]*<\/a>/.exec(tr(full))?.[0] ?? "";
+    expect(link).toContain('href="https://acme.gupy.io/jobs/1"');
+    expect(link).toContain('rel="noopener noreferrer nofollow"');
+    expect(link.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+    expect(link).not.toContain("target=");
+    expect(link).toContain(">Dev &amp; Cia</a>");
+    expect(tr(full)).toContain("Acme &quot;Ltda&quot;");
+    expect(tr(full)).toMatch(/data-resultado="nao_atende"><span[^>]*>Modelo de trabalho<\/span>: Não atende \(eliminatório\)/);
+    expect(tr(noTitle)).toContain(">Abrir a vaga</a>");
+    expect(tr(plain)).toContain("Sem cargo nem empresa guardados");
+    expect(tr(plain)).not.toMatch(/data-detalhe|data-vaga/);
   });
 
   it("(PH2, PH3) a query fora da forma e o cursor adulterado: link inválido, com o começo; só o cursor bem formado chega à API", async () => {

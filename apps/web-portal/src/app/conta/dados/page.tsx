@@ -3,7 +3,8 @@
 // é só um link para a página de confirmação: daqui nada posta na rota que exclui.
 // A opção do histórico (ADR-031 §7.2 D6.5): o estado lido da API e um formulário só, que posta em
 // `POST /conta/dados/historico` (fora deste segmento, cuidado 37). O desligar avisa ANTES do clique que apaga; a
-// opção que não deu para ler não mostra formulário nenhum (nunca aparece como desligada). As ações que apagam
+// opção que não deu para ler não mostra formulário nenhum (nunca aparece como desligada). O segundo aceite, o do cargo, da
+// empresa e do link (ADR-037, D-37-3 A), só aparece com o histórico ligado e posta na mesma rota, com outro campo. As ações que apagam
 // (desligar o histórico e excluir a conta) ficam em zonas de perigo, em vermelho suave (sessão 53, MVP Polish).
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -60,6 +61,36 @@ export default async function Dados({ searchParams }: PageProps<"/conta/dados">)
             <a href="/conta/analises" className="link self-start">
               {HISTORY_PAGE_TEXTS.linkHistorico}
             </a>
+            <div className="flex flex-col gap-3 rounded-xl border border-line p-4" data-identificacao={view.identity === true ? "ligada" : "desligada"}>
+              <h3 className="font-semibold">{ACCOUNT_PAGE_TEXTS.identificacaoTitulo}</h3>
+              {view.identity === true ? (
+                <>
+                  <p data-identificacao-estado="ligada" className="tag self-start bg-ok-soft text-ok">
+                    {ACCOUNT_PAGE_TEXTS.identificacaoLigada}
+                  </p>
+                  <p data-identificacao-aviso="desligar" className="text-sm text-danger">
+                    {ACCOUNT_PAGE_TEXTS.identificacaoAvisoDesligar}
+                  </p>
+                  <form method="post" action="/conta/dados/historico">
+                    <input type="hidden" name="identificacao" value="desligar" />
+                    <button type="submit" className="btn-danger-outline">
+                      {ACCOUNT_PAGE_TEXTS.identificacaoDesligar}
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <p data-identificacao-estado="desligada">{ACCOUNT_PAGE_TEXTS.identificacaoConvite}</p>
+                  <p className="hint">{ACCOUNT_PAGE_TEXTS.identificacaoGuarda}</p>
+                  <form method="post" action="/conta/dados/historico">
+                    <input type="hidden" name="identificacao" value="ligar" />
+                    <button type="submit" className="btn-primary">
+                      {ACCOUNT_PAGE_TEXTS.identificacaoLigar}
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
             <div className="danger-zone flex flex-col gap-3">
               <p data-historico-aviso="desligar" className="text-sm text-danger">
                 {ACCOUNT_PAGE_TEXTS.historicoAvisoDesligar}

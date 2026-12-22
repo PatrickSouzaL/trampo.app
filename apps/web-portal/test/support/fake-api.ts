@@ -10,7 +10,7 @@
 //   de `analyses` e `feedback`; `POST /v1/account/delete` exige `application/json`, até 256 bytes e o corpo exato do
 //   contrato (senão 415, 413 ou 400), responde 403 `PROIBIDO` com `deleteResult` em `login_antigo` e, no 204, apaga a
 //   linha do dono e registra o dono em `deletions`;
-// - a opção do histórico (ADR-031 §7.2 D6.5): `GET /v1/account/settings` devolve `{ analysisHistory }` do dono (sem
+// - a opção do histórico (ADR-031 §7.2 D6.5): `GET /v1/account/settings` devolve as duas opções do dono (sem
 //   valor = desligada); `PUT /v1/account/analysis-history` exige `application/json`, até 64 bytes e o
 //   `AnalysisHistoryRequestSchema` (senão 415, 413 ou 400) e responde 204; desligar apaga as listas da exportação;
 // - o histórico (ADR-031 §7.9): `GET /v1/account/analyses` com a query estrita (só o `cursor`; outra chave, 400), o
@@ -29,7 +29,7 @@ import type { AddressInfo } from "node:net";
 /** O e-mail da identidade na exportação simulada (F1-PORTAL-05), montado em tempo de execução. */
 export const FAKE_API_EMAIL = ["dono", "exemplo.invalid"].join("@");
 
-import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
+import { AccountDeleteRequestSchema, AnalysisHistoryRequestSchema, JobIdentityConsentRequestSchema, type ExportedAnalysis, type ExportedFeedback } from "@trampo/contracts/account";
 import { AnalysisFeedbackParamsSchema, AnalysisFeedbackRequestSchema } from "@trampo/contracts/api";
 import {
   ACCOUNT_ANALYSES_PAGE_ROWS,
@@ -85,6 +85,8 @@ export interface FakeApi {
   readonly deletions: string[];
   /** A opção do histórico, por dono (sem valor = desligada). */
   readonly history: Map<string, boolean>;
+  /** O aceite do cargo, da empresa e do link (ADR-037), por dono (sem valor = desligado). */
+  readonly identity: Map<string, boolean>;
   /** A chave crua do Postgres de cada análise, pelo id (com microssegundos); sem ela, vale o `createdAt`. */
   readonly rawKeys: Map<string, string>;
   close(): Promise<void>;
@@ -152,6 +154,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
   const feedback: ExportedFeedback[] = [];
   const deletions: string[] = [];
   const history = new Map<string, boolean>();
+  const identity = new Map<string, boolean>();
   const rawKeys = new Map<string, string>();
   const state ={ mode: { kind: "normal" } as FakeApiMode, deleteResult: "excluida" as "excluida" | "login_antigo" };
 
@@ -183,14 +186,15 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     const deleting = method === "POST" && path === "/v1/account/delete";
     const reading = method === "GET" && path === "/v1/account/settings";
     const switching = method === "PUT" && path === "/v1/account/analysis-history";
+    const identifying = method === "PUT" && path === "/v1/account/job-identity";
     const listing = method === "GET" && path === "/v1/account/analyses";
     const rated = method === "POST" ? /^\/v1\/analyses\/([^/]+)\/feedback$/.exec(path)?.[1] : undefined;
-    const known = exporting || deleting || reading || switching || listing || rated !== undefined;
+    const known = exporting || deleting || reading || switching || identifying || listing || rated !== undefined;
     if (!known && (path !== "/v1/criteria" || (method !== "GET" && method !== "PUT"))) return error(404, "PROIBIDO");
     const token = BEARER.exec(headers.authorization ?? "")?.[1];
     const owner = token === undefined ? null : options.owner(token);
     if (owner === null) return error(401, "NAO_AUTENTICADO", { "www-authenticate": "Bearer" });
-    if (reading) return { status: 200, body: JSON.stringify({ analysisHistory: history.get(owner) ?? false }) };
+    if (reading) return { status: 200, body: JSON.stringify({ analysisHistory: history.get(owner) ?? false, jobIdentity: identity.get(owner) ?? false }) };
     if (listing) {
       const keys = [...search.keys()];
       if (keys.some((key) => key !== "cursor") || search.getAll("cursor").length > 1) return error(400, "PAYLOAD_INVALIDO");
@@ -219,7 +223,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
       else feedback[index] = entry;
       return { status: 204, body: "", contentType: null };
     }
-    if (switching) {
+    if (switching || identifying) {
       if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/json") return error(415, "PAYLOAD_INVALIDO");
       if (body.length > ACCOUNT_ANALYSIS_HISTORY_BODY_MAX_BYTES) return error(413, "PAYLOAD_GRANDE_DEMAIS");
       let sent: unknown;
@@ -228,11 +232,19 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
       } catch {
         return error(400, "PAYLOAD_INVALIDO");
       }
-      const parsed = AnalysisHistoryRequestSchema.safeParse(sent);
+      const parsed = (switching ? AnalysisHistoryRequestSchema : JobIdentityConsentRequestSchema).safeParse(sent);
       if (!parsed.success) return error(400, "PAYLOAD_INVALIDO");
+      if (identifying) {
+        // Sem o histórico, o banco recusa o aceite e a API não confirma; desligar apaga os três campos de todas as linhas.
+        if (parsed.data.enabled && history.get(owner) !== true) return error(503, "SERVICO_INDISPONIVEL");
+        identity.set(owner, parsed.data.enabled);
+        if (!parsed.data.enabled) for (const row of analyses) Object.assign(row, { jobCompany: null, jobTitle: null, jobUrl: null });
+        return { status: 204, body: "", contentType: null };
+      }
       history.set(owner, parsed.data.enabled);
       // Desligar apaga o histórico (as listas da exportação: o simulado tem um usuário só).
       if (!parsed.data.enabled) {
+        identity.set(owner, false);
         analyses.length = 0;
         feedback.length = 0;
       }
@@ -356,6 +368,7 @@ export async function startFakeApi(options: FakeApiOptions): Promise<FakeApi> {
     feedback,
     deletions,
     history,
+    identity,
     rawKeys,
     get deleteResult() {
       return state.deleteResult;

@@ -15,7 +15,7 @@ import { AnalysisFeedbackParamsSchema, type AnalysisFeedbackRequest } from "@tra
 import type { ApiClient } from "./api-client";
 import type { PortalConfig } from "./config";
 import { readFormBody } from "./criteria-form";
-import { DECISION_PATH_LABELS, FEEDBACK_REASON_LABELS, VERDICT_LABELS, formatBrasilia, type FeedbackReason } from "./history-labels";
+import { DECISION_PATH_LABELS, DIMENSION_LABELS, FEEDBACK_REASON_LABELS, IMPORTANCE_LABELS, OUTCOME_LABELS, VERDICT_LABELS, formatBrasilia, type FeedbackReason } from "./history-labels";
 import { HISTORY_PAGE_TEXTS, parseHistoryNotice, type HistoryNotice } from "./notices";
 import type { ApiAccess, Forbidden, PortalAuth, Redirect } from "./session";
 
@@ -38,6 +38,13 @@ export interface HistoryRow {
   readonly faixa: AccountAnalysisItem["verdict"];
   readonly veredito: string;
   readonly caminho: string;
+  /** A identificação da vaga (ADR-037): cada campo é `null` sem o aceite, ou quando não deu para ler. */
+  readonly cargo: string | null;
+  readonly empresa: string | null;
+  /** Só a URL `https:` que `safeJobHref` aceitou; a página nunca põe outra coisa num `href`. */
+  readonly link: string | null;
+  /** O resumo da nota, uma linha por dimensão; vazio nas análises de antes do ADR-037. */
+  readonly detalhe: ReadonlyArray<{ readonly dimensao: string; readonly resultado: string; readonly peso: string; readonly tom: string }>;
   readonly avaliacao: { readonly acordo: "concordo" | "discordo"; readonly texto: string } | null;
 }
 
@@ -133,6 +140,16 @@ function feedbackText(feedback: NonNullable<AccountAnalysisItem["feedback"]>): s
   return feedback.reason === null ? HISTORY_PAGE_TEXTS.discordou : `${HISTORY_PAGE_TEXTS.discordou}: ${FEEDBACK_REASON_LABELS[feedback.reason]}`;
 }
 
+/**
+ * A última conferência da URL antes do `href` (ADR-037 §4, condição 7; T73). O contrato já só aceita a forma canônica;
+ * esta barreira não depende dele: `https:`, sem usuário, sem porta, sem *query* nem fragmento, e escrita como o navegador a lê.
+ */
+export function safeJobHref(raw: string | null): string | null {
+  if (raw === null || !URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  return raw === `https://${url.hostname}${url.pathname}` ? raw : null;
+}
+
 function toRow(item: AccountAnalysisItem): HistoryRow {
   return {
     id: item.id,
@@ -141,6 +158,15 @@ function toRow(item: AccountAnalysisItem): HistoryRow {
     faixa: item.verdict,
     veredito: VERDICT_LABELS[item.verdict],
     caminho: DECISION_PATH_LABELS[item.decisionPath],
+    cargo: item.jobTitle,
+    empresa: item.jobCompany,
+    link: safeJobHref(item.jobUrl),
+    detalhe: (item.scoreDetail ?? []).map(({ dimension, outcome, importance }) => ({
+      dimensao: DIMENSION_LABELS[dimension],
+      resultado: OUTCOME_LABELS[outcome],
+      peso: IMPORTANCE_LABELS[importance],
+      tom: outcome,
+    })),
     avaliacao: item.feedback === null ? null : { acordo: item.feedback.agreement, texto: feedbackText(item.feedback) },
   };
 }

@@ -69,6 +69,7 @@ beforeEach(async () => {
   stack.api.analyses.length = 0;
   stack.api.feedback.length = 0;
   stack.api.history.clear();
+  stack.api.identity.clear();
   stack.api.rawKeys.clear();
   stack.api.requests.length = 0;
   tab = await openTab(stack);

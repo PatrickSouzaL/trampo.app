@@ -39,8 +39,8 @@ const closeServer = (server: Server) =>
   });
 
 describe("política (ADR-028 D2)", () => {
-  it("prazo de 5 s e teto de 32 KiB; na exportação da conta, 4 MiB e 15 s (ADR-029 D4; ADR-031 D5)", () => {
-    expect(API_CLIENT_POLICY).toEqual({ timeoutMs: 5_000, maxResponseBytes: 32 * 1024, exportMaxResponseBytes: 4 * 1024 * 1024, exportTimeoutMs: 15_000 });
+  it("prazo de 5 s e teto de 32 KiB; na página do histórico, 64 KiB; na exportação da conta, 24 MiB e 15 s (ADR-029 D4; ADR-031 D5; ADR-037)", () => {
+    expect(API_CLIENT_POLICY).toEqual({ timeoutMs: 5_000, maxResponseBytes: 32 * 1024, analysesMaxResponseBytes: 64 * 1024, exportMaxResponseBytes: 24 * 1024 * 1024, exportTimeoutMs: 15_000 });
   });
 
   it("recusa origem fora da forma no boot, sem repetir o valor", () => {

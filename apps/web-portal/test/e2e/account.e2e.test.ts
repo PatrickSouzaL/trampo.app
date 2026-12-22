@@ -71,6 +71,7 @@ beforeEach(async () => {
   stack.api.analyses.length = 0;
   stack.api.deletions.length = 0;
   stack.api.history.clear();
+  stack.api.identity.clear();
   stack.api.requests.length = 0;
   stack.api.rows.set(GOTRUE_CANARIES.userId, fullCriteria());
   tab = await openTab(stack);
@@ -241,12 +242,19 @@ describe("a opção do histórico no Edge (ADR-031 §7.2 D6.5; condições 17 e 
       return note !== null && button !== undefined ? note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING : 0;
     });
     expect(order).toBeGreaterThan(0);
-    stack.api.analyses.push(ANALYSIS);
+    // O segundo aceite (ADR-037), pelos botões reais: ligar, e desligar apaga só os três campos.
+    expect(await clickHistory(ACCOUNT_PAGE_TEXTS.identificacaoLigar)).toBe("/conta/dados?aviso=identificacao_ligada");
+    expect(await tab.page.locator("[data-identificacao-estado]").innerText()).toBe(ACCOUNT_PAGE_TEXTS.identificacaoLigada);
+    stack.api.analyses.push({ ...ANALYSIS, jobCompany: "Acme" });
+    expect(await clickHistory(ACCOUNT_PAGE_TEXTS.identificacaoDesligar)).toBe("/conta/dados?aviso=identificacao_apagada");
+    expect(stack.api.analyses.map((row) => row.jobCompany)).toEqual([null]);
     expect(await clickHistory(ACCOUNT_PAGE_TEXTS.historicoDesligar)).toBe("/conta/dados?aviso=historico_apagado");
     expect(await tab.page.getByRole("status").innerText()).toBe(ACCOUNT_NOTICES.historico_apagado);
     expect(stack.api.analyses).toHaveLength(0);
     expect(stack.api.history.get(GOTRUE_CANARIES.userId)).toBe(false);
-    expect(apiCalls()).toEqual(["PUT /v1/account/analysis-history", "GET /v1/account/settings", "PUT /v1/account/analysis-history", "GET /v1/account/settings"]);
+    expect(apiCalls()).toEqual(
+      ["analysis-history", "job-identity", "job-identity", "analysis-history"].flatMap((option) => [`PUT /v1/account/${option}`, "GET /v1/account/settings"]),
+    );
     for (const request of stack.api.requests) for (const name of ["cookie", "origin", "referer"]) expect(request.headers[name], name).toBeUndefined();
     expect(await sessionCookie()).toBeDefined();
   });
