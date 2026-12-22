@@ -37,6 +37,9 @@ export function extensionConfig(env: BuildEnv): UserConfig {
       // O clique abre o popup (o `default_popup` sai do src/entrypoints/popup), que concede o activeTab como o clique sem
       // popup concedia (ADR-001 §5.0.1, emenda da sessão 58). Nenhuma permissão nova.
       action: { default_title: "Analisar esta vaga com o Trampo" },
+      // O atalho do teclado abre o mesmo popup, com o mesmo activeTab do clique. Nenhuma permissão; a pessoa troca nas
+      // configurações do navegador. O Alt+Shift+T é do Edge e do Chrome (barra de ferramentas) e ficaria sem efeito, calado (medido na sessão 59).
+      commands: { _execute_action: { suggested_key: { default: "Alt+Shift+V" } } },
       // Declarado de forma explícita e vazio: nenhuma extensão e nenhuma página conecta.
       // Omitir a chave liberaria TODAS as extensões (D-H7).
       externally_connectable: { ids: [], matches: [] },

@@ -8,7 +8,7 @@ import type { Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vitest";
 
 import { REPORT_STORAGE_KEY } from "../../src/api/analysis-service";
-import { ANALYZE_LABELS, POPUP_TEXTS, SESSION_ACTION_LABELS, SESSION_TEXTS, SIGN_IN_LABELS } from "../../src/panel/texts";
+import { ANALYZE_LABELS, COPY_TEXTS, POPUP_TEXTS, SESSION_ACTION_LABELS, SESSION_TEXTS, SIGN_IN_LABELS, describeReport, describeVerdict } from "../../src/panel/texts";
 import { REPORT } from "../fixtures/stream";
 import { clickAction, loadExtension, unload, type Loaded } from "./browser";
 import { type ExtensionView, attachView, browserViews } from "./extension-view";
@@ -72,6 +72,13 @@ const popupTargets = async (): Promise<number> => {
   return targetInfos.filter((t) => t.type === "page" && t.url.endsWith("/popup.html")).length;
 };
 
+/** O que tem o foco dentro do popup: o texto do botão, ou o atributo do bloco. */
+const focused = (popup: ExtensionView): Promise<string | null> =>
+  popup.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    return active === null || active === document.body ? null : active.hasAttribute("data-consentimento") ? "consentimento" : active.innerText;
+  }, null);
+
 async function closePopup(popup: ExtensionView): Promise<void> {
   await popup.evaluate(() => setTimeout(() => window.close(), 0), null);
   await popup.detach();
@@ -89,6 +96,8 @@ describe("o popup compacto", () => {
     expect(buttons).toEqual(expect.arrayContaining([SIGN_IN_LABELS.github, SIGN_IN_LABELS.google, POPUP_TEXTS.painel]));
     expect(await popup.count('[data-consentimento="pendente"]')).toBe(1);
     expect(await popup.text("main")).not.toContain("CANARIO");
+    // O foco começa no aviso, nunca no "Concordo".
+    await expect.poll(() => focused(popup)).toBe("consentimento");
     // Nenhum link, e a largura de cartão.
     expect(await popup.count("a")).toBe(0);
     expect(await popup.evaluate(() => document.body.getBoundingClientRect().width, null)).toBe(390);
@@ -102,10 +111,14 @@ describe("o popup compacto", () => {
     const popup = await openPopup(`${origin}/vaga`);
     await popup.click((await popup.buttons()).find((label) => label?.startsWith("Concordo")) ?? "Concordo");
     await expect.poll(() => popup.buttons()).toContain(ANALYZE_LABELS.auto);
+    await expect.poll(() => focused(popup)).toBe(ANALYZE_LABELS.auto);
+    expect(await popup.text("[data-anuncio]")).toBe("");
     await popup.click(ANALYZE_LABELS.auto);
     await expect.poll(() => popup.count('[data-analise="concluida"]'), { timeout: 15_000 }).toBe(1);
     expect(await popup.text("[data-nota]")).toBe(String(REPORT.score));
     expect(await popup.text("[data-resumo]")).toBe(REPORT.summary);
+    // O leitor de tela ouve o resultado, e o foco vai para a passagem ao painel.
+    expect(await popup.evaluate(() => document.querySelector("[data-anuncio]")?.textContent, null)).toBe(describeVerdict(REPORT));
     // A composição, a avaliação e o reanalisar são do painel lateral.
     expect(await popup.count("[data-lista], [data-avaliacao], [data-avaliar], [data-acao]")).toBe(0);
     expect(await analyses()).toBe(1);
@@ -131,6 +144,52 @@ describe("o popup compacto", () => {
     expect(await panel.count("[data-avaliar]")).toBe(2);
     await panel.detach();
     expect(await analyses()).toBe(1);
+  });
+
+  test("Copiar resumo: texto puro, só no clique, com o foco e o gesto que o navegador exige; zoom de 200% sem corte", async () => {
+    await vaga.bringToFront();
+    const popup = await openPopup(`${origin}/vaga`);
+    await expect.poll(() => popup.buttons()).toContain(COPY_TEXTS.rotulo);
+    await expect.poll(() => focused(popup)).toBe(POPUP_TEXTS.detalhes);
+    // A área de transferência é a da máquina de quem roda o teste: a escrita é trocada por um registro, e as condições dela
+    // (o documento com foco e o gesto da pessoa) são conferidas aqui.
+    type Copy = { text: string; focus: boolean; gesture: boolean };
+    await popup.evaluate(() => {
+      const copies: Copy[] = [];
+      (globalThis as unknown as { copies: Copy[] }).copies = copies;
+      navigator.clipboard.writeText = (text) => {
+        copies.push({ text, focus: document.hasFocus(), gesture: navigator.userActivation.isActive });
+        return copies.length === 1 ? Promise.resolve() : Promise.reject(new Error("recusado"));
+      };
+    }, null);
+    const copies = () => popup.evaluate(() => (globalThis as unknown as { copies: Copy[] }).copies, null);
+    expect(await copies()).toEqual([]);
+    await popup.click(COPY_TEXTS.rotulo);
+    await expect.poll(() => popup.text("[data-copia]")).toBe(COPY_TEXTS.copiado);
+    expect(await copies()).toEqual([{ text: describeReport(REPORT), focus: true, gesture: true }]);
+    await popup.click(COPY_TEXTS.rotulo);
+    await expect.poll(() => popup.text("[data-copia]")).toBe(COPY_TEXTS.falhou);
+
+    // O dobro do tamanho: o navegador aumenta a janela até o teto dele (800 px), e nada passa da largura.
+    const fits = () =>
+      popup.evaluate(() => {
+        const view = document.documentElement.clientWidth;
+        const cut = [...document.querySelectorAll("main *")].filter((e) => !e.classList.contains("so-leitor") && e.getBoundingClientRect().right > view + 0.5);
+        return { body: Math.round(document.body.getBoundingClientRect().width), scroll: document.documentElement.scrollWidth > view, cut: cut.map((e) => e.tagName) };
+      }, null);
+    const zoom = (factor: string) => popup.evaluate((value) => void document.documentElement.style.setProperty("zoom", value), factor);
+    await zoom("2");
+    await expect.poll(fits).toEqual({ body: 780, scroll: false, cut: [] });
+    // Controle: acima do teto, o corte aparece na medida.
+    await zoom("2.4");
+    await expect.poll(async () => (await fits()).cut.length).toBeGreaterThan(0);
+    await closePopup(popup);
+    expect(await analyses()).toBe(1);
+  });
+
+  test("o atalho do teclado foi atribuído pelo navegador, e não só declarado", async () => {
+    const commands = await l!.worker.evaluate(() => (globalThis as unknown as { chrome: { commands: { getAll(): Promise<Array<{ name: string; shortcut: string }>> } } }).chrome.commands.getAll());
+    expect(commands.map(({ name, shortcut }) => [name, shortcut])).toEqual([["_execute_action", process.platform === "darwin" ? "⌥⇧V" : "Alt+Shift+V"]]);
   });
 
   test("sair apaga o relatório guardado, e a conta que entra depois não o vê", async () => {

@@ -714,6 +714,15 @@ describe("o painel (ADR-040 D2)", () => {
     expect(await reply(404, JSON.stringify({ code: "PROIBIDO" }))).toEqual(lost);
     expect(await reply(503, "")).toEqual(lost);
     expect(await client.readSummary("fora da forma")).toEqual(lost[0]);
+    // A resposta 200 que cai no meio do corpo também é "não recebido".
+    const cut = new ReadableStream({ pull: (controller) => controller.error(new Error("corte")) });
+    const real = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response(cut, { status: 200, headers: { "content-type": "application/json" } }));
+    try {
+      expect(await client.readSummary(TOKEN)).toEqual(lost[0]);
+    } finally {
+      globalThis.fetch = real;
+    }
     expect(await createApiClient({ apiOrigin: "http://127.0.0.1:1", timeoutMs: 1_000 }).readSummary(TOKEN)).toEqual(lost[0]);
     expect(await client.readSummary("xxx.yyy.zzz")).toEqual({ ok: false, reason: "recusado" });
   });

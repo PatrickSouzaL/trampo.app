@@ -196,7 +196,6 @@ form {
 
 .etapas [data-etapa="pendente"] {
   color: var(--suave);
-  opacity: 0.7;
 }
 
 /* O placar: a nota grande, a barra e a faixa do veredito. */
@@ -444,7 +443,7 @@ button:disabled {
 }
 
 /* O foco sempre visível (WCAG 2.4.7), no mesmo traço do portal. */
-:where(button, select, textarea, summary):focus-visible {
+:where(button, select, textarea, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--marca);
   outline-offset: 2px;
 }
@@ -465,6 +464,14 @@ button:disabled {
 
 [data-avaliar="discordo"]:hover:not(:disabled) {
   background: var(--alerta-suave);
+}
+
+/* "Copiar resumo" e a confirmação, na mesma linha. */
+.copiar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
 }
 
 button.secundario {

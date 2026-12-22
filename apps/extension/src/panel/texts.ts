@@ -2,7 +2,7 @@
 // um valor novo no contrato quebra a compilação até ganhar texto. Os erros saem SÓ daqui, pelo `code`;
 // o `message` do servidor não é exibido (ADR-025 D5). A sessão (ADR-004 D12) também sai só daqui, pelo booleano e
 // pelo código da SessaoView, sem conta nem provedor.
-import type { AnalysisWarning, DecisionPath, DimensionOutcome, ScoreDimension, Verdict } from "@trampo/contracts/analysis-report";
+import type { AnalysisReport, AnalysisWarning, DecisionPath, DimensionOutcome, ReportItem, ScoreDimension, Verdict } from "@trampo/contracts/analysis-report";
 import type { ApiErrorCode } from "@trampo/contracts/api";
 
 import type { AnalysisMode, AuthProvider, CaptureView, FeedbackReason, FeedbackResult, SessaoErro, SessaoView } from "../messaging/protocol";
@@ -72,6 +72,8 @@ export const VERDICT_LABELS: Record<Verdict, string> = {
   baixo_alinhamento: "Baixo alinhamento",
   foge: "Foge dos seus critérios",
 };
+
+export const DEAL_BREAKER_TEXT = "Um dos seus critérios eliminatórios não foi atendido.";
 
 export const DIMENSION_LABELS: Record<ScoreDimension, string> = {
   stack: "Tecnologias",
@@ -195,6 +197,33 @@ export const ANALYZE_LABELS: Record<AnalysisMode, string> = { auto: "Analisar va
 
 /** O "enviando", antes do 1º estágio do stream (ADR-025 §6.4 D21). Estado local do painel. */
 export const SENDING_TEXT = "Enviando a vaga ao Trampo…";
+
+/** O botão "Copiar resumo" (popup e painel): o rótulo e a confirmação. */
+export const COPY_TEXTS = Object.freeze({
+  rotulo: "Copiar resumo",
+  copiado: "Resumo copiado.",
+  falhou: "Não deu para copiar. Tente de novo.",
+} as const);
+
+/** O resultado numa frase: o que o leitor de tela anuncia e a primeira linha do resumo copiado. */
+export function describeVerdict(report: Pick<AnalysisReport, "score" | "verdict">): string {
+  return `Nota ${report.score} de 100: ${VERDICT_LABELS[report.verdict]}`;
+}
+
+/**
+ * O resumo copiado: texto puro, só com o que está na tela. O contrato já barra HTML e endereço no resumo e nos itens
+ * (`safeText`); o cargo, a empresa e o endereço da vaga não entram, nem o código da análise.
+ */
+export function describeReport(report: AnalysisReport): string {
+  const itens = (titulo: string, lista: readonly ReportItem[]): string[] =>
+    lista.length === 0 ? [] : [[titulo, ...lista.map((item) => `- ${DIMENSION_LABELS[item.dimension]}: ${item.text}`)].join("\n")];
+  return [
+    report.dealBreakerHit ? `${describeVerdict(report)}\n${DEAL_BREAKER_TEXT}` : describeVerdict(report),
+    report.summary,
+    ...itens("Pontos fortes", report.strengths),
+    ...itens("Pontos de atenção", report.redFlags),
+  ].join("\n\n");
+}
 
 /** O popup (ADR-025 §6.10): a visão compacta e a passagem para o painel lateral. */
 export const POPUP_TEXTS = Object.freeze({

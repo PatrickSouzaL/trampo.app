@@ -200,6 +200,10 @@ describe.each(["fechado", "completo"] as const)("manifest.json de produção (bu
     expect(manifest()["side_panel"]).toEqual({ default_path: "sidepanel.html" });
   });
 
+  test("o atalho abre o popup, e é o único comando (ADR-025 §6.11)", () => {
+    expect(manifest()["commands"]).toEqual({ _execute_action: { suggested_key: { default: "Alt+Shift+V" } } });
+  });
+
   test("ícones: os quatro tamanhos da loja, nos PNGs copiados de public/icon (sessão 43)", () => {
     expect(manifest()["icons"]).toEqual({ "16": "icon/16.png", "32": "icon/32.png", "48": "icon/48.png", "128": "icon/128.png" });
     for (const size of [16, 32, 48, 128]) {

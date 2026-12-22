@@ -188,6 +188,9 @@ export const CRITERIA_PAGE_TEXTS = Object.freeze({
   rascunhoPerdido: "Não deu para guardar o rascunho. O formulário mostra o que está salvo.",
   padroes: "Você ainda não salvou critérios. O formulário mostra os padrões.",
   indisponivel: "Não deu para carregar seus critérios agora. Tente de novo em instantes.",
+  nenhumAtivo: "Nenhum critério conta na nota. Assim, toda vaga recebe a mesma nota neutra. Escolha a importância de pelo menos um critério, ou comece por um modelo.",
+  modelos: "Comece por um modelo pronto e ajuste o que quiser. Nada é salvo até você clicar em Salvar critérios.",
+  modeloCarregado: "Ele ainda não está salvo. O que o modelo não define, como a pretensão, a localização e as observações, ficou como você já tinha. Confira e clique em Salvar critérios.",
 } as const);
 
 /**

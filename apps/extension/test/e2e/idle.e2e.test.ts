@@ -36,6 +36,9 @@ describe("painel ocioso no build de produção (F1-EXT-11)", () => {
     const panel = await b.openPage(`chrome-extension://${b.id}/sidepanel.html`);
     const browser = b;
     await expect.poll(() => browser.evaluate<string | null>(panel, CONNECTION), { timeout: 10_000 }).toBe("pronto");
+    // A sessão e o radar chegam logo depois da conexão: só com eles a tela está completa, e o texto dela serve de referência.
+    const complete = `document.querySelector("[data-sessao]") !== null && document.querySelector("[data-radar]") !== null`;
+    await expect.poll(() => browser.evaluate<boolean>(panel, complete), { timeout: 10_000 }).toBe(true);
     // O controle do P12: nenhum depurador no SW (senão ele não suspenderia e o caso provaria nada).
     const workers = await browser.workers();
     expect(workers.map((w) => w.attached)).toEqual([false]);
