@@ -2,8 +2,8 @@
 tipo: adr
 id: ADR-039
 titulo: "A detecção automática da vaga com freio de cota: permissão opcional por plataforma, o radar de zero token no ícone e, só se o dono quiser, a análise automática com teto diário próprio"
-status: proposto
-aprovacao: "Proposto na sessão 58 (2026-12-22). O aval e as três escolhas estão no *HITL-QUEUE §HITL-070*. Nada foi implementado: nem o código nem o manifesto mudaram."
+status: aceito
+aprovacao: "Aprovado pelo humano no *HITL-QUEUE §HITL-070* em 2026-12-22 (sim, A, A, A) e implementado na sessão 59 (§9)."
 data: 2026-12-22
 decisores: ["[ARCHITECT]", "[APPSEC] (poder de veto)", "[SCRIBE]", "humano (HITL-070)"]
 escopo: "Como a extensão percebe, sem clique, que a aba mostra uma vaga; o que ela lê e o que sai do navegador; os freios que impedem gasto de cota gratuita; o efeito nas permissões, na loja e na /privacidade. O prompt, o funil, a nota, o banco e a API não mudam."
@@ -93,3 +93,24 @@ relacionados: ["[ADR-001-hybrid-engine-and-monorepo](ADR-001-hybrid-engine-and-m
 ## 8. Custo
 
 Zero nas duas opções: nenhum serviço novo. A opção A não gasta token. A B gasta no máximo o teto diário por usuário, dentro da cota gratuita atual.
+
+## 9. Emenda da sessão 59 (2026-12-22): aprovado (`sim, A, A, A`), sondado e implementado
+
+**A sondagem da §6, medida no Edge 158 com uma extensão mínima:**
+- **A URL no `tabs.onUpdated`:** sem a permissão, nenhum evento traz URL. Com ela, a navegação e o `pushState` trazem. Num site não concedido, continua sem URL.
+- **O aviso do navegador:** título "solicitou permissões adicionais", texto "Ler e alterar seus dados em todos os sites de gupy.io, todos os sites de solides.com.br e www.linkedin.com", botões Permitir e Negar. É mais assustador do que o que a extensão faz, então o painel e a `/privacidade` explicam isso antes.
+- **O `activeTab` pelo popup:** continua concedido numa aba sem a permissão de site.
+- **Depois de desligar, ligar de novo abre o diálogo outra vez.**
+
+**O que a implementação fixou:**
+- **D6 (o ponto é um estado, não uma notificação):** a espera de 3,5 s acontece uma vez por vaga na sessão. A vaga já vista volta com o ponto, ou com a nota, na hora. Sem isso, recarregar a página apagaria o ponto sem devolvê-lo.
+- **D7 (não gastar duas vezes):** com a vaga já analisada nesta sessão, o popup e o painel dizem a nota e que analisar de novo usa a cota, e o botão vira "Analisar de novo". A mesma vaga em outro endereço é achada pelo SHA-256 do texto lido no clique. Só vale nos sites ligados: com o radar desligado, nada é guardado.
+- **D8 (os botões ficam no painel lateral):** o popup fecha quando o diálogo do navegador abre. O estado na tela vem do navegador, pelo Service Worker, então recusar ou revogar aparece certo.
+- **D9 (um arquivo por capacidade):** o `permissions` só no `Radar.tsx` e no `background.ts`, pelo lint. O título do ícone acompanha o ponto, para quem usa leitor de tela.
+- **Achado e fechado na sessão:** uma análise pedida por uma conta que terminasse **depois** do login de outra gravaria o relatório para a segunda. O D43 do [ADR-025-side-panel-ui](ADR-025-side-panel-ui.md) só cobria até o login. Agora a análise leva a conta que a pediu, e o resultado de outra não é guardado.
+
+**As 7 condições da §4:** (1) e (2) no `manifest.test.ts` e no `build:loja`, lista exata; (3) no `csp.e2e.test.ts`, com os três sites concedidos e zero pedidos no servidor deles, com controle positivo; (4) no schema estrito da memória e no E2E; (5) no E2E, pelo `permissions.remove` fora do botão; (6) o log só tem um texto fixo; (7) não se aplica, porque a análise automática não foi aprovada.
+
+**O que o E2E não alcança:** aceitar o diálogo do navegador. O teste começa com a concessão já feita e prova, no botão, o pedido exato dentro do gesto. O primeiro "Permitir" de verdade é da validação visual do humano.
+
+**Provas:** extensão com 2.668 testes e 100% de cobertura; 95 casos no navegador; Mutação Direcionada sem sobrevivente aberto (três condições redundantes saíram do código).
